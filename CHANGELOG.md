@@ -8,6 +8,10 @@
 - `Add Server` in the OPDS server list offers the catalogs KOReader ships with: Project Gutenberg, Standard Ebooks, ManyBooks, Internet Archive, Fireside Folio, textos.info (Spanish) and Gallica (French). Picking one adds it in one step; `Custom server` opens the editor as before. Catalogs already in the list are not offered again. Standard Ebooks asks for the email of a Patrons Circle membership.
 - Storyteller book lists show each book's cover. Covers are fetched once at row size and kept on the card. Storyteller normally sends covers as WebP, so the X4 Classic build includes a small WebP decoder (libwebp, decode only). The X3 and X4 builds show JPEG and PNG covers and ask the server for them; a Storyteller server with andre5542/storyteller `fix/opds-jpeg-covers` sends JPEG. When a server only sends WebP to an X3 or X4, or refuses cover requests, the list switches to text after the first try for the rest of that visit, without blank cover spaces. Books without a cover keep an empty space, and covers also stop after three failed downloads in a row.
 
+### Changed
+
+- Cards with many books in the top folder start up and open File Transfer faster. Looking for the boot-screen, sleep, font and dictionary folders (in any letter case) used to read the whole top folder once per folder name that was missing: twice at every start, and twice more each time the font list was checked. Each check now reads it at most once.
+
 ### Fixed
 
 - Applying a synced position from another edition of a book, or from Storyteller's read-aloud copy, no longer lands on the wrong page when that position is in a chapter this copy does not have. The reader now goes by the synced percentage instead of reusing the other edition's paragraph number.

@@ -30,17 +30,22 @@ bool DictionaryRegistry::scan(const DictLookupCallbacks& callbacks) {
   entries_.reserve(16);
   root_.clear();
 
-  char resolvedRoot[32];
-  for (const auto* candidate : DICT_ROOT_CANDIDATES) {
-    bool failed = false;
-    if (FsHelpers::resolveRootDirectoryIgnoreCase(candidate, resolvedRoot, sizeof(resolvedRoot), &failed)) {
-      root_ = resolvedRoot;
-      break;
-    }
-    if (failed) {
-      LOG_ERR("DREG", "Could not search the SD root for %s", candidate);
-      return false;
-    }
+  // Every candidate in one pass over the root, which may hold thousands of
+  // books; the first candidate found wins, as before.
+  constexpr size_t CANDIDATES = sizeof(DICT_ROOT_CANDIDATES) / sizeof(DICT_ROOT_CANDIDATES[0]);
+  static_assert(CANDIDATES <= FsHelpers::MAX_ROOT_LOOKUPS, "too many dictionary roots");
+  char resolvedRoots[CANDIDATES][32];
+  char* resolved[CANDIDATES];
+  for (size_t i = 0; i < CANDIDATES; ++i) resolved[i] = resolvedRoots[i];
+  bool failed = false;
+  const uint8_t found = FsHelpers::resolveRootDirectoriesIgnoreCase(DICT_ROOT_CANDIDATES, CANDIDATES, resolved,
+                                                                    sizeof(resolvedRoots[0]), &failed);
+  for (size_t i = 0; i < CANDIDATES && root_.empty(); ++i) {
+    if (found & (1u << i)) root_ = resolvedRoots[i];
+  }
+  if (root_.empty() && failed) {
+    LOG_ERR("DREG", "Could not search the SD root for dictionaries");
+    return false;
   }
 
   if (root_.empty()) {

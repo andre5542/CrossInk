@@ -412,9 +412,14 @@ bool inventoryDirectory(const char* path, uint64_t& hash, bool children) {
 }  // namespace
 bool inventory(uint64_t& fingerprint) {
   fingerprint = 14695981039346656037ull;
-  for (const char* root : {SdCardFontRegistry::FONTS_DIR_HIDDEN, SdCardFontRegistry::FONTS_DIR_VISIBLE}) {
-    char resolved[16];
-    const char* path = FsHelpers::resolveRootDirectoryIgnoreCase(root, resolved, sizeof(resolved)) ? resolved : root;
+  // Both font folders in one pass over the root, which may hold thousands of books.
+  const char* const roots[] = {SdCardFontRegistry::FONTS_DIR_HIDDEN, SdCardFontRegistry::FONTS_DIR_VISIBLE};
+  char hidden[16];
+  char visible[16];
+  char* const resolved[] = {hidden, visible};
+  const uint8_t found = FsHelpers::resolveRootDirectoriesIgnoreCase(roots, 2, resolved, sizeof(hidden));
+  for (size_t i = 0; i < 2; ++i) {
+    const char* path = (found & (1u << i)) ? resolved[i] : roots[i];
     if (!inventoryDirectory(path, fingerprint, true)) {
       LOG_ERR("SDREG", "Could not validate font inventory");
       return false;
@@ -530,13 +535,11 @@ bool SdCardFontRegistry::rebuildIndex(uint64_t fingerprint, uint32_t generation)
 
   char hiddenRoot[16];
   char visibleRoot[16];
-  const char* hiddenPath = FsHelpers::resolveRootDirectoryIgnoreCase(FONTS_DIR_HIDDEN, hiddenRoot, sizeof(hiddenRoot))
-                               ? hiddenRoot
-                               : FONTS_DIR_HIDDEN;
-  const char* visiblePath =
-      FsHelpers::resolveRootDirectoryIgnoreCase(FONTS_DIR_VISIBLE, visibleRoot, sizeof(visibleRoot))
-          ? visibleRoot
-          : FONTS_DIR_VISIBLE;
+  const char* const roots[] = {FONTS_DIR_HIDDEN, FONTS_DIR_VISIBLE};
+  char* const resolved[] = {hiddenRoot, visibleRoot};
+  const uint8_t found = FsHelpers::resolveRootDirectoriesIgnoreCase(roots, 2, resolved, sizeof(hiddenRoot));
+  const char* hiddenPath = (found & 1) ? hiddenRoot : FONTS_DIR_HIDDEN;
+  const char* visiblePath = (found & 2) ? visibleRoot : FONTS_DIR_VISIBLE;
   if (!addFamilySummaries(hiddenPath, false, families_) || !addFamilySummaries(visiblePath, true, families_))
     return false;
   std::sort(families_.begin(), families_.end(),

@@ -407,13 +407,13 @@ bool resolvePreferredSleepDirectory(std::string& sleepDir) {
     LOG_INF("SLP", "Preferred sleep folder missing, falling back: %s", APP_STATE.preferredSleepFolderPath.c_str());
   }
 
-  char defaultSleepDir[16];
-  if (FsHelpers::resolveRootDirectoryIgnoreCase("/.sleep", defaultSleepDir, sizeof(defaultSleepDir)) &&
-      folderExists(defaultSleepDir)) {
-    return true;
-  }
-  return FsHelpers::resolveRootDirectoryIgnoreCase("/sleep", defaultSleepDir, sizeof(defaultSleepDir)) &&
-         folderExists(defaultSleepDir);
+  // Both names in one pass over the root, which may hold thousands of books.
+  char hiddenDir[16];
+  char visibleDir[16];
+  const char* const names[] = {"/.sleep", "/sleep"};
+  char* const resolved[] = {hiddenDir, visibleDir};
+  const uint8_t found = FsHelpers::resolveRootDirectoriesIgnoreCase(names, 2, resolved, sizeof(hiddenDir));
+  return ((found & 1) && folderExists(hiddenDir)) || ((found & 2) && folderExists(visibleDir));
 }
 
 bool openPreferredSleepDirectory(FsFile& dir, std::string& sleepDir) {
