@@ -16,6 +16,7 @@
 #include <cstring>
 
 #include "network/HttpDownloader.h"
+#include "network/HttpRequestDiagnostics.h"
 #include "util/UrlUtils.h"
 
 namespace OpdsCoverCache {
@@ -176,45 +177,71 @@ std::string sizedUrl(const std::string& thumbnailUrl, const int width, const int
   return url;
 }
 
-bool fetch(const std::string& thumbnailUrl, const std::string& cachePath, const int width, const int height,
-           const std::string& username, const std::string& password, const std::string& authorizationOrigin,
-           const std::vector<HttpDownloader::Header>* headers) {
+FetchResult fetch(const std::string& thumbnailUrl, const std::string& cachePath, const int width, const int height,
+                  const std::string& username, const std::string& password, const std::string& authorizationOrigin,
+                  const std::vector<HttpDownloader::Header>* headers) {
   const size_t slash = cachePath.find_last_of('/');
   if (!Storage.ensureDirectoryExists(DIRECTORY) || slash == std::string::npos ||
       !Storage.ensureDirectoryExists(cachePath.substr(0, slash).c_str())) {
-    return false;
+    return FetchResult::FAILED;
   }
   Storage.remove(DOWNLOAD_PATH);
   HttpDownloader::DownloadOptions options;
   options.transport = HttpDownloader::Transport::WOLFSSL;
   options.authorizationOrigin = authorizationOrigin;
+#if CROSSINK_OPDS_WEBP
   options.headers = headers;
-  options.maxBytes = MAX_THUMBNAIL_BYTES;
-  options.maxAttempts = 2;
-  const auto result = HttpDownloader::downloadToFile(sizedUrl(thumbnailUrl, width, height), DOWNLOAD_PATH, nullptr,
-                                                     nullptr, username, password, options);
+#else
+  // Ask for what this build can decode. The caller's headers (a bearer token)
+  // come first; this list is built per cover, a few short strings.
+  std::vector<HttpDownloader::Header> withAccept;
+  withAccept.reserve((headers ? headers->size() : 0) + 1);
+  if (headers) withAccept = *headers;
+  withAccept.emplace_back("Accept", "image/jpeg, image/png");
+  options.headers = &withAccept;
+#endif
+
+  // streamUrl (not downloadToFile) reports the HTTP status, which tells a
+  // missing cover from a server that cannot serve covers at all.
+  FsFile out;
+  if (!Storage.openFileForWrite(TAG, DOWNLOAD_PATH, out)) return FetchResult::FAILED;
+  size_t received = 0;
+  HttpRequestDiagnostics diagnostics;
+  const auto result = HttpDownloader::streamUrl(
+      sizedUrl(thumbnailUrl, width, height),
+      [&out, &received](const uint8_t* data, const size_t len) {
+        received += len;
+        return received <= MAX_THUMBNAIL_BYTES && out.write(data, len) == len;
+      },
+      nullptr, username, password, options, &diagnostics);
+  out.close();
   if (result != HttpDownloader::OK) {
-    LOG_ERR(TAG, "Thumbnail download failed (%d): %s", static_cast<int>(result),
-            UrlUtils::forLog(thumbnailUrl).c_str());
     Storage.remove(DOWNLOAD_PATH);
-    return false;
+    const int status = diagnostics.status;
+    LOG_ERR(TAG, "Thumbnail download failed (%d, HTTP %d): %s", static_cast<int>(result), status,
+            UrlUtils::forLog(thumbnailUrl).c_str());
+    if (status == 404) return FetchResult::NO_COVER;  // Storyteller links a cover for every book
+    // Any other refusal (unauthorized, bad request, server error) will repeat
+    // for every cover; no status at all is a network problem worth retrying.
+    return status >= 400 ? FetchResult::UNSUPPORTED : FetchResult::FAILED;
   }
 
   FsFile source;
-  if (!Storage.openFileForRead(TAG, DOWNLOAD_PATH, source)) return false;
+  if (!Storage.openFileForRead(TAG, DOWNLOAD_PATH, source)) return FetchResult::FAILED;
   uint8_t magic[12] = {};
   const bool haveMagic = source.read(magic, sizeof(magic)) == sizeof(magic);
   const bool isPng = haveMagic && magic[0] == 0x89 && magic[1] == 'P';
+  const bool isJpeg = haveMagic && magic[0] == 0xFF && magic[1] == 0xD8;
   const bool isWebp = haveMagic && std::memcmp(magic, "RIFF", 4) == 0 && std::memcmp(magic + 8, "WEBP", 4) == 0;
   source.seekSet(0);
   if (isWebp) {
 #if !CROSSINK_OPDS_WEBP
-    // Storyteller sends JPEG when asked (format=jpeg, its OPDS links do since
-    // andre5542/storyteller fix/opds-jpeg-covers); older servers send WebP.
-    LOG_ERR(TAG, "WebP thumbnail, but this build has no WebP decoder");
+    // Storyteller ignores "Accept" before andre5542/storyteller
+    // fix/opds-jpeg-covers and sends WebP; every cover will be the same.
+    LOG_INF(TAG, "The server sends WebP covers, which this build cannot show");
     source.close();
     Storage.remove(DOWNLOAD_PATH);
-    return false;
+    return FetchResult::UNSUPPORTED;
 #else
     const bool converted = webpToBmp(source, cachePath, width, height);
     source.close();
@@ -223,13 +250,22 @@ bool fetch(const std::string& thumbnailUrl, const std::string& cachePath, const 
       LOG_ERR(TAG, "Cannot convert WebP thumbnail %s", UrlUtils::forLog(thumbnailUrl).c_str());
       Storage.remove(cachePath.c_str());
     }
-    return converted;
+    return converted ? FetchResult::OK : FetchResult::FAILED;
 #endif
+  }
+  if (!isPng && !isJpeg) {
+    // AVIF (Storyteller's other variant format) says the server will not send
+    // anything else; any other surprise is treated as one bad cover.
+    const bool isAvif = haveMagic && std::memcmp(magic + 4, "ftypavi", 7) == 0;
+    LOG_INF(TAG, "Unsupported cover format (%02x %02x %02x %02x)", magic[0], magic[1], magic[2], magic[3]);
+    source.close();
+    Storage.remove(DOWNLOAD_PATH);
+    return isAvif ? FetchResult::UNSUPPORTED : FetchResult::FAILED;
   }
   FsFile bmp;
   if (!Storage.openFileForWrite(TAG, cachePath, bmp)) {
     source.close();
-    return false;
+    return FetchResult::FAILED;
   }
   // Contain, not crop: the whole cover in the row's 2:3 box.
   const bool converted = isPng ? PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(source, bmp, width, height, true)
@@ -241,7 +277,7 @@ bool fetch(const std::string& thumbnailUrl, const std::string& cachePath, const 
     LOG_ERR(TAG, "Cannot convert thumbnail %s", UrlUtils::forLog(thumbnailUrl).c_str());
     Storage.remove(cachePath.c_str());
   }
-  return converted;
+  return converted ? FetchResult::OK : FetchResult::FAILED;
 }
 
 bool loadBw1(const std::string& cachePath, uint8_t* out, const size_t capacity, uint16_t& width, uint16_t& height) {

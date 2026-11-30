@@ -135,7 +135,12 @@ class OpdsBookBrowserActivity final : public Activity {
   // Network fetches wait until the buttons have been idle this long, so
   // scrolling stays responsive; covers already on the card load at once.
   static constexpr unsigned long COVER_FETCH_IDLE_MS = 1500;
-  bool coversEnabled() const { return storytellerLibrary && listHasBooks; }
+  // Off for the rest of this visit once the server sends covers this build
+  // cannot decode, or after COVER_MAX_FAILURES failures in a row.
+  bool coversOff = false;
+  uint8_t coverFailures = 0;
+  static constexpr uint8_t COVER_MAX_FAILURES = 3;
+  bool coversEnabled() const { return storytellerLibrary && listHasBooks && !coversOff; }
   void resetCovers();
   void pumpCovers();
 #endif

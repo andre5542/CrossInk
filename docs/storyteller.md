@@ -62,15 +62,22 @@ status in Storyteller), **Recently Added**, **All books**, **Collections**,
 
 ### Covers
 
-On the **X4 Classic**, book lists show each book's cover. Covers are fetched
-once at the size they are drawn and kept on the card.
+Book lists show each book's cover. Covers are fetched once at the size they
+are drawn and kept on the card.
 
-Storyteller sends covers as WebP, so the X4 Classic build includes a small
-WebP decoder. The X3 and X4 builds show lists without covers to save space.
-A Storyteller server running the `fix/opds-jpeg-covers` branch of
-[andre5542/storyteller](https://github.com/andre5542/storyteller) sends JPEG
-covers to OPDS readers instead; that change is not part of Storyteller itself
-yet.
+- **X4 Classic**: Storyteller sends covers as WebP, which the X4 Classic can
+  decode.
+- **X3 and X4**: these show JPEG and PNG covers only, to save space, and ask
+  the server for those. A Storyteller server running the
+  `fix/opds-jpeg-covers` branch of
+  [andre5542/storyteller](https://github.com/andre5542/storyteller) sends
+  JPEG; that change is not part of Storyteller itself yet. With any other
+  Storyteller server, the first cover arrives as WebP, so the reader stops
+  asking and shows the list as text for the rest of the visit.
+
+The list also falls back to text when the server refuses cover requests, or
+after three cover downloads in a row fail. Books without a cover keep an empty
+space beside the title.
 
 ## Sync your position
 

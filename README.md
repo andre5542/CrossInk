@@ -1,6 +1,6 @@
 > **This is a personal fork of [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader)** with a focus on improved fonts and minimal reading stats.
 
-> **Branch `feat/storyteller-sync`** adds [Storyteller](https://storyteller-platform.dev/docs/welcome) support: position sync with Storyteller's phone app and read-aloud player, account linking by code, and a Storyteller library under File Transfer with background "Download all" (covers on the X4 Classic). It has been tested in the simulator against a local Storyteller server, not yet on a real reader. See [Storyteller](./docs/storyteller.md).
+> **Branch `feat/storyteller-sync`** adds [Storyteller](https://storyteller-platform.dev/docs/welcome) support: position sync with Storyteller's phone app and read-aloud player, account linking by code, and a Storyteller library under File Transfer with background "Download all" and covers. It has been tested in the simulator against a local Storyteller server, not yet on a real reader. See [Storyteller](./docs/storyteller.md).
 
 ### Supported Devices
 

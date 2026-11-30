@@ -1728,9 +1728,28 @@ void OpdsBookBrowserActivity::pumpCovers() {
   bool ok = Storage.exists(path.c_str());
   if (!ok && millis() - lastInputMs < COVER_FETCH_IDLE_MS) return;  // fetch once the buttons rest
   if (!ok) {
-    OpdsDownloadQueue::NetworkGuard guard;
-    ok = OpdsCoverCache::fetch(url, path, boxWidth, coverSize, server.username, server.password,
-                               UrlUtils::ensureProtocol(server.url), authHeaders.get());
+    auto result = OpdsCoverCache::FetchResult::FAILED;
+    {
+      OpdsDownloadQueue::NetworkGuard guard;
+      result = OpdsCoverCache::fetch(url, path, boxWidth, coverSize, server.username, server.password,
+                                     UrlUtils::ensureProtocol(server.url), authHeaders.get());
+    }
+    ok = result == OpdsCoverCache::FetchResult::OK;
+    // A book without a cover is normal; only real failures count.
+    if (result != OpdsCoverCache::FetchResult::NO_COVER) coverFailures = ok ? 0 : coverFailures + 1;
+    if (result == OpdsCoverCache::FetchResult::UNSUPPORTED || coverFailures >= COVER_MAX_FAILURES) {
+      // Every other cover would fail the same way: stop asking and draw the
+      // list as text. Covers already on the card stay unused until next time.
+      LOG_INF("OPDS", "Covers off for this visit (%s)",
+              result == OpdsCoverCache::FetchResult::UNSUPPORTED ? "not supported by the server" : "repeated failures");
+      {
+        RenderLock lock;
+        coversOff = true;
+        coverEntry.fill(-1);
+      }
+      requestUpdate();
+      return;
+    }
   }
   uint16_t width = 0;
   uint16_t height = 0;

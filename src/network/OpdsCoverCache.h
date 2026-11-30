@@ -24,10 +24,20 @@ std::string pathFor(const std::string& thumbnailUrl, int width, int height);
 // thumbnail at roughly the size drawn instead of a full-size cover.
 std::string sizedUrl(const std::string& thumbnailUrl, int width, int height);
 
+enum class FetchResult : uint8_t {
+  OK,
+  NO_COVER,     // 404: this book has no cover
+  FAILED,       // this cover: network error, bad image, card full
+  UNSUPPORTED,  // every cover will fail: an error status other than 404, or a
+                // format this build cannot decode (WebP without CROSSINK_OPDS_WEBP)
+};
+
 // Downloads `thumbnailUrl` and stores it as a 1-bit BMP at `cachePath`.
-bool fetch(const std::string& thumbnailUrl, const std::string& cachePath, int width, int height,
-           const std::string& username, const std::string& password, const std::string& authorizationOrigin,
-           const std::vector<HttpDownloader::Header>* headers = nullptr);
+// Builds without a WebP decoder ask for JPEG or PNG ("Accept"), which
+// Storyteller honours from andre5542/storyteller fix/opds-jpeg-covers on.
+FetchResult fetch(const std::string& thumbnailUrl, const std::string& cachePath, int width, int height,
+                  const std::string& username, const std::string& password, const std::string& authorizationOrigin,
+                  const std::vector<HttpDownloader::Header>* headers = nullptr);
 
 // Reads a 1-bit BMP into `out` as FreeInkUI BW1 rows (MSB first, set bit =
 // ink). `capacity` bounds the bytes written; width/height receive the size.

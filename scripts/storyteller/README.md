@@ -50,6 +50,8 @@ with `approve_device.ts XXXX-XXXX`. The token lands in `koreader.json` as
 
 ## Simulator notes
 
+- `pio run -e simulator` matches the X3/X4 build: covers in JPEG or PNG only.
+  `pio run -e simulator-webp` adds the X4 Classic's WebP decoder.
 - The simulator has no button capture task, so key presses sent while the
   firmware is blocked (a network request, a page build) are lost. Hold keys
   for 200-300 ms and leave a few seconds after anything that loads.
