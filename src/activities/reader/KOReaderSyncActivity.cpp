@@ -474,7 +474,11 @@ void KOReaderSyncActivity::performSync() {
     remoteProgress = std::move(*injectedRemote);
     injectedRemote.reset();
   } else {
-    result = KOReaderSyncClient::getProgress(documentHash, remoteProgress);
+    // Storyteller finds the book by file name or title the first time.
+    KOReaderMetadata hint;
+    hint.filename = epubPath.substr(epubPath.find_last_of('/') + 1);
+    hint.title = bookTitle;
+    result = KOReaderSyncClient::getProgress(documentHash, remoteProgress, &hint);
   }
   LOG_DBG("KOSync", "Remote (%s): result=%d http=%d doc=%s remote=%.6f xpath=%s", matchMethodName(primaryMatchMethod),
           result, KOReaderSyncClient::lastHttpCode, documentHash.c_str(), remoteProgress.percentage,

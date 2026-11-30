@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""Small standard-library Storyteller server for simulator testing.
+
+It covers the parts of the Storyteller API that CrossInk uses:
+
+  POST /api/v2/token                         form login -> bearer token
+  GET  /api/v2/books?search=&limit=&offset=  library list (JSON)
+  GET  /api/v2/books/<uuid>/files?format=    book download
+  GET  /api/v3/books/<uuid>/progress?format= reading position (404 when none)
+  POST /api/v3/books/<uuid>/progress?format= save a reading position
+  GET  /opds/v1, /opds/v1/books              OPDS 1.2 Atom feeds (Basic auth)
+
+Response shapes follow the Storyteller web server (applications/web). Every
+.epub in --books becomes one book; its uuid is derived from the file name so
+it stays the same between runs.
+
+Usage:
+  python3 scripts/mock_storyteller_server.py --books ./storyteller-books \
+      [--port 8001] [--user reader] [--password secret] \
+      [--seed "<file stem>=<progression>=<crengine xpath>"]
+"""
+
+import argparse
+import base64
+import datetime
+import json
+import os
+import re
+import sys
+import threading
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+from xml.sax.saxutils import escape
+
+STATE_LOCK = threading.Lock()
+BOOKS = {}  # uuid -> {"uuid", "title", "author", "path"}
+PROGRESS = {}  # (uuid, format) -> progression document
+TOKENS = set()
+ARGS = None
+
+
+def log(msg):
+    print(f"[mock-storyteller] {msg}", flush=True)
+
+
+def book_uuid(stem):
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, "storyteller-mock:" + stem))
+
+
+def load_books(folder):
+    for name in sorted(os.listdir(folder)):
+        if not name.lower().endswith(".epub"):
+            continue
+        stem = name[:-5]
+        title, _, author = stem.partition(" - ")
+        uid = book_uuid(stem)
+        BOOKS[uid] = {
+            "uuid": uid,
+            "title": title.strip(),
+            "author": author.strip() or "Unknown",
+            "path": os.path.join(folder, name),
+            "stem": stem,
+        }
+
+
+def book_json(book):
+    # Subset of BookWithRelations: selectAll("book") plus related objects.
+    return {
+        "uuid": book["uuid"],
+        "id": abs(hash(book["uuid"])) % 100000,
+        "title": book["title"],
+        "subtitle": None,
+        "language": "en",
+        "authors": [{"uuid": book_uuid("author:" + book["author"]), "name": book["author"], "role": "aut"}],
+        "series": [],
+        "collections": [],
+        "tags": [],
+        "ebook": {"uuid": book_uuid("ebook:" + book["stem"]), "filepath": book["path"], "missing": 0},
+        "readaloud": None,
+        "audiobook": None,
+        "position": None,
+        "status": None,
+    }
+
+
+def iso_now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$")
+
+
+def parse_iso(value):
+    return datetime.datetime.fromisoformat(value)  # Python 3.11+ accepts the trailing Z
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "MockStoryteller/1.0"
+
+    def log_message(self, fmt, *args):
+        log("%s %s" % (self.command, fmt % args))
+
+    # --- helpers -----------------------------------------------------------
+    def send_json(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send_empty(self, status):
+        self.send_response(status)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def read_body(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(length) if length else b""
+
+    def authorized(self):
+        auth = self.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            return auth[7:] in TOKENS
+        if auth.startswith("Basic "):
+            try:
+                user, _, password = base64.b64decode(auth[6:]).decode().partition(":")
+            except Exception:
+                return False
+            return user == ARGS.user and password == ARGS.password
+        return False
+
+    def require_auth(self, basic_challenge=False):
+        if self.authorized():
+            return True
+        self.send_response(401)
+        if basic_challenge:
+            self.send_header("WWW-Authenticate", 'Basic realm="Storyteller"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return False
+
+    # --- routes --------------------------------------------------------------
+    def do_POST(self):
+        url = urlparse(self.path)
+        if url.path == "/api/v2/token":
+            form = parse_qs(self.read_body().decode())
+            user = (form.get("usernameOrEmail") or [None])[0]
+            password = (form.get("password") or [None])[0]
+            if user is None or password is None:
+                return self.send_empty(400)
+            if user != ARGS.user or password != ARGS.password:
+                return self.send_empty(401)
+            token = str(uuid.uuid4())
+            with STATE_LOCK:
+                TOKENS.add(token)
+            return self.send_json(200, {"access_token": token, "expires_in": 2592000000, "token_type": "bearer"})
+
+        match = re.fullmatch(r"/api/v3/books/([0-9a-f-]{36})/progress", url.path)
+        if match:
+            if not self.require_auth():
+                return
+            return self.post_progress(match.group(1), parse_qs(url.query))
+        self.send_empty(404)
+
+    def post_progress(self, uid, query):
+        fmt = (query.get("format") or [None])[0]
+        if fmt not in ("ebook", "audiobook", "readaloud"):
+            return self.send_json(400, {"message": "bad format"})
+        if uid not in BOOKS:
+            return self.send_json(404, {"message": f"Could not find book with id {uid}"})
+        try:
+            doc = json.loads(self.read_body())
+        except ValueError:
+            return self.send_json(400, {"message": "invalid json"})
+        problems = []
+        if not isinstance(doc.get("modified"), str) or not ISO_RE.match(doc["modified"]):
+            problems.append("modified must be an ISO datetime ending in Z")
+        device = doc.get("device")
+        if not isinstance(device, dict) or not isinstance(device.get("name"), str) or \
+                not re.match(r"^[a-z][a-z0-9+.-]*://[^/\s]+", str(device.get("id", ""))):
+            problems.append("device must be {id: url, name}")
+        progression = doc.get("progression")
+        if not isinstance(progression, (int, float)) or not 0 <= progression <= 1:
+            problems.append("progression must be a number 0..1")
+        refs = doc.get("references")
+        if not isinstance(refs, list) or not refs or not all(isinstance(r, str) for r in refs):
+            problems.append("references must be a non-empty string list")
+        if problems:
+            log("rejected progress: " + "; ".join(problems))
+            return self.send_json(400, {"formErrors": problems})
+        with STATE_LOCK:
+            current = PROGRESS.get((uid, fmt))
+            if current and parse_iso(current["modified"]) > parse_iso(doc["modified"]):
+                return self.send_json(409, {"message": "Progression already exists with a later timestamp"})
+            stored = {k: doc[k] for k in ("modified", "device", "progression", "references")}
+            if "title" in doc:
+                stored["title"] = doc["title"]
+            PROGRESS[(uid, fmt)] = stored
+        log(f"saved progress for '{BOOKS[uid]['title']}': {progression:.4f} {refs}")
+        self.send_json(201, stored)
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        query = parse_qs(url.query)
+
+        if url.path == "/api/v2/books":
+            if not self.require_auth():
+                return
+            books = sorted(BOOKS.values(), key=lambda b: b["title"].lower())
+            search = (query.get("search") or [""])[0].lower()
+            if search:
+                books = [b for b in books if search in b["title"].lower() or search in b["author"].lower()]
+            offset = int((query.get("offset") or ["0"])[0])
+            limit = int((query.get("limit") or ["0"])[0]) or len(books)
+            return self.send_json(200, [book_json(b) for b in books[offset:offset + limit]])
+
+        match = re.fullmatch(r"/api/v2/books/([0-9a-f-]{36})/files", url.path)
+        if match:
+            if not self.require_auth(basic_challenge=True):
+                return
+            book = BOOKS.get(match.group(1))
+            if not book:
+                return self.send_json(404, {"message": "Not found"})
+            with open(book["path"], "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/epub+zip")
+            self.send_header("Content-Disposition", f'attachment; filename="{book["stem"]}.epub"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        match = re.fullmatch(r"/api/v3/books/([0-9a-f-]{36})/progress", url.path)
+        if match:
+            if not self.require_auth():
+                return
+            fmt = (query.get("format") or [None])[0]
+            if fmt not in ("ebook", "audiobook", "readaloud"):
+                return self.send_json(400, {"message": "bad format"})
+            with STATE_LOCK:
+                doc = PROGRESS.get((match.group(1), fmt))
+            if not doc:
+                return self.send_json(404, {"message": "No progression found"})
+            return self.send_json(200, doc)
+
+        if url.path.rstrip("/") in ("/opds/v1", "/opds/v1/books"):
+            if not self.require_auth(basic_challenge=True):
+                return
+            return self.send_opds(url.path.rstrip("/").endswith("/books"))
+
+        self.send_empty(404)
+
+    def send_opds(self, acquisition):
+        now = iso_now()
+        if not acquisition:
+            body = f"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog">
+  <id>urn:storyteller:root</id>
+  <title>Storyteller</title>
+  <updated>{now}</updated>
+  <link rel="self" href="/opds/v1" type="application/atom+xml;profile=opds-catalog;kind=navigation"/>
+  <entry>
+    <title>All books</title>
+    <id>urn:storyteller:all</id>
+    <updated>{now}</updated>
+    <link rel="subsection" href="/opds/v1/books" type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+  </entry>
+</feed>"""
+            kind = "navigation"
+        else:
+            entries = []
+            for book in sorted(BOOKS.values(), key=lambda b: b["title"].lower()):
+                entries.append(f"""  <entry>
+    <title>{escape(book["title"])}</title>
+    <id>urn:uuid:{book["uuid"]}</id>
+    <updated>{now}</updated>
+    <author><name>{escape(book["author"])}</name></author>
+    <link rel="http://opds-spec.org/acquisition" href="/api/v2/books/{book["uuid"]}/files?format=ebook" type="application/epub+zip"/>
+  </entry>""")
+            body = f"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog">
+  <id>urn:storyteller:books</id>
+  <title>All books</title>
+  <updated>{now}</updated>
+  <link rel="self" href="/opds/v1/books" type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+{chr(10).join(entries)}
+</feed>"""
+            kind = "acquisition"
+        data = body.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", f"application/atom+xml;profile=opds-catalog;kind={kind}")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def main():
+    global ARGS
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--books", required=True, help="folder of .epub files named 'Title - Author.epub'")
+    parser.add_argument("--port", type=int, default=8001)
+    parser.add_argument("--user", default="reader")
+    parser.add_argument("--password", default="secret")
+    parser.add_argument("--seed", action="append", default=[],
+                        help="'<file stem>=<progression>=<crengine xpath>': a position saved by another device")
+    ARGS = parser.parse_args()
+    load_books(ARGS.books)
+    if not BOOKS:
+        sys.exit(f"No .epub files in {ARGS.books}")
+    for seed in ARGS.seed:
+        stem, progression, xpath = seed.split("=", 2)
+        uid = book_uuid(stem)
+        if uid not in BOOKS:
+            sys.exit(f"--seed: no book file named {stem}.epub")
+        PROGRESS[(uid, "ebook")] = {
+            "modified": iso_now(),
+            "device": {"id": "http://storyteller.local:8001", "name": "Pixel 9 (Storyteller)"},
+            "progression": float(progression),
+            "references": [f"#crengine({xpath})"],
+        }
+    for book in BOOKS.values():
+        log(f"book {book['uuid']}  {book['title']} - {book['author']}")
+    server = ThreadingHTTPServer(("127.0.0.1", ARGS.port), Handler)
+    log(f"listening on http://127.0.0.1:{ARGS.port} (user {ARGS.user!r})")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

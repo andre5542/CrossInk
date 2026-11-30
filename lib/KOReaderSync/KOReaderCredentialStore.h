@@ -33,7 +33,10 @@ enum class SyncServerSupport : uint8_t {
  * but prevents casual reading and ties credentials to the specific device).
  */
 
-enum class KOReaderServerType : uint8_t { CROSSPOINT = 0, KOSYNC = 1, OTHER = 2 };
+// STORYTELLER speaks Storyteller's own API (bearer token, /api/v3 progress) instead
+// of KOSync; KOReaderSyncClient routes its calls to StorytellerSync.
+enum class KOReaderServerType : uint8_t { CROSSPOINT = 0, KOSYNC = 1, OTHER = 2, STORYTELLER = 3 };
+constexpr uint8_t KOREADER_SERVER_TYPE_COUNT = 4;
 
 class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore> {
  private:
@@ -97,7 +100,11 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
     ensureLoaded();
     return serverType;
   }
-  bool supportsRichProgress() const { return getServerType() != KOReaderServerType::KOSYNC; }
+  bool supportsRichProgress() const {
+    const auto type = getServerType();
+    return type == KOReaderServerType::CROSSPOINT || type == KOReaderServerType::OTHER;
+  }
+  bool isStoryteller() const { return getServerType() == KOReaderServerType::STORYTELLER; }
   bool supportsExtendedMetadata() const { return getServerType() == KOReaderServerType::OTHER; }
   bool setCustomHeader(size_t index, const std::string& name, const std::string& value);
   const std::array<HttpHeader, 2>& getCustomHeaders() const {

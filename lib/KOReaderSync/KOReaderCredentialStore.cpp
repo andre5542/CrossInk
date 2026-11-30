@@ -80,7 +80,7 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
   if (cfgVersion < 3 || type.isNull()) {
     serverType = usesCrossPointSyncServer() ? KOReaderServerType::CROSSPOINT : KOReaderServerType::KOSYNC;
     needsResave = true;
-  } else if (type.is<unsigned>() && type.as<unsigned>() <= 2) {
+  } else if (type.is<unsigned>() && type.as<unsigned>() < KOREADER_SERVER_TYPE_COUNT) {
     serverType = static_cast<KOReaderServerType>(type.as<unsigned>());
   } else {
     serverType = KOReaderServerType::KOSYNC;
@@ -184,6 +184,8 @@ bool KOReaderCredentialStore::usesCrossPointSyncServer() const { return getBaseU
 
 SyncServerSupport KOReaderCredentialStore::getServerSupport() const {
   ensureLoaded();
+  // Storyteller has no CrossPoint stats or clippings API.
+  if (serverType == KOReaderServerType::STORYTELLER) return SyncServerSupport::UNSUPPORTED;
   const std::string base = getBaseUrl();
   if (base == DEFAULT_SERVER_URL) return SyncServerSupport::SUPPORTED;
   // A changed URL (from the device or the web portal) invalidates what was learned.
@@ -244,7 +246,7 @@ void KOReaderCredentialStore::setSyncBehavior(KOReaderSyncBehavior behavior) {
 
 void KOReaderCredentialStore::setServerType(KOReaderServerType type) {
   ensureLoaded();
-  serverType = static_cast<unsigned>(type) <= 2 ? type : KOReaderServerType::KOSYNC;
+  serverType = static_cast<unsigned>(type) < KOREADER_SERVER_TYPE_COUNT ? type : KOReaderServerType::KOSYNC;
 }
 
 bool KOReaderCredentialStore::setCustomHeader(size_t index, const std::string& name, const std::string& value) {

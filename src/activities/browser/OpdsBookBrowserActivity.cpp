@@ -13,11 +13,13 @@
 #include <OpdsFeedParser.h>
 #include <OpdsSearchTemplate.h>
 #include <OpenSearchDescParser.h>
+#include <StorytellerSync.h>
 #include <WiFi.h>
 #include <ZipFile.h>
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <utility>
 
 #include "CrossPointSettings.h"
@@ -43,6 +45,17 @@
 #include "util/UrlUtils.h"
 
 namespace fui = freeink::ui;
+
+#ifdef SIMULATOR
+namespace {
+// The simulator shows a built-in demo catalog. CROSSINK_SIM_LIVE_OPDS=1 browses
+// the configured server instead (for example a local mock catalog).
+bool simulatorDemoCatalog() {
+  static const bool demo = std::getenv("CROSSINK_SIM_LIVE_OPDS") == nullptr;
+  return demo;
+}
+}  // namespace
+#endif
 
 namespace {
 constexpr size_t OPDS_DOWNLOAD_BUFFER_SIZE = 2048;
@@ -264,6 +277,7 @@ void OpdsBookBrowserActivity::loop() {
 
   if (state == BrowserState::DOWNLOADING) {
 #ifdef SIMULATOR
+    if (!simulatorDemoCatalog()) return;
     if (uiReady) {
       const fui::InputSnapshot snap = touchSnapshotFrom(mappedInput);
       if (snap.touchPressed || snap.touchReleased) app.route(snap);
@@ -627,32 +641,35 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
   }
 
 #ifdef SIMULATOR
-  clearEntries();
-  searchTemplate = "simulator://search?query={searchTerms}";
+  if (simulatorDemoCatalog()) {
+    clearEntries();
+    searchTemplate = "simulator://search?query={searchTerms}";
 
-  if (path.empty()) {
-    appendEntry(OpdsEntry{OpdsEntryType::NAVIGATION, "Browse fiction", "", "/fiction", ""});
-    appendEntry(OpdsEntry{OpdsEntryType::BOOK, "The Left Hand of Darkness", "Ursula K. Le Guin",
-                          "/books/the-left-hand-of-darkness.epub", ""});
-    appendEntry(
-        OpdsEntry{OpdsEntryType::BOOK, "A Room of One's Own", "Virginia Woolf", "/books/a-room-of-ones-own.epub", ""});
-    appendEntry(OpdsEntry{OpdsEntryType::BOOK, "Frankenstein", "Mary Shelley", "/books/frankenstein.epub", ""});
-    snprintf(entries[1].description.data(), entries[1].description.size(), "%s",
-             "A visitor to a distant world must learn to understand its people. "
-             "This catalog description can be read before choosing Download. "
-             "Use the page buttons or swipe to read the rest at larger text sizes.");
-  } else {
-    appendEntry(
-        OpdsEntry{OpdsEntryType::BOOK, "The Dispossessed", "Ursula K. Le Guin", "/books/the-dispossessed.epub", ""});
-    appendEntry(OpdsEntry{OpdsEntryType::BOOK, "Kindred", "Octavia E. Butler", "/books/kindred.epub", ""});
-    appendEntry(OpdsEntry{OpdsEntryType::BOOK, "The Time Machine", "H. G. Wells", "/books/the-time-machine.epub", ""});
+    if (path.empty()) {
+      appendEntry(OpdsEntry{OpdsEntryType::NAVIGATION, "Browse fiction", "", "/fiction", ""});
+      appendEntry(OpdsEntry{OpdsEntryType::BOOK, "The Left Hand of Darkness", "Ursula K. Le Guin",
+                            "/books/the-left-hand-of-darkness.epub", ""});
+      appendEntry(OpdsEntry{OpdsEntryType::BOOK, "A Room of One's Own", "Virginia Woolf",
+                            "/books/a-room-of-ones-own.epub", ""});
+      appendEntry(OpdsEntry{OpdsEntryType::BOOK, "Frankenstein", "Mary Shelley", "/books/frankenstein.epub", ""});
+      snprintf(entries[1].description.data(), entries[1].description.size(), "%s",
+               "A visitor to a distant world must learn to understand its people. "
+               "This catalog description can be read before choosing Download. "
+               "Use the page buttons or swipe to read the rest at larger text sizes.");
+    } else {
+      appendEntry(
+          OpdsEntry{OpdsEntryType::BOOK, "The Dispossessed", "Ursula K. Le Guin", "/books/the-dispossessed.epub", ""});
+      appendEntry(OpdsEntry{OpdsEntryType::BOOK, "Kindred", "Octavia E. Butler", "/books/kindred.epub", ""});
+      appendEntry(
+          OpdsEntry{OpdsEntryType::BOOK, "The Time Machine", "H. G. Wells", "/books/the-time-machine.epub", ""});
+    }
+
+    selectorIndex = 0;
+    topIndex = 0;
+    state = BrowserState::BROWSING;
+    requestUpdate();
+    return;
   }
-
-  selectorIndex = 0;
-  topIndex = 0;
-  state = BrowserState::BROWSING;
-  requestUpdate();
-  return;
 #endif
 
   if (server.url.empty()) {
@@ -1020,10 +1037,12 @@ void OpdsBookBrowserActivity::downloadBook(DownloadRequest request, const std::s
   requestUpdate(true);
 
 #ifdef SIMULATOR
-  downloadProgress = 1;
-  downloadTotal = 2;
-  requestUpdate(true);
-  return;
+  if (simulatorDemoCatalog()) {
+    downloadProgress = 1;
+    downloadTotal = 2;
+    requestUpdate(true);
+    return;
+  }
 #endif
 
   // This temporary is intentionally retained until downloadToFile returns;
@@ -1111,6 +1130,8 @@ void OpdsBookBrowserActivity::downloadBook(DownloadRequest request, const std::s
 void OpdsBookBrowserActivity::finishDownload(DownloadRequest request, const HttpDownloader::DownloadError result,
                                              const std::string& resolvedPath) {
   if (result == HttpDownloader::OK) {
+    // A book from Storyteller's catalog keeps its Storyteller id for progress sync.
+    StorytellerSync::rememberDownload(request.url, resolvedPath);
     if (!clearBookCachePreservingUserState(resolvedPath, true)) {
       LOG_ERR("OPDS", "File saved but cache refresh failed: %s", resolvedPath.c_str());
       RenderLock lock;

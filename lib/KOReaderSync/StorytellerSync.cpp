@@ -1,0 +1,531 @@
+#include "StorytellerSync.h"
+
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <HalStorage.h>
+#include <HttpHeader.h>
+#include <JsonFileReader.h>
+#include <Logging.h>
+#include <SecureHttpClient.h>
+
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+
+#include "KOReaderCredentialStore.h"
+#include "Memory.h"
+
+namespace StorytellerSync {
+namespace {
+
+constexpr const char* TAG = "Storyteller";
+constexpr const char* MAP_PATH = "/.crosspoint/storyteller_books.tsv";
+constexpr const char* RESPONSE_PATH = "/.crosspoint/storyteller.tmp";
+// Library search results carry every book field (descriptions included), so
+// they are staged on SD and parsed through a filter instead of held in RAM.
+constexpr size_t MAX_SEARCH_BYTES = 128 * 1024;
+constexpr size_t MAX_PROGRESS_BYTES = 16 * 1024;
+constexpr size_t MAX_TOKEN_BYTES = 2048;
+constexpr size_t UUID_LEN = 36;
+// One map line: uuid, format, document hash, file name. FAT names are <= 255
+// bytes, so 384 covers the longest line; allocated once per lookup.
+constexpr size_t MAP_LINE_CAP = 384;
+// Before 2023 means the clock was never set; Storyteller would reject the
+// position as older than any it already has.
+constexpr time_t MIN_VALID_TIME = 1672531200;
+
+// Bearer token for this boot. The sync flow runs in a fresh network boot, so
+// a token is requested at most once per sync; nothing is written to SD.
+std::string accessToken;
+
+struct BookRef {
+  char uuid[UUID_LEN + 1] = {};
+  char format[12] = "ebook";
+};
+
+bool isUuid(const char* text, size_t length) {
+  if (length != UUID_LEN) return false;
+  for (size_t i = 0; i < UUID_LEN; i++) {
+    const char c = text[i];
+    const bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+    if (dash ? c != '-' : !std::isxdigit(static_cast<unsigned char>(c))) return false;
+  }
+  return true;
+}
+
+const char* baseName(const std::string& path) {
+  const auto slash = path.find_last_of('/');
+  return slash == std::string::npos ? path.c_str() : path.c_str() + slash + 1;
+}
+
+// application/x-www-form-urlencoded and query values: keep unreserved bytes.
+std::string percentEncode(const std::string& value) {
+  static constexpr char HEX_DIGITS[] = "0123456789ABCDEF";  // Arduino defines HEX
+  std::string out;
+  out.reserve(value.size() * 3);
+  for (const unsigned char c : value) {
+    if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+      out.push_back(static_cast<char>(c));
+    } else {
+      out.push_back('%');
+      out.push_back(HEX_DIGITS[c >> 4]);
+      out.push_back(HEX_DIGITS[c & 0x0F]);
+    }
+  }
+  return out;
+}
+
+std::string percentDecode(const char* value) {
+  std::string out;
+  out.reserve(std::strlen(value));
+  for (const char* p = value; *p; p++) {
+    if (*p == '%' && std::isxdigit(static_cast<unsigned char>(p[1])) &&
+        std::isxdigit(static_cast<unsigned char>(p[2]))) {
+      const char hex[3] = {p[1], p[2], '\0'};
+      out.push_back(static_cast<char>(std::strtol(hex, nullptr, 16)));
+      p += 2;
+    } else {
+      out.push_back(*p);
+    }
+  }
+  return out;
+}
+
+bool sameTitle(const char* a, const char* b) {
+  // Case-insensitive, ignoring surrounding and repeated whitespace.
+  auto skipSpace = [](const char*& p) {
+    while (*p && std::isspace(static_cast<unsigned char>(*p))) p++;
+  };
+  skipSpace(a);
+  skipSpace(b);
+  while (*a && *b) {
+    if (std::isspace(static_cast<unsigned char>(*a)) && std::isspace(static_cast<unsigned char>(*b))) {
+      skipSpace(a);
+      skipSpace(b);
+      continue;
+    }
+    if (std::tolower(static_cast<unsigned char>(*a)) != std::tolower(static_cast<unsigned char>(*b))) return false;
+    a++;
+    b++;
+  }
+  skipSpace(a);
+  skipSpace(b);
+  return *a == '\0' && *b == '\0';
+}
+
+bool insufficientHeap() {
+  const uint32_t freeHeap = ESP.getFreeHeap();
+  const uint32_t maxAlloc = ESP.getMaxAllocHeap();
+  if (freeHeap < KOReaderSyncClient::MIN_FREE_HEAP_FOR_TLS ||
+      maxAlloc < KOReaderSyncClient::MIN_MAX_ALLOC_HEAP_FOR_TLS) {
+    LOG_ERR(TAG, "Not enough heap for a request: %u free, %u max alloc", static_cast<unsigned>(freeHeap),
+            static_cast<unsigned>(maxAlloc));
+    return true;
+  }
+  return false;
+}
+
+// Sends one request. A 2xx response body (up to maxBytes) is written to
+// RESPONSE_PATH; other bodies are discarded. Returns the HTTP status, or a
+// negative value when the request did not complete.
+int send(const char* method, const std::string& url, const char* contentType, const std::string& body,
+         const bool withToken, const size_t maxBytes, Error& error) {
+  error = KOReaderSyncClient::OK;
+  if (insufficientHeap()) {
+    error = KOReaderSyncClient::LOW_MEMORY;
+    return -1;
+  }
+  if (!Storage.ensureDirectoryExists("/.crosspoint")) {
+    error = KOReaderSyncClient::STORAGE_ERROR;
+    return -1;
+  }
+  FsFile file;
+  if (!Storage.openFileForWrite(TAG, RESPONSE_PATH, file)) {
+    error = KOReaderSyncClient::STORAGE_ERROR;
+    return -1;
+  }
+  freeink::SecureHttpClient http;
+  http.setInsecure();
+  if (!http.begin(url)) {
+    LOG_ERR(TAG, "Bad URL: %s", url.c_str());
+    file.close();
+    error = KOReaderSyncClient::NETWORK_ERROR;
+    return -1;
+  }
+  http.addHeader("Accept", "application/json");
+  if (withToken) http.addHeader("Authorization", "Bearer " + accessToken);
+  if (contentType) http.addHeader("Content-Type", contentType);
+  applyCustomHttpHeaders(http, KOREADER_STORE.getCustomHeaders());
+
+  size_t stored = 0;
+  bool tooLarge = false;
+  bool writeFailed = false;
+  // A GET carries no payload (and so no Content-Length header).
+  const auto* payload = body.empty() ? nullptr : reinterpret_cast<const uint8_t*>(body.data());
+  const int status = http.sendRequest(method, payload, body.size(), [&](const uint8_t* data, const size_t length) {
+    const int code = http.getStatus();
+    if (code < 200 || code >= 300) return true;  // drain error bodies
+    if (length > maxBytes - stored) {
+      tooLarge = true;
+      return false;
+    }
+    if (file.write(data, length) != length) {
+      writeFailed = true;
+      return false;
+    }
+    stored += length;
+    return true;
+  });
+  const bool complete = http.responseComplete() || (status == 204 && stored == 0);
+  http.end();
+  const bool synced = file.sync();
+  const bool closed = file.close() && synced;
+  KOReaderSyncClient::lastHttpCode = status;
+  KOReaderSyncClient::lastTransportError = status < 0 ? status : 0;
+  if (status <= 0) {
+    error = KOReaderSyncClient::NETWORK_ERROR;
+    return status;
+  }
+  if (status >= 200 && status < 300) {
+    if (tooLarge) {
+      LOG_ERR(TAG, "Response larger than %u bytes", static_cast<unsigned>(maxBytes));
+      error = KOReaderSyncClient::RESPONSE_TOO_LARGE;
+    } else if (writeFailed || !closed) {
+      LOG_ERR(TAG, "Cannot store response");
+      error = KOReaderSyncClient::STORAGE_ERROR;
+    } else if (!complete) {
+      LOG_ERR(TAG, "Incomplete response");
+      error = KOReaderSyncClient::NETWORK_ERROR;
+    }
+  }
+  return status;
+}
+
+Error parseResponse(JsonDocument& doc, const JsonDocument& filter) {
+  FsFile file;
+  if (!Storage.openFileForRead(TAG, RESPONSE_PATH, file)) return KOReaderSyncClient::STORAGE_ERROR;
+  serialization::JsonFileReader reader(file);
+  const auto result = deserializeJson(doc, reader, DeserializationOption::Filter(filter));
+  file.close();
+  Storage.remove(RESPONSE_PATH);
+  if (reader.failed()) return KOReaderSyncClient::STORAGE_ERROR;
+  if (result) {
+    LOG_ERR(TAG, "JSON error: %s", result.c_str());
+    return result == DeserializationError::NoMemory ? KOReaderSyncClient::LOW_MEMORY : KOReaderSyncClient::JSON_ERROR;
+  }
+  return KOReaderSyncClient::OK;
+}
+
+Error statusError(const int status) {
+  if (status == 401 || status == 403) return KOReaderSyncClient::AUTH_FAILED;
+  if (status == 404) return KOReaderSyncClient::NOT_FOUND;
+  return KOReaderSyncClient::SERVER_ERROR;
+}
+
+Error ensureToken() { return accessToken.empty() ? authenticate() : KOReaderSyncClient::OK; }
+
+// Sends with the bearer token, signing in again once if the token expired.
+int sendAuthorized(const char* method, const std::string& url, const char* contentType, const std::string& body,
+                   const size_t maxBytes, Error& error) {
+  error = ensureToken();
+  if (error != KOReaderSyncClient::OK) return -1;
+  int status = send(method, url, contentType, body, true, maxBytes, error);
+  if (status == 401 && error == KOReaderSyncClient::OK) {
+    LOG_INF(TAG, "Token rejected; signing in again");
+    accessToken.clear();
+    error = authenticate();
+    if (error != KOReaderSyncClient::OK) return -1;
+    status = send(method, url, contentType, body, true, maxBytes, error);
+  }
+  return status;
+}
+
+// --- book map --------------------------------------------------------------
+
+// Finds the newest line for this document hash or file name. Sets
+// `needsDocument` when it matched by name only, so the hash gets recorded.
+bool findMapped(const std::string& documentHash, const char* fileName, BookRef& out, bool& needsDocument) {
+  FsFile file;
+  if (!Storage.exists(MAP_PATH) || !Storage.openFileForRead(TAG, MAP_PATH, file)) return false;
+  const auto line = makeUniqueNoThrow<char[]>(MAP_LINE_CAP);
+  if (!line) {
+    LOG_ERR(TAG, "Cannot allocate %u bytes for the book map", static_cast<unsigned>(MAP_LINE_CAP));
+    file.close();
+    return false;
+  }
+  bool found = false;
+  size_t length = 0;
+  bool overflow = false;
+  char chunk[64];
+  auto consider = [&]() {
+    line[length] = '\0';
+    // uuid \t format \t document \t file name
+    char* fields[4] = {line.get(), nullptr, nullptr, nullptr};
+    for (int i = 1; i < 4; i++) {
+      char* tab = std::strchr(fields[i - 1], '\t');
+      if (!tab) return;
+      *tab = '\0';
+      fields[i] = tab + 1;
+    }
+    if (!isUuid(fields[0], std::strlen(fields[0])) || std::strlen(fields[1]) >= sizeof(out.format)) return;
+    const bool byDocument = !documentHash.empty() && documentHash == fields[2];
+    const bool byName = fileName && *fileName && std::strcmp(fileName, fields[3]) == 0;
+    if (!byDocument && !byName) return;
+    std::memcpy(out.uuid, fields[0], UUID_LEN + 1);
+    std::strcpy(out.format, fields[1]);
+    needsDocument = !byDocument && !documentHash.empty();
+    found = true;
+  };
+  int read;
+  while ((read = file.read(chunk, sizeof(chunk))) > 0) {
+    for (int i = 0; i < read; i++) {
+      if (chunk[i] == '\n') {
+        if (!overflow) consider();
+        length = 0;
+        overflow = false;
+      } else if (length + 1 < MAP_LINE_CAP) {
+        line[length++] = chunk[i];
+      } else {
+        overflow = true;
+      }
+    }
+  }
+  file.close();
+  return found;
+}
+
+void appendMapped(const BookRef& ref, const std::string& documentHash, const char* fileName) {
+  if (!Storage.ensureDirectoryExists("/.crosspoint")) return;
+  HalFile file = Storage.open(MAP_PATH, O_WRONLY | O_CREAT | O_APPEND);
+  if (!file) {
+    LOG_ERR(TAG, "Cannot open the book map");
+    return;
+  }
+  char head[UUID_LEN + 16];
+  snprintf(head, sizeof(head), "%s\t%s\t", ref.uuid, ref.format);
+  const char* name = fileName ? fileName : "";
+  const bool ok = file.write(head, std::strlen(head)) == std::strlen(head) &&
+                  file.write(documentHash.data(), documentHash.size()) == documentHash.size() &&
+                  file.write("\t", 1) == 1 && file.write(name, std::strlen(name)) == std::strlen(name) &&
+                  file.write("\n", 1) == 1;
+  if (!ok || !file.close()) LOG_ERR(TAG, "Cannot update the book map");
+}
+
+// Looks the title up in the library; only an exact (case-insensitive) title
+// match is accepted, so a different edition or a similar title never syncs.
+Error searchByTitle(const std::string& title, BookRef& out) {
+  if (title.empty()) return KOReaderSyncClient::BOOK_NOT_FOUND;
+  const std::string url = KOREADER_STORE.getBaseUrl() + "/api/v2/books?limit=20&search=" + percentEncode(title);
+  Error error;
+  const int status = sendAuthorized("GET", url, nullptr, std::string{}, MAX_SEARCH_BYTES, error);
+  if (error != KOReaderSyncClient::OK) return error;
+  if (status == 401 || status == 403) return KOReaderSyncClient::AUTH_FAILED;
+  if (status < 200 || status >= 300) return KOReaderSyncClient::SERVER_ERROR;
+  JsonDocument filter;
+  filter[0]["uuid"] = true;
+  filter[0]["title"] = true;
+  filter[0]["ebook"]["uuid"] = true;
+  JsonDocument doc;
+  error = parseResponse(doc, filter);
+  if (error != KOReaderSyncClient::OK) return error;
+  for (JsonObjectConst book : doc.as<JsonArrayConst>()) {
+    const char* uuid = book["uuid"] | "";
+    const char* bookTitle = book["title"] | "";
+    if (isUuid(uuid, std::strlen(uuid)) && sameTitle(bookTitle, title.c_str())) {
+      std::memcpy(out.uuid, uuid, UUID_LEN + 1);
+      // A book imported only as a read-aloud EPUB has no plain ebook copy.
+      std::strcpy(out.format, book["ebook"].isNull() ? "readaloud" : "ebook");
+      LOG_INF(TAG, "Matched \"%s\" to Storyteller book %s", title.c_str(), out.uuid);
+      return KOReaderSyncClient::OK;
+    }
+  }
+  LOG_ERR(TAG, "No Storyteller book titled \"%s\"", title.c_str());
+  return KOReaderSyncClient::BOOK_NOT_FOUND;
+}
+
+Error resolveBook(const std::string& documentHash, const std::string& fileName, const std::string& title,
+                  BookRef& out) {
+  bool needsDocument = false;
+  if (findMapped(documentHash, fileName.c_str(), out, needsDocument)) {
+    if (needsDocument) appendMapped(out, documentHash, fileName.c_str());
+    return KOReaderSyncClient::OK;
+  }
+  const Error error = searchByTitle(title, out);
+  if (error == KOReaderSyncClient::OK) appendMapped(out, documentHash, fileName.c_str());
+  return error;
+}
+
+std::string progressUrl(const BookRef& ref) {
+  return KOREADER_STORE.getBaseUrl() + "/api/v3/books/" + ref.uuid + "/progress?format=" + ref.format;
+}
+
+// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's algorithm).
+int64_t daysFromCivil(int64_t y, const unsigned m, const unsigned d) {
+  y -= m <= 2;
+  const int64_t era = (y >= 0 ? y : y - 399) / 400;
+  const unsigned yoe = static_cast<unsigned>(y - era * 400);
+  const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + static_cast<int64_t>(doe) - 719468;
+}
+
+void formatIsoTimestamp(const time_t seconds, char* out, const size_t capacity) {
+  struct tm utc{};
+  gmtime_r(&seconds, &utc);
+  strftime(out, capacity, "%Y-%m-%dT%H:%M:%S.000Z", &utc);
+}
+
+}  // namespace
+
+int64_t parseIsoTimestamp(const char* value) {
+  if (!value) return -1;
+  int year, month, day, hour, minute, second;
+  if (std::sscanf(value, "%4d-%2d-%2dT%2d:%2d:%2d", &year, &month, &day, &hour, &minute, &second) != 6) return -1;
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 60) return -1;
+  // Offsets other than Z are not produced by Storyteller; the seconds are UTC.
+  return daysFromCivil(year, static_cast<unsigned>(month), static_cast<unsigned>(day)) * 86400 + hour * 3600 +
+         minute * 60 + second;
+}
+
+Error authenticate() {
+  accessToken.clear();
+  if (!KOREADER_STORE.hasCredentials()) return KOReaderSyncClient::NO_CREDENTIALS;
+  const std::string url = KOREADER_STORE.getBaseUrl() + "/api/v2/token";
+  const std::string body = "usernameOrEmail=" + percentEncode(KOREADER_STORE.getUsername()) +
+                           "&password=" + percentEncode(KOREADER_STORE.getPassword());
+  LOG_DBG(TAG, "Signing in: %s", url.c_str());
+  Error error;
+  const int status = send("POST", url, "application/x-www-form-urlencoded", body, false, MAX_TOKEN_BYTES, error);
+  if (error != KOReaderSyncClient::OK) return error;
+  if (status == 401 || status == 400) return KOReaderSyncClient::AUTH_FAILED;
+  if (status < 200 || status >= 300) return KOReaderSyncClient::SERVER_ERROR;
+  JsonDocument filter;
+  filter["access_token"] = true;
+  JsonDocument doc;
+  error = parseResponse(doc, filter);
+  if (error != KOReaderSyncClient::OK) return error;
+  const char* token = doc["access_token"] | "";
+  if (!*token) {
+    LOG_ERR(TAG, "Sign-in response has no access_token");
+    return KOReaderSyncClient::INVALID_AUTH_RESPONSE;
+  }
+  accessToken = token;
+  LOG_INF(TAG, "Signed in");
+  return KOReaderSyncClient::OK;
+}
+
+Error getProgress(const std::string& documentHash, const KOReaderMetadata* hint, KOReaderProgress& out) {
+  if (!KOREADER_STORE.hasCredentials()) return KOReaderSyncClient::NO_CREDENTIALS;
+  BookRef ref;
+  Error error =
+      resolveBook(documentHash, hint ? hint->filename : std::string{}, hint ? hint->title : std::string{}, ref);
+  if (error != KOReaderSyncClient::OK) return error;
+
+  const int status = sendAuthorized("GET", progressUrl(ref), nullptr, std::string{}, MAX_PROGRESS_BYTES, error);
+  if (error != KOReaderSyncClient::OK) return error;
+  if (status < 200 || status >= 300) return statusError(status);
+
+  JsonDocument filter;
+  filter["modified"] = true;
+  filter["progression"] = true;
+  filter["device"]["name"] = true;
+  filter["device"]["id"] = true;
+  filter["references"] = true;
+  JsonDocument doc;
+  error = parseResponse(doc, filter);
+  if (error != KOReaderSyncClient::OK) return error;
+
+  const float progression = doc["progression"] | -1.0f;
+  if (!std::isfinite(progression) || progression < 0.0f || progression > 1.0f) {
+    LOG_ERR(TAG, "Progress response has no progression");
+    return KOReaderSyncClient::JSON_ERROR;
+  }
+  out = KOReaderProgress{};
+  out.document = documentHash;
+  out.percentage = progression;
+  out.device = doc["device"]["name"] | "Storyteller";
+  out.deviceId = doc["device"]["id"] | "";
+  out.timestamp = parseIsoTimestamp(doc["modified"] | "");
+  // The KOReader XPointer reference lands on the exact paragraph; without one
+  // (an older server) the overall progression is used.
+  for (JsonVariantConst item : doc["references"].as<JsonArrayConst>()) {
+    const char* reference = item.as<const char*>();
+    const char* start = reference ? std::strstr(reference, "crengine(") : nullptr;
+    if (!start) continue;
+    std::string xpath = percentDecode(start + std::strlen("crengine("));
+    if (!xpath.empty() && xpath.back() == ')') xpath.pop_back();
+    out.progress = std::move(xpath);
+    break;
+  }
+  LOG_DBG(TAG, "Remote position %.4f from %s: %s", out.percentage, out.device.c_str(), out.progress.c_str());
+  return KOReaderSyncClient::OK;
+}
+
+Error updateProgress(const KOReaderProgress& progress) {
+  if (!KOREADER_STORE.hasCredentials()) return KOReaderSyncClient::NO_CREDENTIALS;
+  if (progress.progress.empty()) {
+    LOG_ERR(TAG, "Refusing to upload a position without an XPointer");
+    return KOReaderSyncClient::SERVER_ERROR;
+  }
+  const time_t now = time(nullptr);
+  if (now < MIN_VALID_TIME) {
+    LOG_ERR(TAG, "Clock is not set; Storyteller would treat the position as old");
+    return KOReaderSyncClient::SERVER_ERROR;
+  }
+  BookRef ref;
+  Error error = resolveBook(progress.document, progress.metadata ? progress.metadata->filename : std::string{},
+                            progress.metadata ? progress.metadata->title : std::string{}, ref);
+  if (error != KOReaderSyncClient::OK) return error;
+
+  std::string body;
+  {
+    char modified[32];
+    formatIsoTimestamp(now, modified, sizeof(modified));
+    char readerId[32];
+    if (!KOReaderSyncClient::readerId(readerId, sizeof(readerId))) snprintf(readerId, sizeof(readerId), "crossink");
+    // Storyteller requires the device id to be a URL.
+    char deviceId[64];
+    snprintf(deviceId, sizeof(deviceId), "http://%s.local/", readerId);
+    JsonDocument doc;
+    doc["modified"] = static_cast<const char*>(modified);
+    doc["device"]["id"] = static_cast<const char*>(deviceId);
+    doc["device"]["name"] = progress.device.empty() ? "CrossInk" : progress.device.c_str();
+    const float pct = progress.percentage < 0.0f ? 0.0f : progress.percentage > 1.0f ? 1.0f : progress.percentage;
+    doc["progression"] = pct;
+    doc["references"].add("#crengine(" + progress.progress + ")");
+    serializeJson(doc, body);
+  }
+  const int status = sendAuthorized("POST", progressUrl(ref), "application/json", body, MAX_PROGRESS_BYTES, error);
+  Storage.remove(RESPONSE_PATH);
+  if (error != KOReaderSyncClient::OK) return error;
+  if (status >= 200 && status < 300) return KOReaderSyncClient::OK;
+  if (status == 409) LOG_ERR(TAG, "Storyteller already has a newer position for this book");
+  const Error result = statusError(status);
+  return result == KOReaderSyncClient::NOT_FOUND ? KOReaderSyncClient::BOOK_NOT_FOUND : result;
+}
+
+void rememberDownload(const std::string& url, const std::string& path) {
+  static constexpr char PREFIX[] = "/api/v2/books/";
+  const auto at = url.find(PREFIX);
+  if (at == std::string::npos) return;
+  const size_t start = at + sizeof(PREFIX) - 1;
+  if (url.size() < start + UUID_LEN || url.compare(start + UUID_LEN, 6, "/files") != 0 ||
+      !isUuid(url.c_str() + start, UUID_LEN))
+    return;
+  BookRef ref;
+  std::memcpy(ref.uuid, url.c_str() + start, UUID_LEN);
+  ref.uuid[UUID_LEN] = '\0';
+  const auto format = url.find("format=", start);
+  if (format != std::string::npos) {
+    const auto end = url.find_first_of("&#", format);
+    const std::string value = url.substr(format + 7, end == std::string::npos ? std::string::npos : end - format - 7);
+    if (value == "audiobook" || value.size() >= sizeof(ref.format)) return;  // nothing to read on the reader
+    std::strcpy(ref.format, value.c_str());
+  }
+  appendMapped(ref, std::string{}, baseName(path));
+  LOG_INF(TAG, "Remembered %s as Storyteller book %s (%s)", baseName(path), ref.uuid, ref.format);
+}
+
+}  // namespace StorytellerSync

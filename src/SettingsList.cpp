@@ -349,7 +349,8 @@ void forEachBaseSetting(SettingVisitor visitor, void* context) {
 
   // --- KOReader Sync (web-only, uses KOReaderCredentialStore) ---
   add(SettingInfo::DynamicEnum(
-      StrId::STR_SERVER_TYPE, {StrId::STR_CROSSPOINT, StrId::STR_KOSYNC_SERVER, StrId::STR_OTHER},
+      StrId::STR_SERVER_TYPE,
+      {StrId::STR_CROSSPOINT, StrId::STR_KOSYNC_SERVER, StrId::STR_OTHER, StrId::STR_STORYTELLER},
       [] { return static_cast<uint8_t>(KOREADER_STORE.getServerType()); },
       [](uint8_t value) {
         KOREADER_STORE.setServerType(static_cast<KOReaderServerType>(value));

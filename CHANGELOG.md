@@ -1,3 +1,9 @@
+## [Unreleased]
+
+### Added
+
+- Sync reading progress with a Storyteller server. Choose `Storyteller` as the sync server type, enter the server address and your Storyteller username and password, then use Sync Book as usual. Books downloaded from Storyteller's OPDS catalog are recognized automatically; other copies are matched by title. Positions are exchanged as KOReader XPointers, so Storyteller can carry them to its read-aloud and audiobook players. Reading stats and clippings stay local.
+
 ## [v2.0.0] - 2026-11-24
 
 ### Added

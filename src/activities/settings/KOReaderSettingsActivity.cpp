@@ -47,7 +47,9 @@ constexpr StrId ROW_LABELS[ROW_COUNT] = {
     StrId::STR_CUSTOM_HEADER_1, StrId::STR_CUSTOM_HEADER_2, StrId::STR_SIGN_UP,         StrId::STR_AUTHENTICATE,
     StrId::STR_READING_STATS,   StrId::STR_CLIPPINGS,       StrId::STR_SYNC_BEHAVIOR,   StrId::STR_DOCUMENT_MATCHING,
     StrId::STR_SEND_METADATA};
-constexpr StrId SERVER_TYPES[] = {StrId::STR_CROSSPOINT, StrId::STR_KOSYNC_SERVER, StrId::STR_OTHER};
+constexpr StrId SERVER_TYPES[] = {StrId::STR_CROSSPOINT, StrId::STR_KOSYNC_SERVER, StrId::STR_OTHER,
+                                  StrId::STR_STORYTELLER};
+static_assert(sizeof(SERVER_TYPES) / sizeof(SERVER_TYPES[0]) == KOREADER_SERVER_TYPE_COUNT);
 constexpr fui::ActionId ACTION_ROW = 1;
 
 bool serverLacksExtensions() { return KOREADER_STORE.getServerSupport() == SyncServerSupport::UNSUPPORTED; }
@@ -201,8 +203,8 @@ void KOReaderSettingsActivity::handleSelection() {
       break;
     }
     case ROW_SERVER_TYPE:
-      optionPopup.show(StrId::STR_SERVER_TYPE, SERVER_TYPES, 3, static_cast<int>(KOREADER_STORE.getServerType()),
-                       [this](int selected) {
+      optionPopup.show(StrId::STR_SERVER_TYPE, SERVER_TYPES, KOREADER_SERVER_TYPE_COUNT,
+                       static_cast<int>(KOREADER_STORE.getServerType()), [this](int selected) {
                          if (selected == static_cast<int>(KOREADER_STORE.getServerType())) return;
                          KOREADER_STORE.setServerType(static_cast<KOReaderServerType>(selected));
                          KOREADER_STORE.saveToFile();
@@ -234,8 +236,9 @@ void KOReaderSettingsActivity::handleSelection() {
       break;
     }
     case ROW_SIGN_UP:
-      // Create a new account on the sync server with the entered credentials
-      if (!KOREADER_STORE.hasCredentials()) return;
+      // Create a new account on the sync server with the entered credentials.
+      // Storyteller accounts come from an invitation on the server.
+      if (!KOREADER_STORE.hasCredentials() || KOREADER_STORE.isStoryteller()) return;
       silentRestartToNetwork(NetworkBootTarget::KOREADER_AUTH, 1);
       break;
     case ROW_AUTHENTICATE:
@@ -340,6 +343,11 @@ void KOReaderSettingsActivity::fillRow(const uint16_t row, fui::ListItem& item) 
       if (rowValue.empty()) rowValue = tr(STR_NOT_SET);
       break;
     case ROW_SIGN_UP:
+      if (KOREADER_STORE.isStoryteller()) {
+        item.enabled = false;
+        break;
+      }
+      [[fallthrough]];
     case ROW_AUTHENTICATE:
       if (needsCredentials) rowValue = std::string("[") + tr(STR_SET_CREDENTIALS_FIRST) + "]";
       break;
