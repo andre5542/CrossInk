@@ -36,6 +36,9 @@ struct OpdsEntry {
   // 257 bytes per entry, no per-description heap allocations (13 KB / feed).
   std::array<char, MAX_OPDS_DESCRIPTION_BYTES + 1> description{};
   std::string selfHref;  // OPDS 2 publication metadata document
+#if CROSSINK_OPDS_COVERS
+  std::string thumbnailHref;  // opds-spec.org/image/thumbnail (or full image)
+#endif
   bool indirect = false;
   bool unsupportedAcquisition = false;  // Purchase or LCP service required
 };

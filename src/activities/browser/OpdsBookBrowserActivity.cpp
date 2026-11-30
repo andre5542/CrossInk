@@ -41,6 +41,7 @@
 #include "fontIds.h"
 #include "network/HttpDownloader.h"
 #include "network/HttpRedirectPolicy.h"
+#include "network/OpdsCoverCache.h"
 #include "network/OpdsDownloadQueue.h"
 #include "util/BookCacheUtils.h"
 #include "util/OpdsDownloadFolder.h"
@@ -244,6 +245,9 @@ void OpdsBookBrowserActivity::onDescriptionEvent(const fui::ActionEvent& event, 
 
 void OpdsBookBrowserActivity::loop() {
   if (storytellerLibrary) pollQueue();
+#if CROSSINK_OPDS_COVERS
+  if (state == BrowserState::BROWSING && uiReady && coversEnabled()) pumpCovers();
+#endif
   if (state == BrowserState::WIFI_SELECTION || state == BrowserState::SEARCH_INPUT) {
     return;
   }
@@ -488,6 +492,14 @@ void OpdsBookBrowserActivity::buildBrowsingScreen(UiApp::ScreenType& screen) {
   props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   props.valueInset = 8;               // air between the nav chevron and the row edge
   const auto rows = configureUiList(props, screen.theme(), screen.body(), UiListRowType::WithSubtitle);
+#if CROSSINK_OPDS_COVERS
+  if (coversEnabled()) {
+    // A 2:3 cover contained in a square box the height of the row's text.
+    const int padding = std::max<int>(props.rowPaddingY, 4);  // -1 means the list default
+    coverSize = static_cast<int16_t>(std::min<int>(props.rowHeight - 2 * padding, 80));
+    props.iconSize = coverSize;
+  }
+#endif
   visibleRows = rows > 0 ? rows : 1;
   topIndex = scrollListBy(topIndex, 0, visibleRows, static_cast<int>(entryCount));  // clamp to range
   props.topIndex = static_cast<uint16_t>(topIndex);
@@ -509,6 +521,16 @@ void OpdsBookBrowserActivity::provideRow(void* user, const uint16_t index, fui::
       item.value = label.data();
     }
   }
+#if CROSSINK_OPDS_COVERS
+  if (self.coversEnabled()) {
+    // Blank until its cover arrives, so every title starts at the same x.
+    static const uint8_t BLANK[1] = {0};
+    item.icon = fui::BitmapRef{BLANK, 1, 1, fui::BitmapFormat::BW1, false};
+    for (size_t slot = 0; slot < COVER_SLOTS; ++slot) {
+      if (self.coverEntry[slot] == static_cast<int16_t>(index)) item.icon = self.coverRefs[slot];
+    }
+  }
+#endif
   item.actionValue = static_cast<int16_t>(index);
 }
 
@@ -866,6 +888,10 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
     markDownloadedEntries();
     addDownloadAllRow();
   }
+#if CROSSINK_OPDS_COVERS
+  listHasBooks = false;
+  for (size_t i = 0; i < entryCount && !listHasBooks; ++i) listHasBooks = entries[i].type == OpdsEntryType::BOOK;
+#endif
 
   selectorIndex = 0;
   topIndex = 0;
@@ -971,6 +997,9 @@ void OpdsBookBrowserActivity::clearEntries() {
   entryCount = 0;
   downloaded.reset();
   queued.reset();
+#if CROSSINK_OPDS_COVERS
+  resetCovers();
+#endif
   hasPrevPageRow = false;
   hasNextPageRow = false;
 }
@@ -1541,6 +1570,88 @@ const char* OpdsBookBrowserActivity::headerText() {
            static_cast<unsigned>(queue.done() + queue.failed()), static_cast<unsigned>(queue.total()));
   return headerTitle.data();
 }
+
+#if CROSSINK_OPDS_COVERS
+void OpdsBookBrowserActivity::resetCovers() {
+  coverEntry.fill(-1);
+  coverFailed.reset();
+  coversDirty = false;
+  listHasBooks = false;
+}
+
+void OpdsBookBrowserActivity::pumpCovers() {
+  if (coverSize <= 0 || !entries) return;  // not laid out yet
+  const int boxWidth = coverSize * 2 / 3;
+  if (static_cast<size_t>((boxWidth + 7) / 8) * coverSize > COVER_BYTES) return;
+  if (!coverPixels) {
+    coverPixels = makeUniqueNoThrow<uint8_t[]>(COVER_SLOTS * COVER_BYTES);
+    if (!coverPixels) {
+      LOG_ERR("OPDS", "Cannot allocate cover slots (%u bytes)", static_cast<unsigned>(COVER_SLOTS * COVER_BYTES));
+      listHasBooks = false;  // text-only list
+      return;
+    }
+  }
+  const int first = topIndex;
+  const int last = std::min(static_cast<int>(entryCount), topIndex + visibleRows);
+  int target = -1;
+  {
+    RenderLock lock;  // render() reads the slots through provideRow()
+    for (auto& entry : coverEntry) {
+      if (entry >= 0 && (entry < first || entry >= last)) entry = -1;
+    }
+    for (int i = first; i < last && target < 0; ++i) {
+      const auto& entry = entries[i];
+      if (entry.type != OpdsEntryType::BOOK || entry.thumbnailHref.empty() || coverFailed.test(i)) continue;
+      if (std::find(coverEntry.begin(), coverEntry.end(), static_cast<int16_t>(i)) == coverEntry.end()) target = i;
+    }
+  }
+  if (target < 0) {
+    // Page complete: one repaint for the covers that arrived since the last.
+    if (coversDirty) {
+      coversDirty = false;
+      coversPaintedMs = millis();
+      requestUpdate();
+    }
+    return;
+  }
+  const auto free = std::find(coverEntry.begin(), coverEntry.end(), static_cast<int16_t>(-1));
+  if (free == coverEntry.end()) return;
+  const size_t slot = static_cast<size_t>(free - coverEntry.begin());
+
+  const std::string feedUrl = UrlUtils::buildUrl(server.url, currentPath);
+  const std::string url = UrlUtils::resolveReference(feedUrl, entries[target].thumbnailHref);
+  const std::string path = OpdsCoverCache::pathFor(url, boxWidth, coverSize);
+  bool ok = Storage.exists(path.c_str());
+  if (!ok) {
+    OpdsDownloadQueue::NetworkGuard guard;
+    ok = OpdsCoverCache::fetch(url, path, boxWidth, coverSize, server.username, server.password,
+                               UrlUtils::ensureProtocol(server.url));
+  }
+  uint16_t width = 0;
+  uint16_t height = 0;
+  // The slot is unreferenced (-1) until published below, so it can be filled
+  // without the render lock.
+  uint8_t* pixels = coverPixels.get() + slot * COVER_BYTES;
+  ok = ok && OpdsCoverCache::loadBw1(path, pixels, COVER_BYTES, width, height);
+  {
+    RenderLock lock;
+    if (target >= static_cast<int>(entryCount)) return;  // the list changed meanwhile
+    if (!ok) {
+      coverFailed.set(target);
+      return;
+    }
+    coverRefs[slot] = fui::BitmapRef{pixels, width, height, fui::BitmapFormat::BW1, false};
+    coverEntry[slot] = static_cast<int16_t>(target);
+    coversDirty = true;
+  }
+  // A slow connection still shows progress now and then.
+  if (millis() - coversPaintedMs > 2500) {
+    coversDirty = false;
+    coversPaintedMs = millis();
+    requestUpdate();
+  }
+}
+#endif
 
 void OpdsBookBrowserActivity::offerToOpen(const std::string& path, const std::string& title) {
   auto dialog = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_OPEN_DOWNLOADED_BOOK), title);

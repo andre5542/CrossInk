@@ -101,6 +101,23 @@ class OpdsBookBrowserActivity final : public Activity {
   uint32_t shownQueueGeneration = 0;
   bool shownQueueRunning = false;
   std::array<char, 48> headerTitle{};
+#if CROSSINK_OPDS_COVERS
+  // Covers for the visible book rows: a slot per visible row, filled one per
+  // loop() pass from the SD cache or the server. ~10 KB while browsing.
+  static constexpr size_t COVER_SLOTS = 16;
+  static constexpr size_t COVER_BYTES = 7 * 80;  // up to 56x80 px, 1 bit each
+  std::unique_ptr<uint8_t[]> coverPixels;
+  std::array<int16_t, COVER_SLOTS> coverEntry{};
+  std::array<freeink::ui::BitmapRef, COVER_SLOTS> coverRefs{};
+  std::bitset<OPDS_BROWSER_ENTRY_CAPACITY> coverFailed;
+  int16_t coverSize = 0;  // square icon box per row, set by the layout
+  bool listHasBooks = false;
+  bool coversDirty = false;
+  unsigned long coversPaintedMs = 0;
+  bool coversEnabled() const { return storytellerLibrary && listHasBooks; }
+  void resetCovers();
+  void pumpCovers();
+#endif
 
   freeink::ui::GfxRendererTarget uiTarget;  // must precede `app`: the app holds a reference to it
   UiApp app;

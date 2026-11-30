@@ -1,0 +1,20 @@
+{
+  "name": "WebPDecoder",
+  "version": "1.6.0",
+  "description": "Decode-only subset of libwebp 1.6.0 (the libwebpdecoder make target, generic C only)",
+  "license": "BSD-3-Clause",
+  "build": {
+    "srcDir": ".",
+    "includeDir": ".",
+    "srcFilter": [
+      "+<src/dec/*.c>",
+      "+<src/dsp/*.c>",
+      "+<src/utils/*.c>"
+    ],
+    "flags": [
+      "-I$PROJECT_DIR/lib/WebPDecoder",
+      "-DHAVE_CONFIG_H",
+      "-Wno-unused-function"
+    ]
+  }
+}

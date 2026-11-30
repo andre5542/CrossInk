@@ -267,6 +267,15 @@ void XMLCALL OpdsParser::startElement(void* userData, const XML_Char* name, cons
       }
 
       if (self->inEntry) {
+#if CROSSINK_OPDS_COVERS
+        // A thumbnail wins over the full cover image, whatever their order.
+        if (rel && strstr(rel, "opds-spec.org/image") != nullptr) {
+          const bool thumbnail = strstr(rel, "thumbnail") != nullptr;
+          if (thumbnail || self->currentEntry.thumbnailHref.empty()) {
+            assignBounded(self->currentEntry.thumbnailHref, href, MAX_HREF_CHARS);
+          }
+        }
+#endif
         if (rel && type && strstr(rel, "opds-spec.org/acquisition") != nullptr &&
             strcmp(type, "application/epub+zip") == 0) {
           // Prefer plain EPUB links over derived formats when multiple

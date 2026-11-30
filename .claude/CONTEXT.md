@@ -12,8 +12,7 @@ Refer to https://freeink.org/llms.txt for guidance.
 - The valid local simulator env in this repo is `simulator`, and `pio run -e simulator` currently builds cleanly.
 - The simulator `PNGdec` stub in `crossink-simulator/src/PNGdec.h` needs to mirror the real API shape used by app code, including `hasAlpha()` and `getTransparentColor()`, even though decode still fails intentionally.
 - Known simulator limits:
-  - No image rendering: `platformio.ini` ignores `hal`, `PNGdec`, and `JPEGDEC`, so image decoders are intentionally absent.
-  - JPEGDEC stub always fails; `JPEGDEC fallback: open failed (err=-1)` is expected in simulator.
+  - The simulator builds the real JPEGDEC, PNGdec and AnimatedGIF (`lib_ignore` is only `hal`, `WebSockets`); Linux/GCC needs `-D__LINUX__` from `platformio.local.ini`.
   - `esp_deep_sleep_start()` is a no-op in simulator.
   - `HalStorage` uses POSIX file access under `./fs_` and allows multiple readers, unlike real hardware.
 
@@ -44,3 +43,8 @@ Refer to https://freeink.org/llms.txt for guidance.
 
 - POSIX TZ signs are inverted from ISO 8601 in `TimeStore::applyTimezone()`: `"UTC-1"` means UTC+1.
 - `LyraTheme::drawHeader()` does not call `BaseTheme::drawHeader()`, so header changes in the base theme must be duplicated in Lyra if needed.
+
+## Storyteller
+
+- Storyteller serves every cover variant as WebP (or AVIF), whatever `Accept` says, even though its OPDS feed labels thumbnails `image/jpeg`; covers go through `lib/WebPDecoder`.
+- Its OPDS lists a book once per format under one `urn:uuid` id, the read-aloud copy titled `<title> (readaloud)`; that EPUB contains the whole narration.
