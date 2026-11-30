@@ -103,4 +103,7 @@ class OpdsDownloadQueue {
   std::atomic<uint32_t> generation_{0};
   std::atomic<uint32_t> bytesDone_{0};
   std::atomic<uint32_t> bytesTotal_{0};
+  // Books not yet attempted, or -1 until counted: counting reads the whole
+  // queue, which the menu and badges would otherwise do on every refresh.
+  std::atomic<int32_t> remaining_{-1};
 };

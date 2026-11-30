@@ -63,6 +63,9 @@ OpdsDownloadQueue& OpdsDownloadQueue::instance() {
 
 bool OpdsDownloadQueue::append(const std::string& url, const std::string& path, const std::string& title) {
   if (!appendLine(QUEUE_PATH, url, path, title)) return false;
+  int32_t known = remaining_.load();
+  while (known >= 0 && !remaining_.compare_exchange_weak(known, known + 1)) {
+  }
   // The worker reads the total once per run; count additions made meanwhile.
   if (running_.load()) total_.fetch_add(1);
   return true;
@@ -128,6 +131,8 @@ bool OpdsDownloadQueue::readLine(size_t& offset, char* line, const size_t capaci
 }
 
 size_t OpdsDownloadQueue::remaining() {
+  const int32_t known = remaining_.load();
+  if (known >= 0) return static_cast<size_t>(known);
   size_t offset;
   uint16_t done, failed;
   if (!Storage.exists(QUEUE_PATH) || !readPosition(offset, done, failed)) return 0;
@@ -151,6 +156,7 @@ size_t OpdsDownloadQueue::remaining() {
     if (pending) ++lines;
   }
   file.close();
+  remaining_.store(static_cast<int32_t>(lines));
   return lines;
 }
 
@@ -211,6 +217,7 @@ bool OpdsDownloadQueue::isQueued(const std::string& path) {
 
 void OpdsDownloadQueue::discard() {
   if (running_.load()) return;
+  remaining_.store(0);
   Storage.remove(QUEUE_PATH);
   Storage.remove(POSITION_PATH);
   Storage.remove(FAILED_PATH);
@@ -272,6 +279,7 @@ void OpdsDownloadQueue::taskEntry(void* context) {
 }
 
 void OpdsDownloadQueue::finishRun() {
+  remaining_.store(-1);  // the failed books, if any, become the queue
   Storage.remove(QUEUE_PATH);
   Storage.remove(POSITION_PATH);
   // Failed books become the queue again, offered as Resume.
@@ -312,6 +320,7 @@ void OpdsDownloadQueue::run() {
     char* title = path ? std::strchr(path + 1, '\t') : nullptr;
     if (!path || !title) {
       offset = next;  // malformed or overlong line
+      if (remaining_.load() > 0) remaining_.fetch_sub(1);
       continue;
     }
     *path++ = '\0';
@@ -358,7 +367,10 @@ void OpdsDownloadQueue::run() {
       }
       ++done;
     } else if (result == HttpDownloader::FILE_EXISTS) {
-      ++done;  // a copy appeared meanwhile; keep it
+      // Already on the card but not in the sync map (copied over, or from
+      // before the map existed): keep it, and map it so it counts as downloaded.
+      StorytellerSync::rememberDownload(url, path);
+      ++done;
     } else {
       LOG_ERR(TAG, "Download failed (%d): %s", static_cast<int>(result), title);
       appendLine(FAILED_PATH, url, path, title);
@@ -368,6 +380,7 @@ void OpdsDownloadQueue::run() {
       }
     }
     offset = next;
+    if (remaining_.load() > 0) remaining_.fetch_sub(1);
     if (!writePosition(offset, done, failed)) LOG_ERR(TAG, "Cannot save the queue position");
     done_.store(done);
     failed_.store(failed);

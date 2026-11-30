@@ -160,9 +160,12 @@ void setQueryValue(std::string& url, const char* key, const int value) {
 }  // namespace
 
 std::string pathFor(const std::string& thumbnailUrl, const int width, const int height) {
-  char name[80];
-  snprintf(name, sizeof(name), "%s/%016llx_%dx%d.bmp", DIRECTORY,
-           static_cast<unsigned long long>(fnv1a64(thumbnailUrl)), width, height);
+  // 256 subfolders: FAT finds a name by reading its folder from the start, so
+  // a flat folder of thousands of covers would make every lookup slow.
+  const unsigned long long hash = fnv1a64(thumbnailUrl);
+  char name[96];
+  snprintf(name, sizeof(name), "%s/%02x/%016llx_%dx%d.bmp", DIRECTORY, static_cast<unsigned>(hash >> 56), hash, width,
+           height);
   return name;
 }
 
@@ -175,7 +178,11 @@ std::string sizedUrl(const std::string& thumbnailUrl, const int width, const int
 
 bool fetch(const std::string& thumbnailUrl, const std::string& cachePath, const int width, const int height,
            const std::string& username, const std::string& password, const std::string& authorizationOrigin) {
-  if (!Storage.ensureDirectoryExists(DIRECTORY)) return false;
+  const size_t slash = cachePath.find_last_of('/');
+  if (!Storage.ensureDirectoryExists(DIRECTORY) || slash == std::string::npos ||
+      !Storage.ensureDirectoryExists(cachePath.substr(0, slash).c_str())) {
+    return false;
+  }
   Storage.remove(DOWNLOAD_PATH);
   HttpDownloader::DownloadOptions options;
   options.transport = HttpDownloader::Transport::WOLFSSL;

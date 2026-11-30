@@ -95,6 +95,16 @@ class OpdsBookBrowserActivity final : public Activity {
   std::string autoEnterHref;
   // Rows whose book is already on the SD card (Storyteller library only).
   std::bitset<OPDS_BROWSER_ENTRY_CAPACITY> downloaded;
+  // Storyteller books already downloaded, as sorted FNV-1a keys of
+  // "uuid\tformat" from the sync map (4 bytes a book, read incrementally from
+  // mapOffset). Checking the card instead would cost one directory scan per
+  // row, which on FAT grows with every book in the download folder.
+  std::vector<uint32_t> mappedBooks;
+  size_t mapOffset = 0;
+  bool mapIndexOk = true;  // false after an allocation failure: use file lookups
+  void refreshMappedBooks();
+  bool isMappedBook(const OpdsEntry& entry) const;
+  bool isMappedBook(const char* uuid, const char* format) const;
   // Rows waiting in the background download queue (Storyteller library only).
   std::bitset<OPDS_BROWSER_ENTRY_CAPACITY> queued;
   // Last queue progress shown; loop() refreshes badges when it changes.

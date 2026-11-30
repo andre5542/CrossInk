@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <utility>
 
 #include "CrossPointSettings.h"
@@ -182,7 +183,12 @@ void OpdsBookBrowserActivity::activateSelected() {
     // Like Storyteller's own apps: a book already on the card opens. Delete
     // the file to download it again.
     std::string path;
-    if (destinationPath(entry, path)) offerToOpen(path, entry.title);
+    if (destinationPath(entry, path) && Storage.exists(path.c_str())) {
+      offerToOpen(path, entry.title);
+      return;
+    }
+    // Mapped but gone from the card (deleted or renamed): download it again.
+    requestDownload(entry);
     return;
   }
   if (entry.type == OpdsEntryType::BOOK) {
@@ -944,19 +950,89 @@ bool OpdsBookBrowserActivity::destinationPath(const OpdsEntry& book, std::string
   return true;
 }
 
+namespace {
+uint32_t mappedBookKey(const char* uuid, const char* format) {
+  uint32_t hash = 2166136261u;
+  auto mix = [&hash](const char* text) {
+    for (; *text; ++text) {
+      hash ^= static_cast<uint8_t>(*text);
+      hash *= 16777619u;
+    }
+  };
+  mix(uuid);
+  mix("\t");
+  mix(format);
+  return hash;
+}
+}  // namespace
+
+void OpdsBookBrowserActivity::refreshMappedBooks() {
+  if (!mapIndexOk) return;
+  struct Added {
+    OpdsBookBrowserActivity& self;
+    bool full = false;
+  } added{*this};
+  const size_t before = mappedBooks.size();
+  mapOffset = StorytellerSync::forEachMappedBook(
+      mapOffset,
+      [](const char* uuid, const char* format, void* context) {
+        auto& a = *static_cast<Added*>(context);
+        auto& keys = a.self.mappedBooks;
+        if (a.full) return;
+        if (keys.size() == keys.capacity()) {
+          // std::vector aborts when growth fails, so check the heap first.
+          const size_t next = keys.capacity() < 256 ? 256 : keys.capacity() * 2;
+          if (ESP.getMaxAllocHeap() < next * sizeof(uint32_t) + 4096) {
+            LOG_ERR("OPDS", "Download index full at %u books; checking files instead",
+                    static_cast<unsigned>(keys.size()));
+            a.full = true;
+            return;
+          }
+          keys.reserve(next);
+        }
+        keys.push_back(mappedBookKey(uuid, format));
+      },
+      &added);
+  if (added.full) {
+    mapIndexOk = false;
+    std::vector<uint32_t>().swap(mappedBooks);
+    return;
+  }
+  if (mappedBooks.size() != before) {
+    std::sort(mappedBooks.begin(), mappedBooks.end());
+    mappedBooks.erase(std::unique(mappedBooks.begin(), mappedBooks.end()), mappedBooks.end());
+  }
+}
+
+bool OpdsBookBrowserActivity::isMappedBook(const char* uuid, const char* format) const {
+  return std::binary_search(mappedBooks.begin(), mappedBooks.end(), mappedBookKey(uuid, format));
+}
+
+bool OpdsBookBrowserActivity::isMappedBook(const OpdsEntry& entry) const {
+  char uuid[40];
+  char format[StorytellerSync::DOWNLOAD_FORMAT_LEN];
+  return StorytellerSync::parseDownloadLink(entry.href, uuid, format) && isMappedBook(uuid, format);
+}
+
 void OpdsBookBrowserActivity::markDownloadedEntries() {
-  // Same name a download would get, so a book shows as downloaded until its
-  // file is renamed or deleted. One exists() per book row, once per feed.
+  // A book counts as downloaded when the sync map has it (every Storyteller
+  // download is recorded there), so a page needs no file lookups. Opening it
+  // checks the file; a deleted book then downloads again.
   downloaded.reset();
   queued.reset();
   if (server.useServerFilename) return;  // the name is only known after download
+  refreshMappedBooks();
   std::vector<std::string> paths(entryCount);
   bool anyMissing = false;
   for (size_t i = 0; i < entryCount; ++i) {
     const auto& entry = entries[i];
     if (entry.type != OpdsEntryType::BOOK || entry.unsupportedAcquisition) continue;
+    if (mapIndexOk && isMappedBook(entry)) {
+      downloaded.set(i);
+      continue;
+    }
     if (!destinationPath(entry, paths[i])) continue;
-    if (Storage.exists(paths[i].c_str())) {
+    if (!mapIndexOk && Storage.exists(paths[i].c_str())) {
       downloaded.set(i);
       paths[i].clear();
     } else {
@@ -1427,7 +1503,18 @@ void OpdsBookBrowserActivity::addDownloadAllRow() {
 
 bool OpdsBookBrowserActivity::queueBook(const OpdsEntry& book, const std::string& feedUrl, const bool chosen) {
   std::string path;
-  if (!destinationPath(book, path) || Storage.exists(path.c_str())) return false;
+  if (!destinationPath(book, path)) return false;
+  // On the card already: the sync map says so (no directory scan per book).
+  // Without the index, ask the card; a copy the map does not know about is
+  // found by the worker (FILE_EXISTS) and mapped then.
+  // A book the reader picked is queued regardless: it may be mapped but gone.
+  if (!chosen && (mapIndexOk ? isMappedBook(book) : Storage.exists(path.c_str()))) return false;
+  char uuid[40];
+  char format[StorytellerSync::DOWNLOAD_FORMAT_LEN];
+  if (!chosen && mapIndexOk && StorytellerSync::parseDownloadLink(book.href, uuid, format) &&
+      std::strcmp(format, "readaloud") == 0 && isMappedBook(uuid, "ebook")) {
+    return false;  // the plain ebook of this book is on the card
+  }
   // Storyteller names the read-aloud copy "<title> (readaloud)"; skip it when
   // the plain ebook is already on the card.
   static constexpr char SUFFIX[] = " (readaloud)";
@@ -1438,7 +1525,7 @@ bool OpdsBookBrowserActivity::queueBook(const OpdsEntry& book, const std::string
     plain.title = book.title.substr(0, book.title.size() - SUFFIX_LEN);
     plain.author = book.author;
     std::string plainPath;
-    if (destinationPath(plain, plainPath) && Storage.exists(plainPath.c_str())) return false;
+    if (!mapIndexOk && destinationPath(plain, plainPath) && Storage.exists(plainPath.c_str())) return false;
   }
   return OpdsDownloadQueue::instance().append(UrlUtils::resolveReference(feedUrl, book.href), path, book.title);
 }
@@ -1462,6 +1549,7 @@ void OpdsBookBrowserActivity::startDownloadAll() {
     if (pending->set && queueBook(pending->book, pending->feedUrl)) ++added;
     pending->set = false;
   };
+  refreshMappedBooks();
   const std::string authorizationOrigin = UrlUtils::ensureProtocol(server.url);
   std::string url = UrlUtils::buildUrl(server.url, currentPath);
   bool failed = false;

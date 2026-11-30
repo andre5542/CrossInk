@@ -10,6 +10,7 @@
 
 #include <cctype>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -510,26 +511,71 @@ Error updateProgress(const KOReaderProgress& progress) {
   return result == KOReaderSyncClient::NOT_FOUND ? KOReaderSyncClient::BOOK_NOT_FOUND : result;
 }
 
-void rememberDownload(const std::string& url, const std::string& path) {
+bool parseDownloadLink(const std::string& url, char* uuid, char* format) {
   static constexpr char PREFIX[] = "/api/v2/books/";
   const auto at = url.find(PREFIX);
-  if (at == std::string::npos) return;
+  if (at == std::string::npos) return false;
   const size_t start = at + sizeof(PREFIX) - 1;
   if (url.size() < start + UUID_LEN || url.compare(start + UUID_LEN, 6, "/files") != 0 ||
       !isUuid(url.c_str() + start, UUID_LEN))
-    return;
-  BookRef ref;
-  std::memcpy(ref.uuid, url.c_str() + start, UUID_LEN);
-  ref.uuid[UUID_LEN] = '\0';
-  const auto format = url.find("format=", start);
-  if (format != std::string::npos) {
-    const auto end = url.find_first_of("&#", format);
-    const std::string value = url.substr(format + 7, end == std::string::npos ? std::string::npos : end - format - 7);
-    if (value == "audiobook" || value.size() >= sizeof(ref.format)) return;  // nothing to read on the reader
-    std::strcpy(ref.format, value.c_str());
+    return false;
+  std::memcpy(uuid, url.c_str() + start, UUID_LEN);
+  uuid[UUID_LEN] = '\0';
+  std::strcpy(format, "ebook");
+  const auto at2 = url.find("format=", start);
+  if (at2 != std::string::npos) {
+    const auto end = url.find_first_of("&#", at2);
+    const size_t length = (end == std::string::npos ? url.size() : end) - at2 - 7;
+    if (length == 0 || length >= DOWNLOAD_FORMAT_LEN) return false;
+    std::memcpy(format, url.c_str() + at2 + 7, length);
+    format[length] = '\0';
   }
+  return true;
+}
+
+void rememberDownload(const std::string& url, const std::string& path) {
+  BookRef ref;
+  if (!parseDownloadLink(url, ref.uuid, ref.format)) return;
+  if (std::strcmp(ref.format, "audiobook") == 0) return;  // nothing to read on the reader
   appendMapped(ref, std::string{}, baseName(path));
   LOG_INF(TAG, "Remembered %s as Storyteller book %s (%s)", baseName(path), ref.uuid, ref.format);
+}
+
+size_t forEachMappedBook(const size_t offset, void (*visit)(const char* uuid, const char* format, void* context),
+                         void* context) {
+  FsFile file;
+  if (!Storage.exists(MAP_PATH) || !Storage.openFileForRead(TAG, MAP_PATH, file)) return offset;
+  if (!file.seekSet(offset)) {
+    file.close();
+    return offset;
+  }
+  // uuid (36) + tab + format: the rest of the line is skipped.
+  char head[UUID_LEN + 1 + DOWNLOAD_FORMAT_LEN + 1];
+  size_t length = 0;
+  size_t lineStart = offset;
+  size_t position = offset;
+  char chunk[64];
+  int read;
+  while ((read = file.read(chunk, sizeof(chunk))) > 0) {
+    for (int i = 0; i < read; ++i, ++position) {
+      if (chunk[i] != '\n') {
+        if (length + 1 < sizeof(head)) head[length++] = chunk[i];
+        continue;
+      }
+      head[length] = '\0';
+      char* tab = std::strchr(head, '\t');
+      if (tab && tab - head == static_cast<ptrdiff_t>(UUID_LEN) && isUuid(head, UUID_LEN)) {
+        *tab = '\0';
+        char* end = std::strchr(tab + 1, '\t');
+        if (end) *end = '\0';
+        visit(head, tab + 1, context);
+      }
+      length = 0;
+      lineStart = position + 1;
+    }
+  }
+  file.close();
+  return lineStart;  // a half-written last line is read next time
 }
 
 }  // namespace StorytellerSync
