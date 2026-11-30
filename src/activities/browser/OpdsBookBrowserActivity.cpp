@@ -244,6 +244,7 @@ void OpdsBookBrowserActivity::onDescriptionEvent(const fui::ActionEvent& event, 
 }
 
 void OpdsBookBrowserActivity::loop() {
+  if (mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased()) lastInputMs = millis();
   if (storytellerLibrary) pollQueue();
 #if CROSSINK_OPDS_COVERS
   if (state == BrowserState::BROWSING && uiReady && coversEnabled()) pumpCovers();
@@ -1138,7 +1139,7 @@ void OpdsBookBrowserActivity::requestDownload(const OpdsEntry& selectedBook) {
   if (storytellerLibrary && OpdsDownloadQueue::instance().running()) {
     // One transfer at a time: the worker takes it next (and publication
     // recovery below must not run under its in-flight file).
-    if (!selectedBook.indirect && queueBook(selectedBook, UrlUtils::buildUrl(server.url, currentPath))) {
+    if (!selectedBook.indirect && queueBook(selectedBook, UrlUtils::buildUrl(server.url, currentPath), true)) {
       RenderLock lock;
       if (state == BrowserState::DESCRIPTION) state = BrowserState::BROWSING;
       markDownloadedEntries();
@@ -1424,14 +1425,15 @@ void OpdsBookBrowserActivity::addDownloadAllRow() {
   entryCount++;
 }
 
-bool OpdsBookBrowserActivity::queueBook(const OpdsEntry& book, const std::string& feedUrl) {
+bool OpdsBookBrowserActivity::queueBook(const OpdsEntry& book, const std::string& feedUrl, const bool chosen) {
   std::string path;
   if (!destinationPath(book, path) || Storage.exists(path.c_str())) return false;
   // Storyteller names the read-aloud copy "<title> (readaloud)"; skip it when
   // the plain ebook is already on the card.
   static constexpr char SUFFIX[] = " (readaloud)";
   constexpr size_t SUFFIX_LEN = sizeof(SUFFIX) - 1;
-  if (book.title.size() > SUFFIX_LEN && book.title.compare(book.title.size() - SUFFIX_LEN, SUFFIX_LEN, SUFFIX) == 0) {
+  if (!chosen && book.title.size() > SUFFIX_LEN &&
+      book.title.compare(book.title.size() - SUFFIX_LEN, SUFFIX_LEN, SUFFIX) == 0) {
     OpdsEntry plain;
     plain.title = book.title.substr(0, book.title.size() - SUFFIX_LEN);
     plain.author = book.author;
@@ -1545,6 +1547,13 @@ void OpdsBookBrowserActivity::pollQueue() {
   const bool running = queue.running();
   const uint32_t generation = queue.generation();
   if (running == shownQueueRunning && generation == shownQueueGeneration) return;
+  // Start, stop and finish show at once; progress waits for a quiet moment.
+  const unsigned long now = millis();
+  if (running == shownQueueRunning &&
+      (now - queueRefreshedMs < QUEUE_REFRESH_MS || now - lastInputMs < INPUT_IDLE_MS)) {
+    return;
+  }
+  queueRefreshedMs = now;
   shownQueueRunning = running;
   shownQueueGeneration = generation;
   RenderLock lock;
@@ -1622,6 +1631,7 @@ void OpdsBookBrowserActivity::pumpCovers() {
   const std::string url = UrlUtils::resolveReference(feedUrl, entries[target].thumbnailHref);
   const std::string path = OpdsCoverCache::pathFor(url, boxWidth, coverSize);
   bool ok = Storage.exists(path.c_str());
+  if (!ok && millis() - lastInputMs < COVER_FETCH_IDLE_MS) return;  // fetch once the buttons rest
   if (!ok) {
     OpdsDownloadQueue::NetworkGuard guard;
     ok = OpdsCoverCache::fetch(url, path, boxWidth, coverSize, server.username, server.password,

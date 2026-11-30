@@ -100,6 +100,12 @@ class OpdsBookBrowserActivity final : public Activity {
   // Last queue progress shown; loop() refreshes badges when it changes.
   uint32_t shownQueueGeneration = 0;
   bool shownQueueRunning = false;
+  // Badge refreshes while the queue runs: each is a full-list e-ink update,
+  // so at most this often, and not while the buttons are in use.
+  static constexpr unsigned long QUEUE_REFRESH_MS = 8000;
+  static constexpr unsigned long INPUT_IDLE_MS = 1500;
+  unsigned long queueRefreshedMs = 0;
+  unsigned long lastInputMs = 0;
   std::array<char, 48> headerTitle{};
 #if CROSSINK_OPDS_COVERS
   // Covers for the visible book rows: a slot per visible row, filled one per
@@ -114,6 +120,9 @@ class OpdsBookBrowserActivity final : public Activity {
   bool listHasBooks = false;
   bool coversDirty = false;
   unsigned long coversPaintedMs = 0;
+  // Network fetches wait until the buttons have been idle this long, so
+  // scrolling stays responsive; covers already on the card load at once.
+  static constexpr unsigned long COVER_FETCH_IDLE_MS = 1500;
   bool coversEnabled() const { return storytellerLibrary && listHasBooks; }
   void resetCovers();
   void pumpCovers();
@@ -177,7 +186,9 @@ class OpdsBookBrowserActivity final : public Activity {
   // ebook when Storyteller lists both formats), or -1 to skip the row.
   int preferredCopy(size_t index) const;
   void startDownloadAll();
-  bool queueBook(const OpdsEntry& book, const std::string& feedUrl);
+  // `chosen`: the reader picked this copy, so a read-aloud EPUB is queued even
+  // when the plain ebook is already on the card (Download all skips it).
+  bool queueBook(const OpdsEntry& book, const std::string& feedUrl, bool chosen = false);
   void startQueue();
   void pollQueue();
   const char* headerText();
