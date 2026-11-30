@@ -6,6 +6,7 @@
 
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <memory>
 #include <string>
 #include <utility>
@@ -35,7 +36,10 @@ class OpdsBookBrowserActivity final : public Activity {
     SEARCH_INPUT
   };
 
-  explicit OpdsBookBrowserActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, OpdsServer server);
+  // `storytellerLibrary` opens on a Storyteller menu (Search, Currently Reading,
+  // Recently Added, ...) over Storyteller's OPDS catalog instead of its root.
+  explicit OpdsBookBrowserActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, OpdsServer server,
+                                   bool storytellerLibrary = false);
 
   void onEnter() override;
   void onExit() override;
@@ -84,6 +88,19 @@ class OpdsBookBrowserActivity final : public Activity {
 
   OpdsCatalogClient catalogClient;
   OpdsServer server;  // Copied at construction — safe even if the store changes during browsing
+  const bool storytellerLibrary;
+  // Storyteller's "Reading" status has a per-server id: Currently Reading
+  // fetches the status list, then opens the entry with this title.
+  std::string autoEnterTitle;
+  std::string autoEnterHref;
+  // Rows whose book is already on the SD card (Storyteller library only).
+  std::bitset<OPDS_BROWSER_ENTRY_CAPACITY> downloaded;
+  // "Download all": the books still missing from the current page, fetched
+  // one per loop() pass so each transfer unwinds before the next starts.
+  std::vector<DownloadRequest> batchQueue;
+  size_t batchIndex = 0;
+  size_t batchFailed = 0;
+  bool batchNext = false;
 
   freeink::ui::GfxRendererTarget uiTarget;  // must precede `app`: the app holds a reference to it
   UiApp app;
@@ -135,6 +152,14 @@ class OpdsBookBrowserActivity final : public Activity {
   void navigateBack();
   bool loadPublication(OpdsEntry& book, const std::string& url);
   void openPublication(OpdsEntry& book);
+  bool destinationPath(const OpdsEntry& book, std::string& path) const;
+  void buildStorytellerMenu();
+  void markDownloadedEntries();
+  void addDownloadAllRow();
+  void startDownloadAll();
+  void downloadNextInBatch();
+  bool finishBatchDownload(HttpDownloader::DownloadError result);
+  void offerToOpen(const std::string& path, const std::string& title);
   void requestDownload(const OpdsEntry& book);
   void confirmDownload(DownloadRequest request, const std::string& destination);
   void downloadBook(DownloadRequest request, const std::string& approvedPath = "");
