@@ -900,10 +900,17 @@ CrossPointPosition ProgressMapper::toCrossPoint(const std::shared_ptr<Epub>& epu
   const size_t targetBytes = static_cast<size_t>(static_cast<float>(bookSize) * clampedPercentage);
 
   const int docFrag = parseIndex(mappedKoPos.xpath, "/body/DocFragment[");
+  const int xpathSpine = (docFrag >= 1) ? (docFrag - 1) : -1;
+  // A chapter this book lacks (another edition, or a read-aloud copy): its
+  // paragraph numbers would land on the wrong text in the chapter the
+  // percentage picks, so the percentage alone places the position.
+  if (xpathSpine >= spineCount) {
+    LOG_DBG("PM", "Remote chapter %d is not in this book; using the percentage", docFrag);
+    mappedKoPos.xpath.clear();
+  }
   const int xpathP = parseIndex(mappedKoPos.xpath, "/p[", true);
   const int xpathChar = parseCharOffset(mappedKoPos.xpath);
   const int xpathTextNode = parseTextNodeIndex(mappedKoPos.xpath);
-  const int xpathSpine = (docFrag >= 1) ? (docFrag - 1) : -1;
 
   XPathStep xpathSteps[MAX_XPATH_DEPTH];
   const int xpathStepCount = parseXPathSteps(mappedKoPos.xpath, xpathSteps);

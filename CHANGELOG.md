@@ -7,6 +7,10 @@
 - Link a Storyteller account by code instead of typing a password: with `Storyteller` as the sync server type, choose `Settings > System > Sync Server > Link with code`. The reader shows the address to open, a short code, and a QR code that opens the approval page with the code filled in. Once you approve it while signed in to Storyteller, sync and the Storyteller library use the linked account. Linking needs a Storyteller version with device sign-in (2.12.0 beta 3 or later); older servers show that the server cannot link by code. The link lasts as long as a Storyteller web sign-in (30 days); link again when sync reports a failed sign-in. A password, if one is also entered, is used when the link has expired.
 - X4 Classic: Storyteller book lists show each book's cover. Covers are fetched once at row size and kept on the card; Storyteller sends them as WebP, so the X4 Classic build includes a small WebP decoder (libwebp, decode only). A Storyteller server that serves JPEG (its OPDS covers ask for `format=jpeg` with andre5542/storyteller `fix/opds-jpeg-covers`) needs no WebP decoder; the X3 and X4 builds are unchanged.
 
+### Fixed
+
+- Applying a synced position from another edition of a book, or from Storyteller's read-aloud copy, no longer lands on the wrong page when that position is in a chapter this copy does not have. The reader now goes by the synced percentage instead of reusing the other edition's paragraph number.
+
 ## [v2.0.0] - 2026-11-24
 
 ### Added
