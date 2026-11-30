@@ -392,7 +392,7 @@ CrossInk supports saving multiple OPDS servers and switching between them when b
 
 1. Open **Settings > System > OPDS Servers**.
 
-2. Select **Add Server** to create a new entry, or select an existing server to edit it.
+2. Select **Add Server** to create a new entry, or select an existing server to edit it. **Add Server** first offers the catalogs KOReader ships with (Project Gutenberg, Standard Ebooks, ManyBooks, Internet Archive, Fireside Folio, textos.info and Gallica); pick one to add it as is, or choose **Custom server** to enter your own.
 
 3. Configure these fields:
    - **Server Name**: Optional display name (for example, "Home Calibre" or "Public Catalog").
@@ -490,6 +490,13 @@ Use an HTTPS address and a password you do not reuse for other accounts.
 If your service requires **Custom Header 1/2**, copy the complete values from
 its setup instructions. These settings can usually be left empty. Clear a row
 to remove it; saved values are hidden.
+
+##### Option D: Storyteller
+
+Set **Server Type** to **Storyteller**, enter your Storyteller address, then
+choose **Link with code** (or enter your Storyteller username and password).
+Storyteller also adds a **Storyteller** entry to **File Transfer** for
+browsing and downloading your library. See [Storyteller](storyteller.md).
 
 ##### Syncing While Reading
 

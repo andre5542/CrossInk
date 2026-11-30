@@ -1,5 +1,7 @@
 > **This is a personal fork of [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader)** with a focus on improved fonts and minimal reading stats.
 
+> **Branch `feat/storyteller-sync`** adds [Storyteller](https://storyteller-platform.dev/docs/welcome) support: position sync with Storyteller's phone app and read-aloud player, account linking by code, and a Storyteller library under File Transfer with background "Download all" (covers on the X4 Classic). It has been tested in the simulator against a local Storyteller server, not yet on a real reader. See [Storyteller](./docs/storyteller.md).
+
 ### Supported Devices
 
 - Xteink X3
@@ -53,6 +55,8 @@ My goal with this fork was to maintain the core Crosspoint firmware while integr
 - All-time reading stats [syncing](./docs/reading-stats-sync.md) between two CrossInk devices.
 - Reading [progress sync](./docs/nearby-position-sync.md) between two CrossInk devices.
 - Added customizable Auto Page Turn Interval (anything between 5-120 seconds).
+- [Storyteller](./docs/storyteller.md) sync and library browsing (branch `feat/storyteller-sync`).
+- `Add Server` offers KOReader's default OPDS catalogs (Project Gutenberg, Standard Ebooks and others).
 - A Library screen that lists every book on the SD card, with search, sorting, and a list or cover grid view for recently opened books.
 - To view a more detailed list for each version, visit the [releases](https://github.com/uxjulia/CrossInk/releases) page to read release notes.
 
