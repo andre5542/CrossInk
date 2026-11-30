@@ -47,6 +47,12 @@ The menu offers **Search**, **Currently Reading** (books with the Reading
 status in Storyteller), **Recently Added**, **All books**, **Collections**,
 **Series**, and **Authors**.
 
+- Books are saved in `/Storyteller/<letter>/`, for example
+  `/Storyteller/A/Ada Reed - Title.epub`, so no folder holds the whole
+  library (large folders are slow on SD cards). The letter is the first of the
+  file name, which starts with the author; accented letters go under their
+  base letter, digits under `0-9`, anything else under `#`. If you set a
+  download folder in the OPDS settings, it replaces `/Storyteller`.
 - Books already on the card show **Downloaded** and open when selected.
   After a download, the reader offers to open the book right away.
 - **Download all** queues every book in the current list, across all its

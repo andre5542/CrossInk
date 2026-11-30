@@ -102,6 +102,27 @@ void replaceFolderEmoji(std::string& title) {
   title.replace(0, prefixLen, "/");
 }
 
+// Storyteller books go to <folder>/<letter>/, so no folder holds a whole
+// library: FAT finds a name by reading its folder from the start. The letter
+// is the file name's first (the author's, by default): A-Z, accented Latin
+// letters under their base letter, digits under "0-9", the rest under "#".
+const char* storytellerShard(const std::string& filename) {
+  static const char* const LETTERS[] = {"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+                                        "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"};
+  // U+00C0..U+00FF (UTF-8 C3 80..C3 BF) to a base letter, 0 for none.
+  static const char LATIN1[] = "AAAAAAACEEEEIIIIDNOOOOO\0OUUUUYTSaaaaaaaceeeeiiiidnooooo\0ouuuuyty";
+  if (filename.empty()) return "#";
+  unsigned char c = static_cast<unsigned char>(filename[0]);
+  if (c == 0xC3 && filename.size() > 1) {
+    const unsigned char next = static_cast<unsigned char>(filename[1]);
+    if (next >= 0x80 && next <= 0xBF) c = static_cast<unsigned char>(LATIN1[next - 0x80]);
+  }
+  if (c >= 'a' && c <= 'z') c = static_cast<unsigned char>(c - 'a' + 'A');
+  if (c >= 'A' && c <= 'Z') return LETTERS[c - 'A'];
+  if (c >= '0' && c <= '9') return "0-9";
+  return "#";
+}
+
 }  // namespace
 
 OpdsBookBrowserActivity::OpdsBookBrowserActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -185,7 +206,8 @@ void OpdsBookBrowserActivity::activateSelected() {
     // Like Storyteller's own apps: a book already on the card opens. Delete
     // the file to download it again.
     std::string path;
-    if (destinationPath(entry, path) && Storage.exists(path.c_str())) {
+    if ((destinationPath(entry, path) && Storage.exists(path.c_str())) ||
+        (storytellerLibrary && legacyStorytellerPath(entry, path) && Storage.exists(path.c_str()))) {
       offerToOpen(path, entry.title);
       return;
     }
@@ -944,6 +966,26 @@ void OpdsBookBrowserActivity::buildStorytellerMenu() {
 }
 
 bool OpdsBookBrowserActivity::destinationPath(const OpdsEntry& book, std::string& path) const {
+  if (!OpdsDownloadFolder::normalize(OpdsDownloadFolder::effective(server.downloadFolder, SETTINGS.opdsDownloadFolder),
+                                     path)) {
+    return false;
+  }
+  const std::string filename = StringUtils::sanitizeFilename(buildBookFilenameBase(book, server.filenameFormat));
+  if (storytellerLibrary) {
+    // The card's top folder is the default for OPDS downloads; a Storyteller
+    // library gets its own folder there, split by letter.
+    if (path.empty() || path == "/") path = STORYTELLER_FOLDER;
+    path += '/';
+    path += storytellerShard(filename);
+  }
+  if (path != "/") path += '/';
+  path += filename;
+  path += ".epub";
+  return true;
+}
+
+bool OpdsBookBrowserActivity::legacyStorytellerPath(const OpdsEntry& book, std::string& path) const {
+  // Where Storyteller downloads went before the letter folders.
   if (!OpdsDownloadFolder::normalize(OpdsDownloadFolder::effective(server.downloadFolder, SETTINGS.opdsDownloadFolder),
                                      path)) {
     return false;

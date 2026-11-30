@@ -196,6 +196,8 @@ class OpdsBookBrowserActivity final : public Activity {
   bool loadPublication(OpdsEntry& book, const std::string& url);
   void openPublication(OpdsEntry& book);
   bool destinationPath(const OpdsEntry& book, std::string& path) const;
+  bool legacyStorytellerPath(const OpdsEntry& book, std::string& path) const;
+  static constexpr const char* STORYTELLER_FOLDER = "/Storyteller";
   void buildStorytellerMenu();
   void markDownloadedEntries();
   void addDownloadAllRow();
