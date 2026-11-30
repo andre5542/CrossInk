@@ -95,12 +95,12 @@ class OpdsBookBrowserActivity final : public Activity {
   std::string autoEnterHref;
   // Rows whose book is already on the SD card (Storyteller library only).
   std::bitset<OPDS_BROWSER_ENTRY_CAPACITY> downloaded;
-  // "Download all": the books still missing from the current page, fetched
-  // one per loop() pass so each transfer unwinds before the next starts.
-  std::vector<DownloadRequest> batchQueue;
-  size_t batchIndex = 0;
-  size_t batchFailed = 0;
-  bool batchNext = false;
+  // Rows waiting in the background download queue (Storyteller library only).
+  std::bitset<OPDS_BROWSER_ENTRY_CAPACITY> queued;
+  // Last queue progress shown; loop() refreshes badges when it changes.
+  uint32_t shownQueueGeneration = 0;
+  bool shownQueueRunning = false;
+  std::array<char, 48> headerTitle{};
 
   freeink::ui::GfxRendererTarget uiTarget;  // must precede `app`: the app holds a reference to it
   UiApp app;
@@ -156,9 +156,14 @@ class OpdsBookBrowserActivity final : public Activity {
   void buildStorytellerMenu();
   void markDownloadedEntries();
   void addDownloadAllRow();
+  // Index of the copy Download all takes for the book at `index` (the plain
+  // ebook when Storyteller lists both formats), or -1 to skip the row.
+  int preferredCopy(size_t index) const;
   void startDownloadAll();
-  void downloadNextInBatch();
-  bool finishBatchDownload(HttpDownloader::DownloadError result);
+  bool queueBook(const OpdsEntry& book, const std::string& feedUrl);
+  void startQueue();
+  void pollQueue();
+  const char* headerText();
   void offerToOpen(const std::string& path, const std::string& title);
   void requestDownload(const OpdsEntry& book);
   void confirmDownload(DownloadRequest request, const std::string& destination);
