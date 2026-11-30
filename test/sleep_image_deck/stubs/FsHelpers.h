@@ -1,9 +1,9 @@
 #pragma once
 
-#include <cstdint>
 #include <HalStorage.h>
 
 #include <cctype>
+#include <cstdint>
 #include <string_view>
 namespace FsHelpers {
 inline bool checkFileExtension(std::string_view name, const char* extension) {
@@ -36,8 +36,8 @@ inline bool resolveRootDirectoryIgnoreCase(const char* expected, char* output, s
 }
 // Several names at once, as FsHelpers::resolveRootDirectoriesIgnoreCase.
 constexpr size_t MAX_ROOT_LOOKUPS = 8;
-inline uint8_t resolveRootDirectoriesIgnoreCase(const char* const* paths, size_t count, char* const* out,
-                                                size_t length, bool* failed = nullptr) {
+inline uint8_t resolveRootDirectoriesIgnoreCase(const char* const* paths, size_t count, char* const* out, size_t length,
+                                                bool* failed = nullptr) {
   if (failed) *failed = false;
   uint8_t found = 0;
   for (size_t i = 0; i < count && i < MAX_ROOT_LOOKUPS; ++i) {
