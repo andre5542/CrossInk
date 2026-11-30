@@ -3,6 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
+
+#include "network/HttpDownloader.h"
 
 /**
  * Small catalog covers for OPDS book lists (CROSSINK_OPDS_COVERS builds).
@@ -23,7 +26,8 @@ std::string sizedUrl(const std::string& thumbnailUrl, int width, int height);
 
 // Downloads `thumbnailUrl` and stores it as a 1-bit BMP at `cachePath`.
 bool fetch(const std::string& thumbnailUrl, const std::string& cachePath, int width, int height,
-           const std::string& username, const std::string& password, const std::string& authorizationOrigin);
+           const std::string& username, const std::string& password, const std::string& authorizationOrigin,
+           const std::vector<HttpDownloader::Header>* headers = nullptr);
 
 // Reads a 1-bit BMP into `out` as FreeInkUI BW1 rows (MSB first, set bit =
 // ink). `capacity` bounds the bytes written; width/height receive the size.

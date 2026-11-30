@@ -16,6 +16,7 @@
 #include "activities/Activity.h"
 #include "activities/ScreenTransitionRefresh.h"
 #include "network/HttpDownloader.h"
+#include "network/OpdsAuthHeaders.h"
 #include "network/OpdsCatalogClient.h"
 #include "util/ButtonNavigator.h"
 
@@ -87,7 +88,8 @@ class OpdsBookBrowserActivity final : public Activity {
   size_t downloadTotal = 0;
 
   OpdsCatalogClient catalogClient;
-  OpdsServer server;  // Copied at construction — safe even if the store changes during browsing
+  OpdsServer server;            // Copied at construction — safe even if the store changes during browsing
+  OpdsAuthHeaders authHeaders;  // bearer token header when the server has one
   const bool storytellerLibrary;
   // Storyteller's "Reading" status has a per-server id: Currently Reading
   // fetches the status list, then opens the entry with this title.

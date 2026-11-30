@@ -10,6 +10,7 @@
 #include "KOReaderCredentialStore.h"
 #include "MappedInputManager.h"
 #include "SilentRestart.h"
+#include "activities/settings/KOReaderAuthActivity.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/TouchHeaderBackButton.h"
@@ -236,10 +237,17 @@ void KOReaderSettingsActivity::handleSelection() {
       break;
     }
     case ROW_SIGN_UP:
+      // Storyteller accounts come from an invitation on the server, so this
+      // row links an existing account by code instead of signing up.
+      if (KOREADER_STORE.isStoryteller()) {
+        silentRestartToNetwork(NetworkBootTarget::KOREADER_AUTH,
+                               static_cast<uint32_t>(KOReaderAuthActivity::Mode::LINK));
+        break;
+      }
       // Create a new account on the sync server with the entered credentials.
-      // Storyteller accounts come from an invitation on the server.
-      if (!KOREADER_STORE.hasCredentials() || KOREADER_STORE.isStoryteller()) return;
-      silentRestartToNetwork(NetworkBootTarget::KOREADER_AUTH, 1);
+      if (!KOREADER_STORE.hasCredentials()) return;
+      silentRestartToNetwork(NetworkBootTarget::KOREADER_AUTH,
+                             static_cast<uint32_t>(KOReaderAuthActivity::Mode::SIGN_UP));
       break;
     case ROW_AUTHENTICATE:
       // Can't authenticate without credentials
@@ -322,7 +330,9 @@ void KOReaderSettingsActivity::fillRow(const uint16_t row, fui::ListItem& item) 
       break;
     }
     case ROW_PASSWORD:
-      rowValue = KOREADER_STORE.getPassword().empty() ? tr(STR_NOT_SET) : "******";
+      rowValue = !KOREADER_STORE.getPassword().empty()  ? "******"
+                 : KOREADER_STORE.hasStorytellerToken() ? tr(STR_LINKED)
+                                                        : tr(STR_NOT_SET);
       break;
     case ROW_SERVER_URL:
       rowValue = KOREADER_STORE.getServerUrl();
@@ -344,7 +354,8 @@ void KOReaderSettingsActivity::fillRow(const uint16_t row, fui::ListItem& item) 
       break;
     case ROW_SIGN_UP:
       if (KOREADER_STORE.isStoryteller()) {
-        item.enabled = false;
+        item.label = tr(STR_LINK_WITH_CODE);
+        if (KOREADER_STORE.hasStorytellerToken()) rowValue = tr(STR_LINKED);
         break;
       }
       [[fallthrough]];

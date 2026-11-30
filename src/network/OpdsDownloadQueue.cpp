@@ -231,6 +231,7 @@ bool OpdsDownloadQueue::start(const OpdsServer& server) {
     return false;
   }
   server_ = server;
+  authHeaders_.set(server_);
   tls_ = UrlUtils::ensureProtocol(server.url).rfind("https://", 0) == 0;
   if (!netMutex_) netMutex_ = xSemaphoreCreateMutex();
   if (tls_ && !netMutex_) {
@@ -338,6 +339,7 @@ void OpdsDownloadQueue::run() {
     options.reserveFullRecord = true;
     options.transport = HttpDownloader::Transport::WOLFSSL;
     options.authorizationOrigin = origin;
+    options.headers = authHeaders_.get();
     options.stageAsPart = true;
     options.checkFreeSpace = true;
     options.validate = &isEpubArchive;

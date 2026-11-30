@@ -24,6 +24,9 @@ struct OpdsServer {
   OpdsFilenameFormat filenameFormat = OpdsFilenameFormat::AUTHOR_TITLE;
   std::string downloadFolder;  // Empty: shared default; '/': SD root
   bool useServerFilename = false;
+  // Storyteller account linked by code: sent as a bearer token instead of
+  // Basic auth. Set only for the Storyteller library; never saved here.
+  std::string bearerToken;
 };
 
 // Missing fields preserve current values; legacy server_filename enables the toggle.

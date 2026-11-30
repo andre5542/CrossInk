@@ -177,7 +177,8 @@ std::string sizedUrl(const std::string& thumbnailUrl, const int width, const int
 }
 
 bool fetch(const std::string& thumbnailUrl, const std::string& cachePath, const int width, const int height,
-           const std::string& username, const std::string& password, const std::string& authorizationOrigin) {
+           const std::string& username, const std::string& password, const std::string& authorizationOrigin,
+           const std::vector<HttpDownloader::Header>* headers) {
   const size_t slash = cachePath.find_last_of('/');
   if (!Storage.ensureDirectoryExists(DIRECTORY) || slash == std::string::npos ||
       !Storage.ensureDirectoryExists(cachePath.substr(0, slash).c_str())) {
@@ -187,6 +188,7 @@ bool fetch(const std::string& thumbnailUrl, const std::string& cachePath, const 
   HttpDownloader::DownloadOptions options;
   options.transport = HttpDownloader::Transport::WOLFSSL;
   options.authorizationOrigin = authorizationOrigin;
+  options.headers = headers;
   options.maxBytes = MAX_THUMBNAIL_BYTES;
   options.maxAttempts = 2;
   const auto result = HttpDownloader::downloadToFile(sizedUrl(thumbnailUrl, width, height), DOWNLOAD_PATH, nullptr,

@@ -11,6 +11,7 @@
  * auto-sync work unchanged. Differences from KOSync:
  *
  *   POST /api/v2/token                          sign in -> bearer token (kept in RAM)
+ *   (or a token linked by code, kept obfuscated in koreader.json)
  *   GET  /api/v2/books?search=<title>           find the book the first time
  *   GET  /api/v3/books/<uuid>/progress?format=  remote position
  *   POST /api/v3/books/<uuid>/progress?format=  upload a position
@@ -26,7 +27,27 @@
 namespace StorytellerSync {
 using Error = KOReaderSyncClient::Error;
 
+// Checks the linked token (GET /api/v2/user) or signs in with the password.
 Error authenticate();
+
+// Account linking by code (Storyteller's device flow):
+//   POST /api/v2/device/start   -> a code to enter at verification_uri
+//   POST /api/v2/device/token   -> polled until the user approves; returns a token
+// The token replaces the password; it lasts as long as a web sign-in (30 days).
+struct DeviceLink {
+  std::string deviceCode;
+  std::string userCode;
+  std::string verificationUri;          // where to type userCode
+  std::string verificationUriComplete;  // the same page with the code filled in (for a QR code)
+  uint32_t intervalSeconds = 5;
+  uint32_t expiresInSeconds = 900;
+};
+enum class LinkState : uint8_t { PENDING, LINKED, DENIED, EXPIRED, FAILED };
+
+Error startDeviceLink(DeviceLink& out);
+// One poll. LINKED stores the token (and the account name) in KOREADER_STORE.
+// "slow_down" lengthens link.intervalSeconds and reads as PENDING.
+LinkState pollDeviceLink(DeviceLink& link, Error& error);
 
 // `hint` supplies the file name and title used to find the book the first time.
 Error getProgress(const std::string& documentHash, const KOReaderMetadata* hint, KOReaderProgress& out);

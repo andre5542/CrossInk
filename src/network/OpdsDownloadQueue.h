@@ -10,6 +10,7 @@
 #include <string>
 
 #include "OpdsServerStore.h"
+#include "network/OpdsAuthHeaders.h"
 
 /**
  * A download queue on the SD card, worked through by a background task.
@@ -92,6 +93,7 @@ class OpdsDownloadQueue {
   void finishRun();
 
   OpdsServer server_;
+  OpdsAuthHeaders authHeaders_;
   bool tls_ = false;
   SemaphoreHandle_t netMutex_ = nullptr;
   TaskHandle_t task_ = nullptr;

@@ -44,7 +44,9 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   std::array<HttpHeader, 2> customHeaders;
   std::string username;
   std::string password;
-  std::string serverUrl;                                            // Custom sync server URL (empty = default)
+  std::string serverUrl;  // Custom sync server URL (empty = default)
+  // Storyteller session token from "Link with code"; replaces the password.
+  std::string storytellerToken;
   DocumentMatchMethod matchMethod = DocumentMatchMethod::FILENAME;  // Default to filename for compatibility
   // Off by default: syncing stats and clippings is always an explicit opt-in.
   bool syncStats = false;
@@ -79,8 +81,17 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   // Get MD5 hash of password for API authentication
   std::string getMd5Password() const;
 
-  // Check if credentials are set
+  // Username and password, or (Storyteller only) a linked token.
   bool hasCredentials() const;
+
+  // Storyteller session token from the device link. Cleared when the server
+  // URL or type changes, since it only works on the server that issued it.
+  void setStorytellerToken(const std::string& token);
+  const std::string& getStorytellerToken() const {
+    ensureLoaded();
+    return storytellerToken;
+  }
+  bool hasStorytellerToken() const { return isStoryteller() && !getStorytellerToken().empty(); }
 
   // Server URL management
   void setServerUrl(const std::string& url);

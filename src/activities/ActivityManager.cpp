@@ -1136,15 +1136,20 @@ bool ActivityManager::goToOpdsServer(const uint32_t serverIndex, const bool netw
   const bool storyteller = serverIndex == OPDS_STORYTELLER_LIBRARY;
   if (storyteller) {
     // Storyteller serves its OPDS catalog beside the sync API with the same
-    // account (Basic auth), so the sync settings are the only configuration.
+    // account (a linked token or Basic auth), so the sync settings are the
+    // only configuration.
     if (!KOREADER_STORE.isStoryteller() || !KOREADER_STORE.hasCredentials()) {
       LOG_ERR("ACT", "Storyteller library needs a Storyteller sync account");
       return false;
     }
     server.name = tr(STR_STORYTELLER);
     server.url = KOREADER_STORE.getBaseUrl() + "/opds/v1";
-    server.username = KOREADER_STORE.getUsername();
-    server.password = KOREADER_STORE.getPassword();
+    if (KOREADER_STORE.hasStorytellerToken()) {
+      server.bearerToken = KOREADER_STORE.getStorytellerToken();
+    } else {
+      server.username = KOREADER_STORE.getUsername();
+      server.password = KOREADER_STORE.getPassword();
+    }
   } else {
     OPDS_STORE.loadFromFile();
     const auto* storedServer = OPDS_STORE.getServer(serverIndex);

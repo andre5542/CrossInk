@@ -1814,8 +1814,9 @@ void setup() {
         launched = startGlobalSyncProgress(true, decodeKOReaderSyncOrientation(snapshotPayload));
         break;
       case NetworkBootTarget::KOREADER_AUTH: {
-        const auto mode =
-            snapshotPayload == 1 ? KOReaderAuthActivity::Mode::SIGN_UP : KOReaderAuthActivity::Mode::AUTHENTICATE;
+        const auto mode = snapshotPayload == 1   ? KOReaderAuthActivity::Mode::SIGN_UP
+                          : snapshotPayload == 2 ? KOReaderAuthActivity::Mode::LINK
+                                                 : KOReaderAuthActivity::Mode::AUTHENTICATE;
         auto authActivity = makeUniqueNoThrow<KOReaderAuthActivity>(renderer, mappedInputManager, mode);
         if (authActivity) {
           activityManager.replaceActivity(std::move(authActivity));

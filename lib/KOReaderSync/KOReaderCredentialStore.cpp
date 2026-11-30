@@ -26,6 +26,7 @@ void KOReaderCredentialStore::toJson(JsonDocument& doc) const {
   doc["password_obf"] = obfuscation::obfuscateToBase64(password);
   doc["serverUrl"] = serverUrl;
   doc["serverType"] = static_cast<uint8_t>(serverType);
+  if (!storytellerToken.empty()) doc["token_obf"] = obfuscation::obfuscateToBase64(storytellerToken);
   auto headers = doc["headers"].to<JsonArray>();
   for (const auto& header : customHeaders) {
     auto entry = headers.add<JsonObject>();
@@ -121,6 +122,9 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
     needsResave = true;
   }
 
+  // After the URL and type: their setters clear the token.
+  storytellerToken = obfuscation::deobfuscateFromBase64(doc["token_obf"] | "");
+
   if (needsResave) {
     LOG_DBG("KRS", "Resaving KOReader credentials to update format");
     requestResave();
@@ -152,11 +156,18 @@ std::string KOReaderCredentialStore::getMd5Password() const {
 
 bool KOReaderCredentialStore::hasCredentials() const {
   ensureLoaded();
+  if (serverType == KOReaderServerType::STORYTELLER && !storytellerToken.empty()) return true;
   return !username.empty() && !password.empty();
+}
+
+void KOReaderCredentialStore::setStorytellerToken(const std::string& token) {
+  ensureLoaded();
+  storytellerToken = token;
 }
 
 void KOReaderCredentialStore::setServerUrl(const std::string& url) {
   ensureLoaded();
+  if (url != serverUrl) storytellerToken.clear();
   serverUrl = url;
 }
 
@@ -246,7 +257,9 @@ void KOReaderCredentialStore::setSyncBehavior(KOReaderSyncBehavior behavior) {
 
 void KOReaderCredentialStore::setServerType(KOReaderServerType type) {
   ensureLoaded();
-  serverType = static_cast<unsigned>(type) < KOREADER_SERVER_TYPE_COUNT ? type : KOReaderServerType::KOSYNC;
+  const auto next = static_cast<unsigned>(type) < KOREADER_SERVER_TYPE_COUNT ? type : KOReaderServerType::KOSYNC;
+  if (next != serverType) storytellerToken.clear();
+  serverType = next;
 }
 
 bool KOReaderCredentialStore::setCustomHeader(size_t index, const std::string& name, const std::string& value) {

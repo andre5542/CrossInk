@@ -8,6 +8,7 @@
 #include <Logging.h>
 #include <SecureHttpClient.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
@@ -132,7 +133,7 @@ bool insufficientHeap() {
 // RESPONSE_PATH; other bodies are discarded. Returns the HTTP status, or a
 // negative value when the request did not complete.
 int send(const char* method, const std::string& url, const char* contentType, const std::string& body,
-         const bool withToken, const size_t maxBytes, Error& error) {
+         const bool withToken, const size_t maxBytes, Error& error, const bool keepErrorBody = false) {
   error = KOReaderSyncClient::OK;
   if (insufficientHeap()) {
     error = KOReaderSyncClient::LOW_MEMORY;
@@ -167,7 +168,7 @@ int send(const char* method, const std::string& url, const char* contentType, co
   const auto* payload = body.empty() ? nullptr : reinterpret_cast<const uint8_t*>(body.data());
   const int status = http.sendRequest(method, payload, body.size(), [&](const uint8_t* data, const size_t length) {
     const int code = http.getStatus();
-    if (code < 200 || code >= 300) return true;  // drain error bodies
+    if ((code < 200 || code >= 300) && !keepErrorBody) return true;  // drain error bodies
     if (length > maxBytes - stored) {
       tooLarge = true;
       return false;
@@ -189,7 +190,7 @@ int send(const char* method, const std::string& url, const char* contentType, co
     error = KOReaderSyncClient::NETWORK_ERROR;
     return status;
   }
-  if (status >= 200 && status < 300) {
+  if ((status >= 200 && status < 300) || keepErrorBody) {
     if (tooLarge) {
       LOG_ERR(TAG, "Response larger than %u bytes", static_cast<unsigned>(maxBytes));
       error = KOReaderSyncClient::RESPONSE_TOO_LARGE;
@@ -225,21 +226,34 @@ Error statusError(const int status) {
   return KOReaderSyncClient::SERVER_ERROR;
 }
 
-Error ensureToken() { return accessToken.empty() ? authenticate() : KOReaderSyncClient::OK; }
+bool hasPassword() { return !KOREADER_STORE.getUsername().empty() && !KOREADER_STORE.getPassword().empty(); }
 
-// Sends with the bearer token, signing in again once if the token expired.
+Error signInWithPassword();
+
+// A linked token is used as is; it is checked only by authenticate().
+Error ensureToken() {
+  if (!accessToken.empty()) return KOReaderSyncClient::OK;
+  if (KOREADER_STORE.hasStorytellerToken()) {
+    accessToken = KOREADER_STORE.getStorytellerToken();
+    return KOReaderSyncClient::OK;
+  }
+  return signInWithPassword();
+}
+
+// Sends with the bearer token. A rejected token is replaced once by a
+// password sign-in when a password is set.
 int sendAuthorized(const char* method, const std::string& url, const char* contentType, const std::string& body,
                    const size_t maxBytes, Error& error) {
   error = ensureToken();
   if (error != KOReaderSyncClient::OK) return -1;
   int status = send(method, url, contentType, body, true, maxBytes, error);
-  if (status == 401 && error == KOReaderSyncClient::OK) {
+  if (status == 401 && error == KOReaderSyncClient::OK && hasPassword()) {
     LOG_INF(TAG, "Token rejected; signing in again");
-    accessToken.clear();
-    error = authenticate();
+    error = signInWithPassword();
     if (error != KOReaderSyncClient::OK) return -1;
     status = send(method, url, contentType, body, true, maxBytes, error);
   }
+  if (status == 401 && error == KOReaderSyncClient::OK) LOG_ERR(TAG, "Storyteller rejected the sign-in; link again");
   return status;
 }
 
@@ -394,9 +408,27 @@ int64_t parseIsoTimestamp(const char* value) {
          minute * 60 + second;
 }
 
-Error authenticate() {
+namespace {
+
+// A server started on 0.0.0.0, or reached as localhost, puts that address in
+// the link URL, which a phone cannot open. Use the address this reader used.
+std::string reachableUrl(const std::string& uri) {
+  const auto scheme = uri.find("://");
+  if (scheme == std::string::npos) return uri;
+  const size_t hostStart = scheme + 3;
+  const size_t pathStart = uri.find('/', hostStart);
+  const size_t hostEnd = std::min(uri.find(':', hostStart), pathStart);
+  const std::string host =
+      uri.substr(hostStart, hostEnd == std::string::npos ? std::string::npos : hostEnd - hostStart);
+  if (host != "0.0.0.0" && host != "localhost" && host != "127.0.0.1") return uri;
+  std::string base = KOREADER_STORE.getBaseUrl();
+  while (!base.empty() && base.back() == '/') base.pop_back();
+  return base + (pathStart == std::string::npos ? std::string{} : uri.substr(pathStart));
+}
+
+Error signInWithPassword() {
   accessToken.clear();
-  if (!KOREADER_STORE.hasCredentials()) return KOReaderSyncClient::NO_CREDENTIALS;
+  if (!hasPassword()) return KOReaderSyncClient::NO_CREDENTIALS;
   const std::string url = KOREADER_STORE.getBaseUrl() + "/api/v2/token";
   const std::string body = "usernameOrEmail=" + percentEncode(KOREADER_STORE.getUsername()) +
                            "&password=" + percentEncode(KOREADER_STORE.getPassword());
@@ -419,6 +451,136 @@ Error authenticate() {
   accessToken = token;
   LOG_INF(TAG, "Signed in");
   return KOReaderSyncClient::OK;
+}
+
+// Asks the server who the token belongs to. Fills `username` when given.
+Error checkToken(std::string* username) {
+  Error error;
+  const int status =
+      send("GET", KOREADER_STORE.getBaseUrl() + "/api/v2/user", nullptr, std::string{}, true, MAX_TOKEN_BYTES, error);
+  if (error != KOReaderSyncClient::OK) return error;
+  if (status < 200 || status >= 300) {
+    Storage.remove(RESPONSE_PATH);
+    return statusError(status);
+  }
+  if (!username) {
+    Storage.remove(RESPONSE_PATH);
+    return KOReaderSyncClient::OK;
+  }
+  JsonDocument filter;
+  filter["username"] = true;
+  JsonDocument doc;
+  error = parseResponse(doc, filter);
+  if (error != KOReaderSyncClient::OK) return error;
+  *username = doc["username"] | "";
+  return KOReaderSyncClient::OK;
+}
+
+}  // namespace
+
+Error authenticate() {
+  accessToken.clear();
+  if (!KOREADER_STORE.hasCredentials()) return KOReaderSyncClient::NO_CREDENTIALS;
+  if (KOREADER_STORE.hasStorytellerToken()) {
+    accessToken = KOREADER_STORE.getStorytellerToken();
+    const Error error = checkToken(nullptr);
+    if (error == KOReaderSyncClient::OK) {
+      LOG_INF(TAG, "Linked token accepted");
+      return error;
+    }
+    accessToken.clear();
+    if (error != KOReaderSyncClient::AUTH_FAILED || !hasPassword()) return error;
+    LOG_INF(TAG, "Linked token rejected; trying the password");
+  }
+  return signInWithPassword();
+}
+
+Error startDeviceLink(DeviceLink& out) {
+  out = DeviceLink{};
+  Error error;
+  const int status = send("POST", KOREADER_STORE.getBaseUrl() + "/api/v2/device/start", nullptr, std::string{}, false,
+                          MAX_TOKEN_BYTES, error);
+  if (error != KOReaderSyncClient::OK) return error;
+  if (status == 404) {
+    LOG_ERR(TAG, "This Storyteller has no device linking");
+    return KOReaderSyncClient::NOT_FOUND;
+  }
+  if (status < 200 || status >= 300) return statusError(status);
+  JsonDocument filter;
+  filter["device_code"] = true;
+  filter["user_code"] = true;
+  filter["verification_uri"] = true;
+  filter["verification_uri_complete"] = true;
+  filter["expires_in"] = true;
+  filter["interval"] = true;
+  JsonDocument doc;
+  error = parseResponse(doc, filter);
+  if (error != KOReaderSyncClient::OK) return error;
+  out.deviceCode = doc["device_code"] | "";
+  out.userCode = doc["user_code"] | "";
+  out.verificationUri = reachableUrl(doc["verification_uri"] | "");
+  out.verificationUriComplete = reachableUrl(doc["verification_uri_complete"] | "");
+  out.intervalSeconds = doc["interval"] | 5u;
+  out.expiresInSeconds = doc["expires_in"] | 900u;
+  if (out.intervalSeconds == 0 || out.intervalSeconds > 60) out.intervalSeconds = 5;
+  if (out.deviceCode.empty() || out.userCode.empty() || out.verificationUri.empty()) {
+    LOG_ERR(TAG, "Device link response is missing fields");
+    return KOReaderSyncClient::INVALID_AUTH_RESPONSE;
+  }
+  LOG_INF(TAG, "Link code %s at %s", out.userCode.c_str(), out.verificationUri.c_str());
+  return KOReaderSyncClient::OK;
+}
+
+LinkState pollDeviceLink(DeviceLink& link, Error& error) {
+  std::string body;
+  {
+    JsonDocument request;
+    request["device_code"] = link.deviceCode.c_str();
+    serializeJson(request, body);
+  }
+  const int status = send("POST", KOREADER_STORE.getBaseUrl() + "/api/v2/device/token", "application/json", body, false,
+                          MAX_TOKEN_BYTES, error, true);
+  if (error != KOReaderSyncClient::OK) {
+    Storage.remove(RESPONSE_PATH);
+    return LinkState::FAILED;
+  }
+  JsonDocument filter;
+  filter["access_token"] = true;
+  filter["error"] = true;
+  JsonDocument doc;
+  error = parseResponse(doc, filter);
+  if (error != KOReaderSyncClient::OK) return LinkState::FAILED;
+  if (status >= 200 && status < 300) {
+    const char* token = doc["access_token"] | "";
+    if (!*token) {
+      error = KOReaderSyncClient::INVALID_AUTH_RESPONSE;
+      return LinkState::FAILED;
+    }
+    accessToken = token;
+    // Show whose account this is; a missing name is not worth failing over.
+    std::string username;
+    if (checkToken(&username) != KOReaderSyncClient::OK) username.clear();
+    KOREADER_STORE.setStorytellerToken(token);
+    if (!username.empty()) KOREADER_STORE.setCredentials(username, std::string{});
+    if (!KOREADER_STORE.saveToFile()) {
+      LOG_ERR(TAG, "Cannot save the linked token");
+      error = KOReaderSyncClient::STORAGE_ERROR;
+      return LinkState::FAILED;
+    }
+    LOG_INF(TAG, "Linked to Storyteller as %s", username.empty() ? "(unknown)" : username.c_str());
+    return LinkState::LINKED;
+  }
+  const char* code = doc["error"] | "";
+  if (std::strcmp(code, "authorization_pending") == 0) return LinkState::PENDING;
+  if (std::strcmp(code, "slow_down") == 0) {
+    if (link.intervalSeconds < 60) link.intervalSeconds += 5;
+    return LinkState::PENDING;
+  }
+  if (std::strcmp(code, "access_denied") == 0) return LinkState::DENIED;
+  if (std::strcmp(code, "expired_token") == 0 || std::strcmp(code, "invalid_grant") == 0) return LinkState::EXPIRED;
+  LOG_ERR(TAG, "Device link failed: HTTP %d %s", status, code);
+  error = statusError(status);
+  return LinkState::FAILED;
 }
 
 Error getProgress(const std::string& documentHash, const KOReaderMetadata* hint, KOReaderProgress& out) {

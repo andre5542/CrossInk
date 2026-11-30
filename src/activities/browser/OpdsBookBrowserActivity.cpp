@@ -111,7 +111,9 @@ OpdsBookBrowserActivity::OpdsBookBrowserActivity(GfxRenderer& renderer, MappedIn
       server(std::move(server)),
       storytellerLibrary(storytellerLibrary),
       uiTarget(makeUiTarget(renderer)),
-      app(uiTarget, uiTarget.deviceContext()) {}
+      app(uiTarget, uiTarget.deviceContext()) {
+  authHeaders.set(this->server);
+}
 
 void OpdsBookBrowserActivity::onEnter() {
   Activity::onEnter();
@@ -761,6 +763,7 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
     HttpDownloader::DownloadOptions downloadOptions;
     downloadOptions.transport = HttpDownloader::Transport::WOLFSSL;
     downloadOptions.authorizationOrigin = authorizationOrigin;
+    downloadOptions.headers = authHeaders.get();
     downloadOptions.session = &requestSession;
     downloadOptions.finalUrl = &finalFeedUrl;
     OpdsDownloadQueue::NetworkGuard guard;
@@ -826,6 +829,7 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
       HttpDownloader::DownloadOptions options;
       options.transport = HttpDownloader::Transport::WOLFSSL;
       options.authorizationOrigin = authorizationOrigin;
+      options.headers = authHeaders.get();
       options.session = &requestSession;
       options.maxBytes = 16 * 1024;
       std::string finalDescriptionUrl;
@@ -1161,6 +1165,7 @@ bool OpdsBookBrowserActivity::loadPublication(OpdsEntry& book, const std::string
   options.transport = HttpDownloader::Transport::WOLFSSL;
   const std::string authorizationOrigin = UrlUtils::ensureProtocol(server.url);
   options.authorizationOrigin = authorizationOrigin;
+  options.headers = authHeaders.get();
   size_t received = 0;
   OpdsDownloadQueue::NetworkGuard guard;
   const auto result = catalogClient.get(
@@ -1382,6 +1387,7 @@ void OpdsBookBrowserActivity::downloadBook(DownloadRequest request, const std::s
   downloadOptions.reserveFullRecord = true;
   downloadOptions.transport = HttpDownloader::Transport::WOLFSSL;
   downloadOptions.authorizationOrigin = authorizationOrigin;
+  downloadOptions.headers = authHeaders.get();
   downloadOptions.stageAsPart = true;
   std::string resolvedPath;
   downloadOptions.useServerFilename = server.useServerFilename;
@@ -1569,6 +1575,7 @@ void OpdsBookBrowserActivity::startDownloadAll() {
       HttpDownloader::DownloadOptions options;
       options.transport = HttpDownloader::Transport::WOLFSSL;
       options.authorizationOrigin = authorizationOrigin;
+      options.headers = authHeaders.get();
       OpdsDownloadQueue::NetworkGuard guard;
       result = catalogClient.get(
           url, [&parser](const uint8_t* data, const size_t len) { return parser.write(data, len) == len; },
@@ -1723,7 +1730,7 @@ void OpdsBookBrowserActivity::pumpCovers() {
   if (!ok) {
     OpdsDownloadQueue::NetworkGuard guard;
     ok = OpdsCoverCache::fetch(url, path, boxWidth, coverSize, server.username, server.password,
-                               UrlUtils::ensureProtocol(server.url));
+                               UrlUtils::ensureProtocol(server.url), authHeaders.get());
   }
   uint16_t width = 0;
   uint16_t height = 0;
