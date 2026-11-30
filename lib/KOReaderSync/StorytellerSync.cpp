@@ -327,6 +327,7 @@ Error searchByTitle(const std::string& title, BookRef& out) {
   filter[0]["uuid"] = true;
   filter[0]["title"] = true;
   filter[0]["ebook"]["uuid"] = true;
+  filter[0]["ebook"]["missing"] = true;
   JsonDocument doc;
   error = parseResponse(doc, filter);
   if (error != KOReaderSyncClient::OK) return error;
@@ -335,8 +336,11 @@ Error searchByTitle(const std::string& title, BookRef& out) {
     const char* bookTitle = book["title"] | "";
     if (isUuid(uuid, std::strlen(uuid)) && sameTitle(bookTitle, title.c_str())) {
       std::memcpy(out.uuid, uuid, UUID_LEN + 1);
-      // A book imported only as a read-aloud EPUB has no plain ebook copy.
-      std::strcpy(out.format, book["ebook"].isNull() ? "readaloud" : "ebook");
+      // A book imported only as a read-aloud EPUB has no plain ebook copy, and
+      // Storyteller keeps the record of an ebook whose file went missing but
+      // cannot place a position in it.
+      const bool hasEbook = !book["ebook"].isNull() && !book["ebook"]["missing"].as<bool>();  // SQLite sends 0/1
+      std::strcpy(out.format, hasEbook ? "ebook" : "readaloud");
       LOG_INF(TAG, "Matched \"%s\" to Storyteller book %s", title.c_str(), out.uuid);
       return KOReaderSyncClient::OK;
     }
