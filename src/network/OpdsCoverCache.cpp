@@ -7,7 +7,9 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <PngToBmpConverter.h>
+#if CROSSINK_OPDS_WEBP
 #include <WebPDecoder.h>
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -35,13 +37,14 @@ uint64_t fnv1a64(const std::string& text) {
 
 uint32_t readLe32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<uint32_t>(p[3]) << 24); }
 
-void putLe32(uint8_t* p, const uint32_t v) {
+[[maybe_unused]] void putLe32(uint8_t* p, const uint32_t v) {
   p[0] = static_cast<uint8_t>(v);
   p[1] = static_cast<uint8_t>(v >> 8);
   p[2] = static_cast<uint8_t>(v >> 16);
   p[3] = static_cast<uint8_t>(v >> 24);
 }
 
+#if CROSSINK_OPDS_WEBP
 // Storyteller serves every cover variant as WebP (its OPDS feed still says
 // image/jpeg). Decode at the drawn size, then dither to the 1-bit BMP layout
 // the JPEG/PNG converters write: top-down, palette index 0 = black.
@@ -134,6 +137,7 @@ bool webpToBmp(FsFile& source, const std::string& cachePath, const int boxWidth,
                   bmp.write(pixels.get(), stride * height) == stride * height;
   return bmp.close() && ok;
 }
+#endif  // CROSSINK_OPDS_WEBP
 
 // Replaces the value of `key=` in the query, if present.
 void setQueryValue(std::string& url, const char* key, const int value) {
@@ -195,6 +199,14 @@ bool fetch(const std::string& thumbnailUrl, const std::string& cachePath, const 
   const bool isWebp = haveMagic && std::memcmp(magic, "RIFF", 4) == 0 && std::memcmp(magic + 8, "WEBP", 4) == 0;
   source.seekSet(0);
   if (isWebp) {
+#if !CROSSINK_OPDS_WEBP
+    // Storyteller sends JPEG when asked (format=jpeg, its OPDS links do since
+    // andre5542/storyteller fix/opds-jpeg-covers); older servers send WebP.
+    LOG_ERR(TAG, "WebP thumbnail, but this build has no WebP decoder");
+    source.close();
+    Storage.remove(DOWNLOAD_PATH);
+    return false;
+#else
     const bool converted = webpToBmp(source, cachePath, width, height);
     source.close();
     Storage.remove(DOWNLOAD_PATH);
@@ -203,6 +215,7 @@ bool fetch(const std::string& thumbnailUrl, const std::string& cachePath, const 
       Storage.remove(cachePath.c_str());
     }
     return converted;
+#endif
   }
   FsFile bmp;
   if (!Storage.openFileForWrite(TAG, cachePath, bmp)) {

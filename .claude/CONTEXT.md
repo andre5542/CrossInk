@@ -46,5 +46,5 @@ Refer to https://freeink.org/llms.txt for guidance.
 
 ## Storyteller
 
-- Storyteller serves every cover variant as WebP (or AVIF), whatever `Accept` says, even though its OPDS feed labels thumbnails `image/jpeg`; covers go through `lib/WebPDecoder`.
+- Storyteller serves every cover variant as WebP (or AVIF), whatever `Accept` says, even though its OPDS feed labels thumbnails `image/jpeg`; covers go through `lib/WebPDecoder` (`CROSSINK_OPDS_WEBP`). andre5542/storyteller `fix/opds-jpeg-covers` adds `format=jpeg` (and Accept negotiation); without WebP, covers on the X3/X4 cost about 5 KB of flash.
 - Its OPDS lists a book once per format under one `urn:uuid` id, the read-aloud copy titled `<title> (readaloud)`; that EPUB contains the whole narration.
