@@ -540,6 +540,14 @@ LinkState pollDeviceLink(DeviceLink& link, Error& error) {
   }
   const int status = send("POST", KOREADER_STORE.getBaseUrl() + "/api/v2/device/token", "application/json", body, false,
                           MAX_TOKEN_BYTES, error, true);
+  if (status >= 500 || status == 429) {
+    // A busy or restarting server (or its proxy's HTML error page): the code
+    // stays valid, so keep polling rather than ending the link screen.
+    LOG_INF(TAG, "Link poll: HTTP %d, retrying", status);
+    Storage.remove(RESPONSE_PATH);
+    error = KOReaderSyncClient::OK;
+    return LinkState::PENDING;
+  }
   if (error != KOReaderSyncClient::OK) {
     Storage.remove(RESPONSE_PATH);
     return LinkState::FAILED;
