@@ -186,6 +186,8 @@ int send(const char* method, const std::string& url, const char* contentType, co
   const bool closed = file.close() && synced;
   KOReaderSyncClient::lastHttpCode = status;
   KOReaderSyncClient::lastTransportError = status < 0 ? status : 0;
+  // Nothing worth parsing was kept: do not leave the empty file behind.
+  if (status <= 0 || ((status < 200 || status >= 300) && !keepErrorBody)) Storage.remove(RESPONSE_PATH);
   if (status <= 0) {
     error = KOReaderSyncClient::NETWORK_ERROR;
     return status;
