@@ -269,6 +269,14 @@ bool OpdsDownloadQueue::lockNetwork() {
   return true;
 }
 
+bool OpdsDownloadQueue::tryLockNetwork(bool& busy) {
+  busy = false;
+  if (!tls_ || !running_.load() || !netMutex_) return false;
+  if (xSemaphoreTake(netMutex_, 0) == pdTRUE) return true;
+  busy = true;
+  return false;
+}
+
 void OpdsDownloadQueue::unlockNetwork() { xSemaphoreGive(netMutex_); }
 
 void OpdsDownloadQueue::taskEntry(void* context) {

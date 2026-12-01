@@ -1800,7 +1800,8 @@ void OpdsBookBrowserActivity::pumpCovers() {
   if (!ok) {
     auto result = OpdsCoverCache::FetchResult::FAILED;
     {
-      OpdsDownloadQueue::NetworkGuard guard;
+      OpdsDownloadQueue::NetworkGuard guard{OpdsDownloadQueue::NetworkGuard::NoWait{}};
+      if (guard.busy()) return;  // the worker is mid-book over TLS: try this cover later
       result = OpdsCoverCache::fetch(url, path, boxWidth, coverSize, server.username, server.password,
                                      UrlUtils::ensureProtocol(server.url), authHeaders.get());
     }

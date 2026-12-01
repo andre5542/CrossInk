@@ -69,6 +69,12 @@ class OpdsDownloadQueue {
   class NetworkGuard {
    public:
     NetworkGuard() : taken_(instance().lockNetwork()) {}
+    // Does not wait: busy() is true when the worker holds the network, so
+    // optional work (covers) can try again later instead of stalling the UI
+    // for a whole book download.
+    struct NoWait {};
+    explicit NetworkGuard(NoWait) : taken_(instance().tryLockNetwork(busy_)) {}
+    bool busy() const { return busy_; }
     ~NetworkGuard() {
       if (taken_) instance().unlockNetwork();
     }
@@ -76,6 +82,7 @@ class OpdsDownloadQueue {
     NetworkGuard& operator=(const NetworkGuard&) = delete;
 
    private:
+    bool busy_ = false;
     bool taken_;
   };
 
@@ -83,6 +90,7 @@ class OpdsDownloadQueue {
   OpdsDownloadQueue() = default;
 
   bool lockNetwork();
+  bool tryLockNetwork(bool& busy);
   void unlockNetwork();
   static void taskEntry(void* context);
   void run();
