@@ -560,8 +560,9 @@ LinkState pollDeviceLink(DeviceLink& link, Error& error) {
     // Show whose account this is; a missing name is not worth failing over.
     std::string username;
     if (checkToken(&username) != KOReaderSyncClient::OK) username.clear();
-    KOREADER_STORE.setStorytellerToken(token);
+    // Credentials first: changing them clears any token.
     if (!username.empty()) KOREADER_STORE.setCredentials(username, std::string{});
+    KOREADER_STORE.setStorytellerToken(token);
     if (!KOREADER_STORE.saveToFile()) {
       LOG_ERR(TAG, "Cannot save the linked token");
       error = KOReaderSyncClient::STORAGE_ERROR;

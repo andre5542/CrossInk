@@ -34,9 +34,9 @@ Notes:
   beta 3 or later). Older servers show that they cannot link by code; use the
   password instead.
 - A link lasts as long as a Storyteller web sign-in (30 days). When sync
-  reports a failed sign-in, choose **Link with code** again. If a password is
-  also set, the reader uses it once the link has expired.
-- Changing the server address or type removes the link.
+  reports a failed sign-in, choose **Link with code** again.
+- Changing the server address or type, or entering a different username or
+  password, removes the link.
 
 ## Browse and download
 

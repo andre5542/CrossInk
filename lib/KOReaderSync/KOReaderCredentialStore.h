@@ -85,7 +85,8 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   bool hasCredentials() const;
 
   // Storyteller session token from the device link. Cleared when the server
-  // URL or type changes, since it only works on the server that issued it.
+  // URL or type changes, since it only works on the server that issued it,
+  // and when a different username or password is set.
   void setStorytellerToken(const std::string& token);
   const std::string& getStorytellerToken() const {
     ensureLoaded();

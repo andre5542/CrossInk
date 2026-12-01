@@ -135,6 +135,9 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
 
 void KOReaderCredentialStore::setCredentials(const std::string& user, const std::string& pass) {
   ensureLoaded();
+  // New credentials replace a linked Storyteller account; the token would
+  // otherwise keep winning over them (sync tries the token first).
+  if (user != username || pass != password) storytellerToken.clear();
   username = user;
   password = pass;
 }
