@@ -223,6 +223,8 @@ Error parseResponse(JsonDocument& doc, const JsonDocument& filter) {
 }
 
 Error statusError(const int status) {
+  // 404 is an answer (no such book or position), not a failure worth logging.
+  if (status != 404) LOG_ERR(TAG, "Storyteller answered HTTP %d", status);
   if (status == 401 || status == 403) return KOReaderSyncClient::AUTH_FAILED;
   if (status == 404) return KOReaderSyncClient::NOT_FOUND;
   return KOReaderSyncClient::SERVER_ERROR;
@@ -438,8 +440,10 @@ Error signInWithPassword() {
   Error error;
   const int status = send("POST", url, "application/x-www-form-urlencoded", body, false, MAX_TOKEN_BYTES, error);
   if (error != KOReaderSyncClient::OK) return error;
-  if (status == 401 || status == 400) return KOReaderSyncClient::AUTH_FAILED;
-  if (status < 200 || status >= 300) return KOReaderSyncClient::SERVER_ERROR;
+  if (status < 200 || status >= 300) {
+    LOG_ERR(TAG, "Sign-in failed: HTTP %d", status);
+    return status == 401 || status == 400 ? KOReaderSyncClient::AUTH_FAILED : KOReaderSyncClient::SERVER_ERROR;
+  }
   JsonDocument filter;
   filter["access_token"] = true;
   JsonDocument doc;
@@ -587,8 +591,14 @@ LinkState pollDeviceLink(DeviceLink& link, Error& error) {
     if (link.intervalSeconds < 60) link.intervalSeconds += 5;
     return LinkState::PENDING;
   }
-  if (std::strcmp(code, "access_denied") == 0) return LinkState::DENIED;
-  if (std::strcmp(code, "expired_token") == 0 || std::strcmp(code, "invalid_grant") == 0) return LinkState::EXPIRED;
+  if (std::strcmp(code, "access_denied") == 0) {
+    LOG_ERR(TAG, "Device link was declined");
+    return LinkState::DENIED;
+  }
+  if (std::strcmp(code, "expired_token") == 0 || std::strcmp(code, "invalid_grant") == 0) {
+    LOG_ERR(TAG, "Device link code expired (%s)", code);
+    return LinkState::EXPIRED;
+  }
   LOG_ERR(TAG, "Device link failed: HTTP %d %s", status, code);
   error = statusError(status);
   return LinkState::FAILED;

@@ -4,6 +4,8 @@
 #include <MD5Builder.h>
 #include <ObfuscationUtils.h>
 
+#include <string_view>
+
 namespace {
 // Default sync server URL. crosspoint-sync speaks the full KOSync protocol, so
 // pointing at any other kosync server (e.g. https://sync.koreader.rocks:443)
@@ -168,9 +170,17 @@ void KOReaderCredentialStore::setStorytellerToken(const std::string& token) {
   storytellerToken = token;
 }
 
+namespace {
+// The same server whether or not the address ends in a slash.
+std::string_view withoutTrailingSlashes(std::string_view url) {
+  while (!url.empty() && url.back() == '/') url.remove_suffix(1);
+  return url;
+}
+}  // namespace
+
 void KOReaderCredentialStore::setServerUrl(const std::string& url) {
   ensureLoaded();
-  if (url != serverUrl) storytellerToken.clear();
+  if (withoutTrailingSlashes(url) != withoutTrailingSlashes(serverUrl)) storytellerToken.clear();
   serverUrl = url;
 }
 
