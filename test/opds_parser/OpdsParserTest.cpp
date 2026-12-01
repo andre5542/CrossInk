@@ -314,3 +314,40 @@ TEST(OpdsParserTest, RejectsWritesWhenParserCannotBeAllocated) {
   }
   XmlTestHeap::limit = SIZE_MAX;
 }
+
+namespace {
+constexpr char kCopiesFeed[] = R"(<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry><id>urn:uuid:a</id><title>Duet (readaloud)</title>
+    <link href="/a?format=readaloud" rel="http://opds-spec.org/acquisition" type="application/epub+zip"/></entry>
+  <entry><id>urn:uuid:a</id><title>Duet</title>
+    <link href="/a?format=ebook" rel="http://opds-spec.org/acquisition" type="application/epub+zip"/></entry>
+  <entry><id>urn:uuid:b</id><title>Solo (readaloud)</title>
+    <link href="/b?format=readaloud" rel="http://opds-spec.org/acquisition" type="application/epub+zip"/></entry>
+  <entry><id>urn:uuid:c</id><title>Third</title>
+    <link href="/c?format=ebook" rel="http://opds-spec.org/acquisition" type="application/epub+zip"/></entry>
+</feed>)";
+
+bool preferEbook(const OpdsEntry& kept, const OpdsEntry& next) {
+  return kept.href.find("format=ebook") == std::string::npos && next.href.find("format=ebook") != std::string::npos;
+}
+}  // namespace
+
+TEST(OpdsParserTest, CopiesStayWithoutMergeHook) {
+  OpdsEntry entries[MAX_OPDS_FEED_ENTRIES];
+  OpdsParser parser(entries);
+  ASSERT_TRUE(parser.parse(kCopiesFeed, sizeof(kCopiesFeed) - 1));
+  EXPECT_EQ(parser.getEntryCount(), 4u);
+}
+
+TEST(OpdsParserTest, MergeHookFoldsCopiesIntoPreferredEntry) {
+  OpdsEntry entries[3];
+  OpdsParser parser(entries, 3);
+  parser.setMergeCopies(preferEbook);
+  ASSERT_TRUE(parser.parse(kCopiesFeed, sizeof(kCopiesFeed) - 1));
+  ASSERT_EQ(parser.getEntryCount(), 3u);
+  EXPECT_FALSE(parser.wasTruncated());
+  EXPECT_EQ(parser.getEntry(0)->title, "Duet");
+  EXPECT_EQ(parser.getEntry(1)->title, "Solo (readaloud)");
+  EXPECT_EQ(parser.getEntry(2)->title, "Third");
+}

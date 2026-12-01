@@ -139,6 +139,12 @@ class OpdsBookView {
  *     }
  *   }
  */
+// Some servers list one entry per copy of a book (Storyteller: ebook,
+// read-aloud), sharing the entry id. With a preference set, an entry whose id
+// equals the previous entry's id replaces it when the preference returns true
+// and is dropped otherwise, so a page of N books fits N entries.
+using OpdsCopyPreference = bool (*)(const OpdsEntry& kept, const OpdsEntry& next);
+
 class OpdsParser final : public Print {
  public:
   OpdsParser(OpdsEntry* entries, size_t entryCapacity);
@@ -174,6 +180,7 @@ class OpdsParser final : public Print {
   OpdsEntryView getEntries() const { return OpdsEntryView(entries, entryCount); }
   OpdsBookView getBooks() const { return OpdsBookView(entries, entryCount); }
   bool wasTruncated() const { return truncated; }
+  void setMergeCopies(OpdsCopyPreference prefer) { mergeCopies = prefer; }
 
   /**
    * Clear all parsed entries.
@@ -219,4 +226,5 @@ class OpdsParser final : public Print {
   bool errorOccured = false;
   OpdsParserError errorReason = OpdsParserError::NONE;
   bool truncated = false;
+  OpdsCopyPreference mergeCopies = nullptr;
 };

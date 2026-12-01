@@ -71,6 +71,19 @@ constexpr fui::ActionId ACTION_CANCEL = 3;
 constexpr fui::ActionId ACTION_DESCRIPTION = 4;
 constexpr int DOWNLOAD_PROGRESS_STEP_PERCENT = 5;
 constexpr unsigned long DOWNLOAD_PROGRESS_MIN_UPDATE_MS = 5000;
+
+bool isStorytellerEbook(const OpdsEntry& entry) {
+  char uuid[40];
+  char format[StorytellerSync::DOWNLOAD_FORMAT_LEN];
+  return StorytellerSync::parseDownloadLink(entry.href, uuid, format) && std::strcmp(format, "ebook") == 0;
+}
+
+// Storyteller lists each copy of a book (read-aloud, ebook) as its own entry
+// with the same id, so a page of 50 books can hold more than 50 entries. Fold
+// the copies into one row and download the plain ebook when there is one.
+bool preferStorytellerEbook(const OpdsEntry& kept, const OpdsEntry& next) {
+  return !isStorytellerEbook(kept) && isStorytellerEbook(next);
+}
 // Storyteller menu rows that are not plain catalog links.
 constexpr char STORYTELLER_SEARCH_HREF[] = "crossink:storyteller-search";
 constexpr char STORYTELLER_READING_HREF[] = "crossink:storyteller-reading";
@@ -776,6 +789,7 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
   const std::string authorizationOrigin = UrlUtils::ensureProtocol(server.url);
   LOG_DBG("OPDS", "Fetching: %s", UrlUtils::forLog(url).c_str());
   OpdsFeedParser parser(entries.get(), MAX_OPDS_FEED_ENTRIES);
+  if (storytellerLibrary) parser.setMergeCopies(preferStorytellerEbook);
   parser.setPreferredLanguage(I18n::getInstance().getCode());
   HttpRequestDiagnostics diagnostics;
   HttpDownloader::Session requestSession;
@@ -1639,6 +1653,7 @@ void OpdsBookBrowserActivity::startDownloadAll() {
     }
     requestUpdateAndWait();
     OpdsFeedParser parser(entries.get(), MAX_OPDS_FEED_ENTRIES);
+    parser.setMergeCopies(preferStorytellerEbook);
     auto result = HttpDownloader::OK;
     if (parser) {
       HttpDownloader::DownloadOptions options;
