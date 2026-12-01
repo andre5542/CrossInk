@@ -1279,6 +1279,23 @@ void OpdsBookBrowserActivity::openPublication(OpdsEntry& book) {
 
 void OpdsBookBrowserActivity::requestDownload(const OpdsEntry& selectedBook) {
   if (selectedBook.unsupportedAcquisition || selectedBook.href.empty()) return;
+  if (storytellerLibrary && !selectedBook.indirect) {
+    // A copy saved before the letter folders, or by hand, sits in the top
+    // folder with no download record. Look there for this one pick (one
+    // lookup; Download all skips it to keep large folders unread) and record it.
+    std::string legacy;
+    if (legacyStorytellerPath(selectedBook, legacy) && Storage.exists(legacy.c_str())) {
+      StorytellerSync::rememberDownload(selectedBook.href, legacy);
+      {
+        RenderLock lock;
+        refreshMappedBooks();
+        markDownloadedEntries();
+        if (state == BrowserState::DESCRIPTION) state = BrowserState::BROWSING;
+      }
+      offerToOpen(legacy, selectedBook.title);
+      return;
+    }
+  }
   if (storytellerLibrary && OpdsDownloadQueue::instance().running()) {
     // One transfer at a time: the worker takes it next (and publication
     // recovery below must not run under its in-flight file).
