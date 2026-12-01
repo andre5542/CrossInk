@@ -13,8 +13,9 @@ on:
 permissions:
   contents: write
 
+# A newer push cancels builds still running; publishing (below) never is.
 concurrency:
-  group: storyteller-firmware
+  group: storyteller-firmware-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -43,6 +44,16 @@ jobs:
         with:
           cache-scope: ${{ matrix.environment }}
 
+      - name: Name this build
+        shell: bash
+        run: |
+          # About shows e.g. 2.0.0-storyteller.1a2b3c4d (plus -x4-classic), not a
+          # plain release number. The ignored local override is how
+          # release_candidate.yml sets its version too.
+          base=$(awk -F'= *' '/^\[crossink\]/{f=1;next} /^\[/{f=0} f&&/^version/{print $2; exit}' platformio.ini)
+          printf '[crossink]\nversion = %s-storyteller.%s\n' "$base" "${GITHUB_SHA::8}" > platformio.local.ini
+          cat platformio.local.ini
+
       - name: Build
         run: pio run -j1 -e ${{ matrix.environment }}
 
@@ -70,6 +81,11 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
+    # Own group, never cancelled: a push arriving between deleting and
+    # recreating the release must not leave none.
+    concurrency:
+      group: storyteller-firmware-publish
+      cancel-in-progress: false
     steps:
       - uses: actions/download-artifact@v7
         with:
@@ -105,7 +121,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
+          gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
+          # Delete the tag on its own too: if the release was removed by hand,
+          # a leftover tag would keep pointing at an old commit (--target is
+          # ignored for an existing tag).
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" dist/*.zip dist/*.bin dist/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "Storyteller (latest build, ${GITHUB_SHA::8})" \
