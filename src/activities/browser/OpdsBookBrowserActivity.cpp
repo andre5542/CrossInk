@@ -1831,6 +1831,9 @@ void OpdsBookBrowserActivity::offerToOpen(const std::string& path, const std::st
       requestUpdate();
       return;
     }
+    // A restart skips onExit: stop the background downloads first, or the
+    // worker dies mid-write and can leave the queue unreadable (then deleted).
+    if (OpdsDownloadQueue::instance().running()) OpdsDownloadQueue::instance().stop(20000);
 #ifdef SIMULATOR
     activityManager.goToReader(path, true);
 #else
