@@ -13,11 +13,6 @@ on:
 permissions:
   contents: write
 
-# A newer push cancels builds still running; publishing (below) never is.
-concurrency:
-  group: storyteller-firmware-${{ github.ref }}
-  cancel-in-progress: true
-
 env:
   RELEASE_TAG: storyteller-latest
 
@@ -25,6 +20,11 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # A newer push cancels builds still running. This is set per job, not for
+    # the whole run, so that it cannot also cancel the publish job below.
+    concurrency:
+      group: storyteller-firmware-${{ github.ref }}-${{ matrix.name }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
