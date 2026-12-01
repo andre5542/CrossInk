@@ -997,6 +997,12 @@ bool OpdsBookBrowserActivity::legacyStorytellerPath(const OpdsEntry& book, std::
 }
 
 namespace {
+uint32_t queuedPathKey(const char* path, const size_t length) {
+  uint32_t hash = 2166136261u;  // FNV-1a
+  for (size_t i = 0; i < length; ++i) hash = (hash ^ static_cast<uint8_t>(path[i])) * 16777619u;
+  return hash;
+}
+
 uint32_t mappedBookKey(const char* uuid, const char* format) {
   uint32_t hash = 2166136261u;
   auto mix = [&hash](const char* text) {
@@ -1557,6 +1563,12 @@ bool OpdsBookBrowserActivity::queueBook(const OpdsEntry& book, const std::string
   // found by the worker (FILE_EXISTS) and mapped then.
   // A book the reader picked is queued regardless: it may be mapped but gone.
   if (!chosen && (mapIndexOk ? isMappedBook(book) : Storage.exists(path.c_str()))) return false;
+  // Already waiting in the queue: Download all compares hashes read once per
+  // run; a picked book asks the queue file (one read).
+  if (!chosen ? std::binary_search(queuedPaths.begin(), queuedPaths.end(), queuedPathKey(path.c_str(), path.size()))
+              : OpdsDownloadQueue::instance().isQueued(path)) {
+    return false;
+  }
   char uuid[40];
   char format[StorytellerSync::DOWNLOAD_FORMAT_LEN];
   if (!chosen && mapIndexOk && StorytellerSync::parseDownloadLink(book.href, uuid, format) &&
@@ -1598,6 +1610,21 @@ void OpdsBookBrowserActivity::startDownloadAll() {
     pending->set = false;
   };
   refreshMappedBooks();
+  queuedPaths.clear();
+  OpdsDownloadQueue::instance().forEachQueuedPath(
+      [](const char* path, const size_t length, void* context) {
+        auto& keys = *static_cast<std::vector<uint32_t>*>(context);
+        if (keys.size() == keys.capacity()) {
+          // std::vector aborts when growth fails, so check the heap first. A
+          // path left out only costs one request: the worker finds the file.
+          const size_t next = keys.capacity() < 256 ? 256 : keys.capacity() * 2;
+          if (ESP.getMaxAllocHeap() < next * sizeof(uint32_t) + 4096) return;
+          keys.reserve(next);
+        }
+        keys.push_back(queuedPathKey(path, length));
+      },
+      &queuedPaths);
+  std::sort(queuedPaths.begin(), queuedPaths.end());
   const std::string authorizationOrigin = UrlUtils::ensureProtocol(server.url);
   std::string url = UrlUtils::buildUrl(server.url, currentPath);
   bool failed = false;
@@ -1660,6 +1687,7 @@ void OpdsBookBrowserActivity::startDownloadAll() {
   }
   flush();
   pending.reset();
+  std::vector<uint32_t>().swap(queuedPaths);
   LOG_INF("OPDS", "Download all queued %u books", static_cast<unsigned>(added));
   if (OpdsDownloadQueue::instance().remaining() > 0) startQueue();
   showLoadingBeforeFetch();

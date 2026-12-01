@@ -102,6 +102,10 @@ class OpdsBookBrowserActivity final : public Activity {
   // mapOffset). Checking the card instead would cost one directory scan per
   // row, which on FAT grows with every book in the download folder.
   std::vector<uint32_t> mappedBooks;
+  // Download all only: sorted hashes of the paths already in the queue, read
+  // once per run so a second Download all (or one during downloads) does not
+  // queue the same books again. 4 bytes per queued book; freed at the end.
+  std::vector<uint32_t> queuedPaths;
   size_t mapOffset = 0;
   bool mapIndexOk = true;  // false after an allocation failure: use file lookups
   void refreshMappedBooks();
