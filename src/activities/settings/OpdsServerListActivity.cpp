@@ -4,10 +4,12 @@
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <strings.h>
 
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "CrossPointSettings.h"
@@ -44,9 +46,19 @@ constexpr OpdsPreset OPDS_PRESETS[] = {
     {"Gallica", "https://gallica.bnf.fr/opds"},
 };
 
+// "https://host/path/" and "host/path" name the same catalog.
+std::string_view urlKey(std::string_view url) {
+  const size_t scheme = url.find("://");
+  if (scheme != std::string_view::npos) url.remove_prefix(scheme + 3);
+  while (!url.empty() && url.back() == '/') url.remove_suffix(1);
+  return url;
+}
+
 bool presetAdded(const OpdsPreset& preset) {
+  const std::string_view key = urlKey(preset.url);
   for (const auto& server : OPDS_STORE.getServers()) {
-    if (server.url == preset.url) return true;
+    const std::string_view other = urlKey(server.url);
+    if (other.size() == key.size() && strncasecmp(other.data(), key.data(), key.size()) == 0) return true;
   }
   return false;
 }
@@ -224,6 +236,7 @@ void OpdsServerListActivity::openServerEditor() {
 }
 
 void OpdsServerListActivity::startAddServer() {
+  showFolderError = showSaveError = false;  // a new attempt replaces an old error
   // Popup rows: "Custom server", then the presets not added yet. Built only
   // when the popup opens; the popup copies the labels.
   std::vector<std::string> labels;
