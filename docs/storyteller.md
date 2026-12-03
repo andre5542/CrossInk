@@ -33,8 +33,9 @@ Notes:
 - **Link with code** needs a Storyteller version with device sign-in (2.12.0
   beta 3 or later). Older servers show that they cannot link by code; use the
   password instead.
-- A link lasts as long as a Storyteller web sign-in (30 days). When sync
-  reports a failed sign-in, choose **Link with code** again.
+- A link lasts as long as a Storyteller web sign-in (30 days). When it
+  expires, sync, Authenticate and the Storyteller library say so; choose
+  **Link with code** again. Background downloads pause and keep their place.
 - Changing the server address or type, or entering a different username or
   password, removes the link.
 
@@ -58,7 +59,14 @@ status in Storyteller), **Recently Added**, **All books**, **Collections**,
 - **Download all** queues every book in the current list, across all its
   pages, that is not on the card yet. When Storyteller has both a plain ebook
   and a read-aloud copy of a book, the plain ebook is downloaded. Choosing a
-  read-aloud copy yourself downloads it.
+  read-aloud copy yourself downloads it. If a page of the catalog fails to
+  load, the reader says how many books were queued and offers **Retry**.
+- Books already in the top folder (or your download folder), from before the
+  letter folders or copied there by hand, count as downloaded and are not
+  saved again.
+- Two different books with the same title and author both download; the
+  second gets the start of its Storyteller id in its file name, for example
+  `Ada Marsh - Harbor Lights [548968b1].epub`.
 - Downloads run in the background while you keep browsing. The header and the
   first row of the Storyteller menu show progress. Leaving the screen pauses the queue;
   **Resume downloads** continues where it stopped, and books that failed are
@@ -115,5 +123,5 @@ nearby CrossInk reader; see [Reading Stats Sync](reading-stats-sync.md).
   the reader shows the address you entered instead.
 - **"This book is not in your Storyteller library"**: download the book from
   the Storyteller menu, or give both copies the same title.
-- **Sync fails after a month**: the link expired; choose **Link with code**
-  again.
+- **"Your Storyteller link has expired"** (usually after a month): choose
+  **Link with code** again. Queued downloads resume with **Resume downloads**.

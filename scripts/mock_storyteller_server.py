@@ -8,7 +8,16 @@ It covers the parts of the Storyteller API that CrossInk uses:
   GET  /api/v2/books/<uuid>/files?format=    book download
   GET  /api/v3/books/<uuid>/progress?format= reading position (404 when none)
   POST /api/v3/books/<uuid>/progress?format= save a reading position
-  GET  /opds/v1, /opds/v1/books              OPDS 1.2 Atom feeds (Basic auth)
+  GET  /opds/v1, /opds/v1/books              OPDS 1.2 Atom feeds (Basic or bearer)
+  POST /api/v2/device/start, /device/token   "Link with code" (approved at once)
+  GET  /api/v2/user                          who a token belongs to
+  POST /mock/expire-tokens                   test hook: every issued token stops working
+
+Every .epub in --books becomes one book. A "~<tag>" at the end of a file name
+is left out of the title and author, so "Dune - Frank Herbert~2.epub" is a
+second, different book with the same title and author. --page-size splits the
+book feed into pages linked by rel="next"; --virtual adds that many extra books
+that all serve the first file (for long catalogs).
 
 Response shapes follow the Storyteller web server (applications/web). Every
 .epub in --books becomes one book; its uuid is derived from the file name so
@@ -17,7 +26,7 @@ it stays the same between runs.
 Usage:
   python3 scripts/mock_storyteller_server.py --books ./storyteller-books \
       [--port 8001] [--user reader] [--password secret] \
-      [--seed "<file stem>=<progression>=<crengine xpath>"]
+      [--seed "<file stem>=<progression>=<crengine xpath>"] [--page-size N] [--virtual N] [--fail-page N]
 """
 
 import argparse
@@ -37,6 +46,7 @@ STATE_LOCK = threading.Lock()
 BOOKS = {}  # uuid -> {"uuid", "title", "author", "path"}
 PROGRESS = {}  # (uuid, format) -> progression document
 TOKENS = set()
+DEVICE_CODES = set()
 ARGS = None
 
 
@@ -53,7 +63,7 @@ def load_books(folder):
         if not name.lower().endswith(".epub"):
             continue
         stem = name[:-5]
-        title, _, author = stem.partition(" - ")
+        title, _, author = stem.split("~", 1)[0].partition(" - ")
         uid = book_uuid(stem)
         BOOKS[uid] = {
             "uuid": uid,
@@ -162,6 +172,36 @@ class Handler(BaseHTTPRequestHandler):
             if not self.require_auth():
                 return
             return self.post_progress(match.group(1), parse_qs(url.query))
+        if url.path == "/api/v2/device/start":
+            code = str(uuid.uuid4())
+            with STATE_LOCK:
+                DEVICE_CODES.add(code)
+            base = f"http://127.0.0.1:{ARGS.port}"
+            return self.send_json(200, {"device_code": code, "user_code": "MOCK-CODE",
+                                        "verification_uri": base + "/device",
+                                        "verification_uri_complete": base + "/device?code=MOCK-CODE",
+                                        "expires_in": 900, "interval": 1})
+        if url.path == "/api/v2/device/token":
+            try:
+                code = json.loads(self.read_body() or b"{}").get("device_code")
+            except ValueError:
+                code = None
+            with STATE_LOCK:
+                known = code in DEVICE_CODES
+                DEVICE_CODES.discard(code)
+                token = str(uuid.uuid4())
+                if known:
+                    TOKENS.add(token)
+            if not known:
+                return self.send_json(400, {"error": "invalid_grant"})
+            log(f"linked a device with token {token}")
+            return self.send_json(200, {"access_token": token, "expires_in": 2592000, "token_type": "bearer"})
+        if url.path == "/mock/expire-tokens":
+            with STATE_LOCK:
+                count = len(TOKENS)
+                TOKENS.clear()
+            log(f"expired {count} tokens")
+            return self.send_json(200, {"expired": count})
         self.send_empty(404)
 
     def post_progress(self, uid, query):
@@ -246,14 +286,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(404, {"message": "No progression found"})
             return self.send_json(200, doc)
 
+        if url.path == "/api/v2/user":
+            if not self.require_auth():
+                return
+            return self.send_json(200, {"id": "mock-user", "username": ARGS.user})
+
         if url.path.rstrip("/") in ("/opds/v1", "/opds/v1/books"):
             if not self.require_auth(basic_challenge=True):
                 return
-            return self.send_opds(url.path.rstrip("/").endswith("/books"))
+            page = max(1, int((query.get("page") or ["1"])[0]))
+            if ARGS.fail_page and page == ARGS.fail_page and url.path.rstrip("/").endswith("/books"):
+                ARGS.fail_page = 0  # once: a retry gets the page
+                log(f"failing OPDS page {page} once")
+                return self.send_empty(500)
+            return self.send_opds(url.path.rstrip("/").endswith("/books"), page)
 
         self.send_empty(404)
 
-    def send_opds(self, acquisition):
+    def send_opds(self, acquisition, page=1):
         now = iso_now()
         if not acquisition:
             body = f"""<?xml version="1.0" encoding="UTF-8"?>
@@ -272,7 +322,15 @@ class Handler(BaseHTTPRequestHandler):
             kind = "navigation"
         else:
             entries = []
-            for book in sorted(BOOKS.values(), key=lambda b: b["title"].lower()):
+            books = sorted(BOOKS.values(), key=lambda b: (b["title"].lower(), b["stem"]))
+            next_link = ""
+            if ARGS.page_size:
+                start = (page - 1) * ARGS.page_size
+                if start + ARGS.page_size < len(books):
+                    next_link = (f'  <link rel="next" href="/opds/v1/books?page={page + 1}" '
+                                 'type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>\n')
+                books = books[start:start + ARGS.page_size]
+            for book in books:
                 entries.append(f"""  <entry>
     <title>{escape(book["title"])}</title>
     <id>urn:uuid:{book["uuid"]}</id>
@@ -286,7 +344,7 @@ class Handler(BaseHTTPRequestHandler):
   <title>All books</title>
   <updated>{now}</updated>
   <link rel="self" href="/opds/v1/books" type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
-{chr(10).join(entries)}
+{next_link}{chr(10).join(entries)}
 </feed>"""
             kind = "acquisition"
         data = body.encode()
@@ -306,8 +364,20 @@ def main():
     parser.add_argument("--password", default="secret")
     parser.add_argument("--seed", action="append", default=[],
                         help="'<file stem>=<progression>=<crengine xpath>': a position saved by another device")
+    parser.add_argument("--page-size", type=int, default=0, help="books per OPDS page (0: one page)")
+    parser.add_argument("--fail-page", type=int, default=0,
+                        help="answer 500 the first time this page of the book feed is requested")
+    parser.add_argument("--virtual", type=int, default=0,
+                        help="extra books 'Virtual NNNNN - Mock' that all serve the first file")
     ARGS = parser.parse_args()
     load_books(ARGS.books)
+    if BOOKS and ARGS.virtual:
+        first = next(iter(BOOKS.values()))
+        for i in range(ARGS.virtual):
+            stem = f"Virtual {i:05d} - Mock"
+            uid = book_uuid(stem)
+            BOOKS[uid] = {"uuid": uid, "title": f"Virtual {i:05d}", "author": "Mock", "path": first["path"],
+                          "stem": stem}
     if not BOOKS:
         sys.exit(f"No .epub files in {ARGS.books}")
     for seed in ARGS.seed:
@@ -321,7 +391,7 @@ def main():
             "progression": float(progression),
             "references": [f"#crengine({xpath})"],
         }
-    for book in BOOKS.values():
+    for book in list(BOOKS.values())[:50]:
         log(f"book {book['uuid']}  {book['title']} - {book['author']}")
     server = ThreadingHTTPServer(("127.0.0.1", ARGS.port), Handler)
     log(f"listening on http://127.0.0.1:{ARGS.port} (user {ARGS.user!r})")

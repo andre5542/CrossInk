@@ -93,6 +93,9 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
     return storytellerToken;
   }
   bool hasStorytellerToken() const { return isStoryteller() && !getStorytellerToken().empty(); }
+  // Signed in only by a linked token: when Storyteller rejects it (a link
+  // lasts 30 days), the reader must be linked again; there is nothing to retry.
+  bool reliesOnLinkedToken() const { return hasStorytellerToken() && getPassword().empty(); }
 
   // Server URL management
   void setServerUrl(const std::string& url);

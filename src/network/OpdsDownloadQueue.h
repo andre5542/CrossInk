@@ -39,10 +39,10 @@ class OpdsDownloadQueue {
   bool append(const std::string& url, const std::string& path, const std::string& title);
   // Books not yet attempted (0 when there is no queue).
   size_t remaining();
-  // True when `path` is waiting in the queue (not yet downloaded).
-  bool isQueued(const std::string& path);
-  // Calls `visit` with the path of every book still waiting, in one pass.
-  void forEachQueuedPath(void (*visit)(const char* path, size_t length, void* context), void* context);
+  // Calls `visit` with the URL and path of every book still waiting, in one pass.
+  void forEachQueued(void (*visit)(const char* url, size_t urlLength, const char* path, size_t pathLength,
+                                   void* context),
+                     void* context);
   void discard();
 
   // --- Worker ---
@@ -54,6 +54,9 @@ class OpdsDownloadQueue {
   // between chunks). Returns false on timeout.
   bool stop(uint32_t timeoutMs);
   bool running() const { return running_.load(); }
+  // The last run stopped because the server rejected the linked Storyteller
+  // token (a link lasts 30 days). The book in flight stays queued.
+  bool authRejected() const { return authRejected_.load(); }
 
   // Counters for the current run; read from any task.
   uint16_t done() const { return done_.load(); }
@@ -107,6 +110,7 @@ class OpdsDownloadQueue {
   TaskHandle_t task_ = nullptr;
   std::atomic<bool> running_{false};
   std::atomic<bool> stopRequested_{false};
+  std::atomic<bool> authRejected_{false};
   std::atomic<uint16_t> done_{0};
   std::atomic<uint16_t> failed_{0};
   std::atomic<uint16_t> total_{0};
