@@ -694,15 +694,15 @@ Error updateProgress(const KOReaderProgress& progress) {
   return result == KOReaderSyncClient::NOT_FOUND ? KOReaderSyncClient::BOOK_NOT_FOUND : result;
 }
 
-bool parseDownloadLink(const std::string& url, char* uuid, char* format) {
+bool parseDownloadLink(const std::string_view url, char* uuid, char* format) {
   static constexpr char PREFIX[] = "/api/v2/books/";
   const auto at = url.find(PREFIX);
   if (at == std::string::npos) return false;
   const size_t start = at + sizeof(PREFIX) - 1;
   if (url.size() < start + UUID_LEN || url.compare(start + UUID_LEN, 6, "/files") != 0 ||
-      !isUuid(url.c_str() + start, UUID_LEN))
+      !isUuid(url.data() + start, UUID_LEN))
     return false;
-  std::memcpy(uuid, url.c_str() + start, UUID_LEN);
+  std::memcpy(uuid, url.data() + start, UUID_LEN);
   uuid[UUID_LEN] = '\0';
   std::strcpy(format, "ebook");
   const auto at2 = url.find("format=", start);
@@ -710,7 +710,7 @@ bool parseDownloadLink(const std::string& url, char* uuid, char* format) {
     const auto end = url.find_first_of("&#", at2);
     const size_t length = (end == std::string::npos ? url.size() : end) - at2 - 7;
     if (length == 0 || length >= DOWNLOAD_FORMAT_LEN) return false;
-    std::memcpy(format, url.c_str() + at2 + 7, length);
+    std::memcpy(format, url.data() + at2 + 7, length);
     format[length] = '\0';
   }
   return true;
@@ -724,7 +724,8 @@ void rememberDownload(const std::string& url, const std::string& path) {
   LOG_INF(TAG, "Remembered %s as Storyteller book %s (%s)", baseName(path), ref.uuid, ref.format);
 }
 
-size_t forEachMappedBook(const size_t offset, void (*visit)(const char* uuid, const char* format, void* context),
+size_t forEachMappedBook(const size_t offset,
+                         void (*visit)(const char* uuid, const char* format, const char* fileName, void* context),
                          void* context) {
   FsFile file;
   if (!Storage.exists(MAP_PATH) || !Storage.openFileForRead(TAG, MAP_PATH, file)) return offset;
@@ -732,8 +733,16 @@ size_t forEachMappedBook(const size_t offset, void (*visit)(const char* uuid, co
     file.close();
     return offset;
   }
-  // uuid (36) + tab + format: the rest of the line is skipped.
-  char head[UUID_LEN + 1 + DOWNLOAD_FORMAT_LEN + 1];
+  // uuid \t format \t document hash \t file name. The hash (32 hex digits)
+  // and a FAT name (<= 255 bytes) fit; a longer line reports no name.
+  const auto line = makeUniqueNoThrow<char[]>(MAP_LINE_CAP);
+  if (!line) {
+    LOG_ERR(TAG, "Cannot allocate %u bytes for the book map", static_cast<unsigned>(MAP_LINE_CAP));
+    file.close();
+    return offset;
+  }
+  char* head = line.get();
+  bool overflow = false;
   size_t length = 0;
   size_t lineStart = offset;
   size_t position = offset;
@@ -742,7 +751,11 @@ size_t forEachMappedBook(const size_t offset, void (*visit)(const char* uuid, co
   while ((read = file.read(chunk, sizeof(chunk))) > 0) {
     for (int i = 0; i < read; ++i, ++position) {
       if (chunk[i] != '\n') {
-        if (length + 1 < sizeof(head)) head[length++] = chunk[i];
+        if (length + 1 < MAP_LINE_CAP) {
+          head[length++] = chunk[i];
+        } else {
+          overflow = true;
+        }
         continue;
       }
       head[length] = '\0';
@@ -750,10 +763,16 @@ size_t forEachMappedBook(const size_t offset, void (*visit)(const char* uuid, co
       if (tab && tab - head == static_cast<ptrdiff_t>(UUID_LEN) && isUuid(head, UUID_LEN)) {
         *tab = '\0';
         char* end = std::strchr(tab + 1, '\t');
-        if (end) *end = '\0';
-        visit(head, tab + 1, context);
+        const char* fileName = "";
+        if (end) {
+          *end = '\0';
+          char* name = std::strchr(end + 1, '\t');
+          if (name && !overflow) fileName = name + 1;  // a cut name would match nothing
+        }
+        visit(head, tab + 1, fileName, context);
       }
       length = 0;
+      overflow = false;
       lineStart = position + 1;
     }
   }

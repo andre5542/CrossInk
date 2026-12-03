@@ -824,6 +824,11 @@ bool KOReaderSyncClient::readerId(char* out, const size_t capacity) {
 }
 
 std::string KOReaderSyncClient::errorString(Error error) {
+  // A rejected Storyteller link (expired after 30 days, or revoked): say how
+  // to fix it instead of blaming a password the reader never had.
+  if (error == AUTH_FAILED && lastHttpCode == 401 && KOREADER_STORE.reliesOnLinkedToken()) {
+    return tr(STR_STORYTELLER_LINK_EXPIRED);
+  }
   if (lastHttpCode > 0 &&
       (error == AUTH_FAILED || error == JSON_ERROR || error == INVALID_AUTH_RESPONSE || error == RESPONSE_TOO_LARGE)) {
     const char* reason =

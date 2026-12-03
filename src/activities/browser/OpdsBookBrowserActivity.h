@@ -102,20 +102,44 @@ class OpdsBookBrowserActivity final : public Activity {
   // mapOffset). Checking the card instead would cost one directory scan per
   // row, which on FAT grows with every book in the download folder.
   std::vector<uint32_t> mappedBooks;
-  // Download all only: sorted hashes of the paths already in the queue, read
-  // once per run so a second Download all (or one during downloads) does not
-  // queue the same books again. 4 bytes per queued book; freed at the end.
-  std::vector<uint32_t> queuedPaths;
+  // Which book each downloaded file name belongs to (the newest map line wins),
+  // sorted by name key: 8 bytes a book. Two books can share a title and author,
+  // and so a file name; the second one is saved under a name of its own.
+  struct NameOwner {
+    uint32_t name;
+    uint32_t book;
+    bool operator<(const NameOwner& other) const { return name < other.name; }
+  };
+  std::vector<NameOwner> mappedNames;
+  // Download all only, read once per run and freed at the end: the books
+  // already in the queue (so a second Download all, or one during downloads,
+  // does not queue them again), the paths they take (so a different book with
+  // the same file name gets its own name instead of being skipped or
+  // overwriting it), and the EPUB names in the top folder (books copied there
+  // by hand, or saved before the letter folders), all as sorted key hashes.
+  std::vector<uint32_t> queuedBooks;
+  std::vector<NameOwner> queuedPaths;
+  std::vector<uint32_t> topFolderNames;
   size_t mapOffset = 0;
   bool mapIndexOk = true;  // false after an allocation failure: use file lookups
   void refreshMappedBooks();
   bool isMappedBook(const OpdsEntry& entry) const;
   bool isMappedBook(const char* uuid, const char* format) const;
+  // Records a mapping made during Download all, before the map is read again.
+  void noteMappedBook(uint32_t book, uint32_t name);
+  // True when the sync map gives `fileName` to a book other than `book`.
+  bool nameTakenByAnotherBook(const OpdsEntry& book, const std::string& path) const;
+  // Where `book` is saved: destinationPath(), with the book's id added to the
+  // file name when another book already has that name.
+  bool bookPath(const OpdsEntry& book, std::string& path) const;
+  void readTopFolderNames();
+  bool linkedAccount() const { return storytellerLibrary && !server.bearerToken.empty(); }
   // Rows waiting in the background download queue (Storyteller library only).
   std::bitset<OPDS_BROWSER_ENTRY_CAPACITY> queued;
   // Last queue progress shown; loop() refreshes badges when it changes.
   uint32_t shownQueueGeneration = 0;
   bool shownQueueRunning = false;
+  bool linkExpiredShown = false;  // the queue stopped on an expired link, already said
   // Badge refreshes while the queue runs: each is a full-list e-ink update,
   // so at most this often, and not while the buttons are in use.
   static constexpr unsigned long QUEUE_REFRESH_MS = 8000;

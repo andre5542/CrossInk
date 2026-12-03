@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <string_view>
 
 #include "KOReaderSyncClient.h"
 
@@ -63,12 +64,13 @@ constexpr size_t DOWNLOAD_FORMAT_LEN = 12;
 
 // Splits a Storyteller download link into the book's uuid (37 bytes) and
 // format (DOWNLOAD_FORMAT_LEN bytes, "ebook" when the link names none).
-bool parseDownloadLink(const std::string& url, char* uuid, char* format);
+bool parseDownloadLink(std::string_view url, char* uuid, char* format);
 
-// Calls `visit` with the uuid and format of every book in the download map
-// from byte `offset` on, and returns the offset after the last full line.
-// The map only grows, so callers can read just what was added since.
-size_t forEachMappedBook(size_t offset, void (*visit)(const char* uuid, const char* format, void* context),
+// Calls `visit` with the uuid, format and file name of every book in the
+// download map from byte `offset` on, and returns the offset after the last
+// full line. The map only grows, so callers can read just what was added since.
+size_t forEachMappedBook(size_t offset,
+                         void (*visit)(const char* uuid, const char* format, const char* fileName, void* context),
                          void* context);
 
 // Exposed for tests: "2026-11-29T18:00:00.123Z" -> Unix seconds, or -1.

@@ -160,8 +160,9 @@ size_t OpdsDownloadQueue::remaining() {
   return lines;
 }
 
-void OpdsDownloadQueue::forEachQueuedPath(void (*visit)(const char* path, size_t length, void* context),
-                                          void* context) {
+void OpdsDownloadQueue::forEachQueued(void (*visit)(const char* url, size_t urlLength, const char* path,
+                                                    size_t pathLength, void* context),
+                                      void* context) {
   size_t offset;
   uint16_t done, failed;
   if (!Storage.exists(QUEUE_PATH) || !readPosition(offset, done, failed)) return;
@@ -185,7 +186,10 @@ void OpdsDownloadQueue::forEachQueuedPath(void (*visit)(const char* path, size_t
     line[length] = '\0';
     const char* first = std::strchr(line.get(), '\t');
     const char* second = first ? std::strchr(first + 1, '\t') : nullptr;
-    if (second) visit(first + 1, static_cast<size_t>(second - first - 1), context);
+    if (second) {
+      visit(line.get(), static_cast<size_t>(first - line.get()), first + 1, static_cast<size_t>(second - first - 1),
+            context);
+    }
     length = 0;
   };
   while ((read = file.read(chunk, sizeof(chunk))) > 0) {
@@ -199,20 +203,6 @@ void OpdsDownloadQueue::forEachQueuedPath(void (*visit)(const char* path, size_t
   }
   if (length > 0) emit();
   file.close();
-}
-
-bool OpdsDownloadQueue::isQueued(const std::string& path) {
-  struct Search {
-    const std::string& path;
-    bool found;
-  } search{path, false};
-  forEachQueuedPath(
-      [](const char* queued, const size_t length, void* context) {
-        auto& s = *static_cast<Search*>(context);
-        if (length == s.path.size() && std::strncmp(queued, s.path.c_str(), length) == 0) s.found = true;
-      },
-      &search);
-  return search.found;
 }
 
 void OpdsDownloadQueue::discard() {
@@ -239,6 +229,7 @@ bool OpdsDownloadQueue::start(const OpdsServer& server) {
     return false;
   }
   stopRequested_.store(false);
+  authRejected_.store(false);
   running_.store(true);
   // The stack is heap-allocated only for the run, so readers pay nothing.
   if (xTaskCreate(&OpdsDownloadQueue::taskEntry, "DownloadQueue", TASK_STACK_BYTES, this, 1, &task_) != pdPASS) {
@@ -370,6 +361,13 @@ void OpdsDownloadQueue::run() {
     }
 
     if (result == HttpDownloader::ABORTED) break;  // stays queued
+    if (result == HttpDownloader::UNAUTHORIZED && !server_.bearerToken.empty()) {
+      // The linked token expired (or was revoked): every other book would
+      // fail the same way. Keep them all queued until the reader is linked again.
+      LOG_ERR(TAG, "Storyteller rejected the linked token; downloads paused");
+      authRejected_.store(true);
+      break;
+    }
     if (result == HttpDownloader::OK) {
       StorytellerSync::rememberDownload(url, resolvedPath);
       if (!clearBookCachePreservingUserState(resolvedPath, true)) {
