@@ -16,6 +16,7 @@
 ### Fixed
 
 - Applying a synced position from another edition of a book, or from Storyteller's read-aloud copy, no longer lands on the wrong page when that position is in a chapter this copy does not have. The reader now goes by the synced percentage instead of reusing the other edition's paragraph number.
+- Sync Books on an open Wi-Fi network, or one whose password you chose not to save, no longer stops at the network list for every book. The reader rejoins the network you picked until it restarts, and asks again if that network fails or you forget it.
 
 ## [v2.0.0] - 2026-11-24
 

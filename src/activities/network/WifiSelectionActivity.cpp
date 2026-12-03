@@ -44,6 +44,10 @@ TouchActionButtons::Layout promptActionLayout(const Rect& screen, const ThemeMet
 uint8_t sLastStaDisconnectReason = 0;
 bool sConnectionAttemptLoggingActive = false;
 bool sWifiEventLoggingRegistered = false;
+// The last network joined without a saved credential (an open network, or a
+// password the user chose not to save), kept in RAM until reboot. Sync Books
+// turns Wi-Fi off around each book; this lets it rejoin without asking again.
+WifiCredential sSessionCredential;
 #endif
 
 std::string getDisplayMacAddress() {
@@ -270,6 +274,14 @@ void WifiSelectionActivity::onEnter() {
   // Attempt to auto-connect to known networks. Try the last successful
   // network first for speed, then scan and try any visible saved networks by
   // signal strength. The user can interrupt this and show the scan result.
+  if (allowAutoConnect && !sSessionCredential.ssid.empty()) {
+    // Copy: a failed attempt clears the session credential.
+    const WifiCredential session = sSessionCredential;
+    if (tryAutoConnectCredential(session)) {
+      return;
+    }
+  }
+
   if (allowAutoConnect && savedCredentialCount != 0) {
     const std::string lastSsid = WIFI_STORE.getLastConnectedSsid();
     if (!lastSsid.empty()) {
@@ -614,6 +626,9 @@ bool WifiSelectionActivity::tryNextSavedNetworkFromScan() {
 void WifiSelectionActivity::handleAutoConnectFailure() {
   LOG_DBG("WIFI", "Saved network failed: %s", selectedSSID.c_str());
   WiFi.disconnect();
+  if (selectedSSID == sSessionCredential.ssid) {
+    sSessionCredential = WifiCredential{};  // ask again next time
+  }
 
   if (!networks.empty()) {
     if (tryNextSavedNetworkFromScan()) {
@@ -780,6 +795,9 @@ void WifiSelectionActivity::checkConnectionStatus() {
     {
       RenderLock lock(*this);
       WIFI_STORE.setLastConnectedSsid(selectedSSID);
+    }
+    if (!usedSavedPassword) {
+      sSessionCredential = WifiCredential{selectedSSID, enteredPassword};
     }
 
     // If we entered a new password, ask if user wants to save it
@@ -1035,6 +1053,7 @@ void WifiSelectionActivity::loop() {
         if (touchedOption == 0) {
           RenderLock lock(*this);
           WIFI_STORE.removeCredential(selectedSSID);
+          if (selectedSSID == sSessionCredential.ssid) sSessionCredential = WifiCredential{};
           const auto network = find_if(networks.begin(), networks.end(),
                                        [this](const WifiNetworkInfo& net) { return net.ssid == selectedSSID; });
           if (network != networks.end()) {
@@ -1063,6 +1082,7 @@ void WifiSelectionActivity::loop() {
         RenderLock lock(*this);
         // User chose "Forget network" - forget the network
         WIFI_STORE.removeCredential(selectedSSID);
+        if (selectedSSID == sSessionCredential.ssid) sSessionCredential = WifiCredential{};
         // Update the network list to reflect the change
         const auto network = std::find_if(networks.begin(), networks.end(),
                                           [this](const WifiNetworkInfo& net) { return net.ssid == selectedSSID; });
