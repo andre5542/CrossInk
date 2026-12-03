@@ -221,9 +221,10 @@ FetchResult fetch(const std::string& thumbnailUrl, const std::string& cachePath,
     LOG_ERR(TAG, "Thumbnail download failed (%d, HTTP %d): %s", static_cast<int>(result), status,
             UrlUtils::forLog(thumbnailUrl).c_str());
     if (status == 404) return FetchResult::NO_COVER;  // Storyteller links a cover for every book
-    // Any other refusal (unauthorized, bad request, server error) will repeat
-    // for every cover; no status at all is a network problem worth retrying.
-    return status >= 400 ? FetchResult::UNSUPPORTED : FetchResult::FAILED;
+    // Only a refused sign-in (401, 403) or format (406) repeats for every
+    // cover. Anything else (a server error on one image, a timeout) fails
+    // this cover alone; the caller stops after several failures in a row.
+    return status == 401 || status == 403 || status == 406 ? FetchResult::UNSUPPORTED : FetchResult::FAILED;
   }
 
   FsFile source;

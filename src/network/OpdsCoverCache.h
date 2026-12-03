@@ -28,7 +28,7 @@ enum class FetchResult : uint8_t {
   OK,
   NO_COVER,     // 404: this book has no cover
   FAILED,       // this cover: network error, bad image, card full
-  UNSUPPORTED,  // every cover will fail: an error status other than 404, or a
+  UNSUPPORTED,  // every cover will fail: sign-in refused (401/403), 406, or a
                 // format this build cannot decode (WebP without CROSSINK_OPDS_WEBP)
 };
 
