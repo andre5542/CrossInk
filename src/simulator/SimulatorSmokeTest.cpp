@@ -4710,7 +4710,7 @@ class SimulatorSmokeTest {
     SETTINGS.toJson(saved);
     const auto all = getSettingsList();
     const auto advanced = buildSystemAdvancedSettingsList(all);
-    if (advanced.size() != 1 || advanced[0].valuePtr != &CrossPointSettings::wifiTransmitPower ||
+    if (advanced.empty() || advanced[0].valuePtr != &CrossPointSettings::wifiTransmitPower ||
         advanced[0].enumRawValues != std::vector<uint8_t>({0, 60, 34, 20, 8}))
       fail("Wi-Fi power menu does not expose the supported driver limits");
 
@@ -4777,6 +4777,78 @@ class SimulatorSmokeTest {
     SETTINGS.fromJson(original.as<JsonVariantConst>());
     if (!SETTINGS.saveToFile()) fail("Cannot restore Wi-Fi power test settings");
     LOG_INF("SMOKE", "Simulator smoke test passed: Wi-Fi transmit power defaults, validation, persistence and picker");
+  }
+
+  static void verifyOnlineUpdatesSetting() {
+    const auto hasUpdateRow = [](const std::vector<SettingInfo>& list) {
+      return std::any_of(list.begin(), list.end(),
+                         [](const SettingInfo& s) { return s.action == SettingAction::CheckForUpdates; });
+    };
+    JsonDocument original;
+    SETTINGS.toJson(original);
+    JsonDocument legacy;
+    SETTINGS.toJson(legacy);
+    legacy.remove("otaUpdatesEnabled");
+    SETTINGS.otaUpdatesEnabled = 1;
+    SETTINGS.fromJson(legacy.as<JsonVariantConst>());
+    if (SETTINGS.otaUpdatesEnabled != 0) fail("Settings without otaUpdatesEnabled must leave online updates off");
+    if (!SETTINGS.saveToFile()) fail("Cannot save online update test settings");
+
+    const auto all = getSettingsList();
+    if (hasUpdateRow(buildSystemSettingsParentList(all)))
+      fail("Check for Updates is visible while online updates are off");
+    const auto advanced = buildSystemAdvancedSettingsList(all);
+    const auto toggle = std::find_if(advanced.begin(), advanced.end(), [](const SettingInfo& s) {
+      return s.valuePtr == &CrossPointSettings::otaUpdatesEnabled;
+    });
+    if (toggle == advanced.end() || toggle->type != SettingType::TOGGLE)
+      fail("Online Updates toggle missing from Advanced");
+
+    SETTINGS.menuNavigation = CrossPointSettings::MENU_NAV_DIRECTIONAL;
+    RenderLock lock;
+    applyRequestedTheme();
+    SettingsActivity editor(renderer, mappedInputManager);
+    editor.onEnter();
+    const auto press = [&](MappedInputManager::Button button) {
+      mappedInputManager.simulatorInjectRelease(button);
+      editor.loop();
+      mappedInputManager.simulatorClearInputFrame();
+    };
+    for (int i = 0; i < 3; ++i) press(MappedInputManager::Button::Confirm);
+    if (editor.simulatorCategoryIndex() != 3) fail("Cannot reach System settings");
+    if (hasUpdateRow(editor.simulatorSystemSettings())) fail("System menu shows Check for Updates by default");
+    editor.render(std::move(lock));
+    captureStatusBarScreen("online-updates-system-off");
+    const auto& system = editor.simulatorSystemSettings();
+    const auto row = std::find_if(system.begin(), system.end(), [](const SettingInfo& setting) {
+      return setting.action == SettingAction::SystemAdvanced;
+    });
+    if (row == system.end()) fail("Advanced settings submenu is missing");
+    for (size_t i = 0; i <= static_cast<size_t>(row - system.begin()); ++i)
+      press(mappedInputManager.menuButton(MappedInputManager::Button::Down));
+    press(MappedInputManager::Button::Confirm);
+    if (editor.simulatorActiveSubmenu() != SettingAction::SystemAdvanced) fail("Cannot open Advanced settings");
+    for (long i = 0; i < toggle - advanced.begin(); ++i)
+      press(mappedInputManager.menuButton(MappedInputManager::Button::Down));
+    editor.render(std::move(lock));
+    captureStatusBarScreen("online-updates-advanced-off");
+    press(MappedInputManager::Button::Confirm);
+    if (SETTINGS.otaUpdatesEnabled != 1) fail("Online Updates toggle did not turn on");
+    editor.render(std::move(lock));
+    captureStatusBarScreen("online-updates-advanced-on");
+    mappedInputManager.simulatorInjectPress(MappedInputManager::Button::Back);
+    editor.loop();
+    mappedInputManager.simulatorClearInputFrame();
+    if (editor.simulatorActiveSubmenu() != SettingAction::None) fail("Back did not leave Advanced settings");
+    if (!hasUpdateRow(editor.simulatorSystemSettings())) fail("Check for Updates did not appear after enabling");
+    editor.render(std::move(lock));
+    captureStatusBarScreen("online-updates-system-on");
+    SETTINGS.otaUpdatesEnabled = 0;
+    if (!SETTINGS.loadFromFile() || SETTINGS.otaUpdatesEnabled != 1) fail("Online Updates toggle did not persist");
+    editor.onExit();
+    SETTINGS.fromJson(original.as<JsonVariantConst>());
+    if (!SETTINGS.saveToFile()) fail("Cannot restore online update test settings");
+    LOG_INF("SMOKE", "Simulator smoke test passed: online updates default off, toggle reveals Check for Updates");
   }
 
   static void verifyTiltPageTurnSettings() {
@@ -10008,6 +10080,10 @@ class SimulatorSmokeTest {
           activityManager.goToReader(std::getenv("CROSSINK_SIMULATOR_SMOKE_BOOK"), true);
           queueStep("Frontlight layout reader", SmokeStep::FrontlightLayout, 12);
           break;
+        }
+        if (std::getenv("CROSSINK_SIMULATOR_SMOKE_ONLINE_UPDATES")) {
+          verifyOnlineUpdatesSetting();
+          std::_Exit(0);
         }
         if (std::getenv("CROSSINK_SIMULATOR_SMOKE_WIFI_POWER")) {
           verifyWifiTransmitPowerSettings();

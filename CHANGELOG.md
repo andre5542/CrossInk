@@ -11,6 +11,7 @@
 
 ### Changed
 
+- Online firmware updates are off by default. `Check for Updates` is hidden from `Settings > System` until you turn on `Settings > System > Advanced > Online Updates`, because it installs official CrossInk releases, which would replace this Storyteller build. Settings files without the option, including ones from older versions, start with it off.
 - Cards with many books in the top folder start up and open File Transfer faster. Looking for the boot-screen, sleep, font and dictionary folders (in any letter case) used to read the whole top folder once per folder name that was missing: twice at every start, and twice more each time the font list was checked. Each check now reads it at most once.
 
 ### Fixed
