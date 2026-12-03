@@ -40,14 +40,15 @@ TouchActionButtons::Layout promptActionLayout(const Rect& screen, const ThemeMet
                                       2);
 }
 
-#ifndef SIMULATOR
-uint8_t sLastStaDisconnectReason = 0;
-bool sConnectionAttemptLoggingActive = false;
-bool sWifiEventLoggingRegistered = false;
 // The last network joined without a saved credential (an open network, or a
 // password the user chose not to save), kept in RAM until reboot. Sync Books
 // turns Wi-Fi off around each book; this lets it rejoin without asking again.
 WifiCredential sSessionCredential;
+
+#ifndef SIMULATOR
+uint8_t sLastStaDisconnectReason = 0;
+bool sConnectionAttemptLoggingActive = false;
+bool sWifiEventLoggingRegistered = false;
 #endif
 
 std::string getDisplayMacAddress() {
