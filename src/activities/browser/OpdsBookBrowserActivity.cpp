@@ -1127,10 +1127,14 @@ void OpdsBookBrowserActivity::refreshMappedBooks() {
     std::vector<NameOwner>().swap(mappedNames);
     return;
   }
+  // The visitor above grows both vectors through a void* context, which
+  // cppcheck cannot follow.
+  // cppcheck-suppress knownConditionTrueFalse
   if (mappedBooks.size() != before) {
     std::sort(mappedBooks.begin(), mappedBooks.end());
     mappedBooks.erase(std::unique(mappedBooks.begin(), mappedBooks.end()), mappedBooks.end());
   }
+  // cppcheck-suppress knownConditionTrueFalse
   if (mappedNames.size() != namesBefore) {
     // Stable: for a name mapped more than once, the newest line stays last
     // and wins (a file saved again, or replaced, belongs to its newest book).
