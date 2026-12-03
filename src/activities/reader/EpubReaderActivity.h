@@ -404,6 +404,9 @@ class EpubReaderActivity final : public Activity {
   // flags the mark; the main loop and onExit() write it.
   SyncPending::SessionMarker pendingSync;
   std::atomic<bool> pendingSyncDue{false};
+  // Sync on Open waits for the first chapter's layout so the server position maps to a real page.
+  bool autoSyncOpenPending = false;
+  void runPendingAutoSyncOnOpen();
   void flushPendingSyncMark();
   bool progressSaveRequiredAfterRelayout = false;
   // Adapted from Sichroteph/YACP commit 3f3c5fc42e794c021edb9832856ef98c2d2065b9
@@ -480,6 +483,13 @@ class EpubReaderActivity final : public Activity {
   // Caller holds RenderLock, including the render-task low-memory path.
   bool checkpointReadingStatsBeforeRestart();
   bool saveProgressBeforeRestart();
+  // Saves progress and replaces the reader with the sync handoff. autoMode is a
+  // KOReaderSyncActivity::AutoSyncMode. Returns false when nothing started.
+  bool startSyncHandoff(uint8_t autoMode, const PendingOverlayResume* replacementResume = nullptr);
+  bool autoSyncAvailable() const;
+  // Leaves the book for Home, sending its position first when Sync on Open and
+  // Close is on and the position moved since the last sync.
+  void goHomeAfterReading();
   bool saveReadingProgress();
   bool saveLinkStack() const;
   void loadLinkStack();
@@ -670,6 +680,7 @@ class EpubReaderActivity final : public Activity {
   void onFrontlightGlobalSettingsClosed() override { endGlobalSettingsEdit(); }
   bool handleFrontlightPanelResult(const FrontlightPanelResult& result) override;
   bool handleExternalReaderMenuAction(uint8_t action) override;
+  bool startAutoSyncOnOpen() override;
   bool restorePendingOverlay(const PendingOverlayResume& resume) override;
   void setAutoPageTurnIntervalSeconds(uint16_t seconds);
   uint16_t getAutoPageTurnIntervalSeconds() const;

@@ -84,14 +84,30 @@ make the next sync take longer while it catches up.
 
 ## Progress and Stats Together
 
-Choose **Sync Behavior** in the server settings:
+Two settings in the server settings decide what a sync does when the
+positions differ, one for each direction:
 
-- **Smart sync** keeps the position further through the book. Equal positions
-  are left alone.
-- **Ask on conflicts** asks what to do when positions differ. **Apply Remote**
-  uses the server's position; **Upload Local** keeps and sends this reader's
-  position. During a folder or whole-card sync, conflicts are collected for you
-  to review at the end.
+- **Server is ahead**: the server's position is further through the book.
+- **Server is behind**: this reader is further through the book.
+
+Each is **Silently**, **Prompt** or **Never**. **Silently** takes the server's
+position without asking, **Prompt** asks, and **Never** keeps this reader's
+position (when the server is behind, Never also sends it). New setups use
+Prompt when the server is ahead and Never when it is behind, like KOReader.
+Setups from older versions keep what they had: Smart sync becomes Silently and
+Never, Ask on conflicts becomes Prompt both ways.
+
+When the reader asks, it offers **Use server** (jump to the server's
+position), **Keep local and sync** (keep this position and send it), and
+**Keep local** (keep this position and leave the server's alone). Equal
+positions are left alone. During a folder or whole-card sync, conflicts are
+collected for you to review at the end.
+
+**Sync on Open and Close** syncs a book when you open it and again when you
+leave it for Home, if you turned a page since. It only joins a Wi-Fi network
+the reader already knows, never shows the network list, and gives up quietly
+when that network is out of range. Closing a book never moves you to another
+position: it sends yours unless the server already has a further one.
 
 Position, stats, and clippings can succeed or fail separately. Check each result
 on the final screen. If one fails, retry the sync. Missing stats are skipped

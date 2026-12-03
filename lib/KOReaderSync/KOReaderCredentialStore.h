@@ -13,10 +13,28 @@ enum class DocumentMatchMethod : uint8_t {
   BINARY = 1,    // Match by partial MD5 of file content (more accurate, but files must be identical)
 };
 
-// How manual "Sync Progress" resolves differences after fetching remote progress.
+// Legacy single setting, kept for older settings files and callers:
+// ASK_EVERY_TIME is Prompt both ways, SMART is newer Silently, older Never.
 enum class KOReaderSyncBehavior : uint8_t {
-  ASK_EVERY_TIME = 0,  // Preserve legacy behavior: always show Apply/Upload choices.
-  SMART = 1,           // Auto-resolve simple cases using furthest progress.
+  ASK_EVERY_TIME = 0,
+  SMART = 1,
+};
+
+// What to do when the server position is further on (newer) or further back
+// (older) than this reader's, as in KOReader's progress sync.
+enum class KOReaderSyncStrategy : uint8_t {
+  SILENT = 0,  // move to the server position without asking
+  PROMPT = 1,  // show both positions and ask
+  NEVER = 2,   // keep this reader's position
+};
+constexpr uint8_t KOREADER_SYNC_STRATEGY_COUNT = 3;
+
+// The outcome of comparing the two positions.
+enum class KOReaderSyncDecision : uint8_t {
+  USE_SERVER,           // move to the server position
+  KEEP_LOCAL_AND_SYNC,  // keep this position and upload it
+  KEEP_LOCAL,           // keep this position, leave the server's alone
+  ASK,                  // show the choice
 };
 
 // Whether the configured server accepts the CrossPoint stats and clippings API.
@@ -54,7 +72,12 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   SyncServerSupport serverSupport = SyncServerSupport::UNKNOWN;
   std::string serverSupportUrl;  // Base URL serverSupport was learned for.
   bool sendMetadata = true;      // Send document metadata with progress sync
-  KOReaderSyncBehavior syncBehavior = KOReaderSyncBehavior::SMART;
+  // KOReader's defaults: ask before moving forward, never move back.
+  KOReaderSyncStrategy syncNewer = KOReaderSyncStrategy::PROMPT;
+  KOReaderSyncStrategy syncOlder = KOReaderSyncStrategy::NEVER;
+  // Check the server when a book is opened and send the position when it is
+  // closed. Off by default: each check restarts into the network mode.
+  bool autoSync = false;
 
   // Private constructor for singleton
   KOReaderCredentialStore() = default;
@@ -154,11 +177,26 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   // Persists only when the value changes for the current server.
   void setServerSupport(SyncServerSupport support);
 
-  // Sync behavior
+  // Sync behavior. The legacy pair maps onto the two strategies below.
   void setSyncBehavior(KOReaderSyncBehavior behavior);
-  KOReaderSyncBehavior getSyncBehavior() const {
+  KOReaderSyncBehavior getSyncBehavior() const;
+  void setSyncNewer(KOReaderSyncStrategy strategy);
+  KOReaderSyncStrategy getSyncNewer() const {
     ensureLoaded();
-    return syncBehavior;
+    return syncNewer;
+  }
+  void setSyncOlder(KOReaderSyncStrategy strategy);
+  KOReaderSyncStrategy getSyncOlder() const {
+    ensureLoaded();
+    return syncOlder;
+  }
+  // Positions within 0.1 percentage points count as the same and never reach
+  // this; `local` and `remote` are 0..1.
+  KOReaderSyncDecision decide(float local, float remote) const;
+  void setAutoSync(bool enabled);
+  bool getAutoSync() const {
+    ensureLoaded();
+    return autoSync;
   }
 };
 

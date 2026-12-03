@@ -414,13 +414,29 @@ void forEachBaseSetting(SettingVisitor visitor, void* context) {
       "koSendMetadata", StrId::STR_SYNC_SERVER));
 
   add(SettingInfo::DynamicEnum(
-      StrId::STR_SYNC_BEHAVIOR, {StrId::STR_ASK_EVERY_TIME, StrId::STR_SMART_SYNC},
-      [] { return static_cast<uint8_t>(KOREADER_STORE.getSyncBehavior()); },
+      StrId::STR_SYNC_NEWER, {StrId::STR_SYNC_SILENTLY, StrId::STR_SYNC_PROMPT, StrId::STR_SYNC_NEVER},
+      [] { return static_cast<uint8_t>(KOREADER_STORE.getSyncNewer()); },
       [](uint8_t v) {
-        KOREADER_STORE.setSyncBehavior(static_cast<KOReaderSyncBehavior>(v));
+        KOREADER_STORE.setSyncNewer(static_cast<KOReaderSyncStrategy>(v));
         KOREADER_STORE.saveToFile();
       },
-      "koSyncBehavior", StrId::STR_SYNC_SERVER));
+      "koSyncNewer", StrId::STR_SYNC_SERVER));
+  add(SettingInfo::DynamicEnum(
+      StrId::STR_SYNC_OLDER, {StrId::STR_SYNC_SILENTLY, StrId::STR_SYNC_PROMPT, StrId::STR_SYNC_NEVER},
+      [] { return static_cast<uint8_t>(KOREADER_STORE.getSyncOlder()); },
+      [](uint8_t v) {
+        KOREADER_STORE.setSyncOlder(static_cast<KOReaderSyncStrategy>(v));
+        KOREADER_STORE.saveToFile();
+      },
+      "koSyncOlder", StrId::STR_SYNC_SERVER));
+  add(SettingInfo::DynamicEnum(
+      StrId::STR_AUTO_SYNC, {StrId::STR_OFF, StrId::STR_ON},
+      [] { return static_cast<uint8_t>(KOREADER_STORE.getAutoSync()); },
+      [](uint8_t v) {
+        KOREADER_STORE.setAutoSync(v != 0);
+        KOREADER_STORE.saveToFile();
+      },
+      "koAutoSync", StrId::STR_SYNC_SERVER));
 
   // Legacy fields stay in JSON for one-time status bar migration; the web
   // editor uses /api/status-bars instead of exposing these controls.

@@ -125,6 +125,8 @@ class Activity {
   virtual void onFrontlightGlobalSettingsClosed() {}
   virtual bool handleFrontlightPanelResult(const FrontlightPanelResult& result);
   virtual bool handleExternalReaderMenuAction(uint8_t) { return false; }
+  // Sync on Open and Close: called once after a book reader is entered.
+  virtual bool startAutoSyncOnOpen() { return false; }
   virtual bool restorePendingOverlay(const PendingOverlayResume&) { return false; }
   virtual ScreenshotInfo getScreenshotInfo() const { return {}; }
 

@@ -77,6 +77,7 @@
 #include "SdCardFont.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
+#include "WifiCredentialStore.h"
 #include "WordRef.h"
 #include "activities/home/RecentBookProgress.h"
 #include "activities/reader/ControlsOptionsActivity.h"
@@ -3386,6 +3387,10 @@ void EpubReaderActivity::loop() {
     finish();
     return;
   }
+  if (autoSyncOpenPending) {
+    runPendingAutoSyncOnOpen();
+    if (!autoSyncOpenPending) return;
+  }
 
 #if CROSSINK_APP_CAP_TOUCH
   if (handlePinchFontResize()) {
@@ -3670,7 +3675,7 @@ void EpubReaderActivity::loop() {
         activityManager.goToReader(openPath);
         return;
       case EndOfBookOptions::Action::GoHome:
-        onGoHome();
+        goHomeAfterReading();
         return;
       case EndOfBookOptions::Action::LastPage:
         currentSpineIndex = std::max(epub->getSpineItemsCount() - 1, 0);
@@ -3784,7 +3789,7 @@ void EpubReaderActivity::loop() {
       if (!restoreSavedPosition(depth)) deferredFootnoteBackDepth = depth;
       return;
     }
-    onGoHome();
+    goHomeAfterReading();
     return;
   }
 
@@ -4453,7 +4458,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuAction action, const 
       break;
     }
     case EpubReaderMenuAction::GO_HOME: {
-      onGoHome();
+      goHomeAfterReading();
       return;
     }
     case EpubReaderMenuAction::DELETE_STATS: {
@@ -4681,29 +4686,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuAction action, const 
                                    requestUpdate();
                                });
       } else {
-        // Persist current position so the reader resumes at the right page on return.
-        // goToReader() depends on this file, so abort the sync if the write fails.
-        const bool saved = saveProgressBeforeRestart();
-        if (!saved) {
-          LOG_ERR("KOSync", "Aborting sync because current progress could not be saved");
-          pendingSyncSaveError = true;
-          requestUpdate();
-          return;
-        }
-
-        // ActivityManager owns this one-shot handoff across deferred reader teardown.
-        auto restartActivity = makeUniqueNoThrow<KOReaderSyncActivity>(renderer, mappedInput, SETTINGS.orientation);
-        if (!restartActivity) {
-          LOG_ERR("KOSync", "OOM: restart handoff (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
-          drawToast(renderer, tr(STR_KOREADER_SYNC_LOW_MEMORY));
-          delay(1200);
-          requestUpdate();
-          break;
-        }
-
-        if (replacementResume) APP_STATE.setPendingOverlayResume(*replacementResume);
-        pauseReadingPaceTimer("sync_progress");
-        activityManager.replaceActivity(std::move(restartActivity));
+        startSyncHandoff(static_cast<uint8_t>(KOReaderSyncActivity::AutoSyncMode::NONE), replacementResume);
       }
       break;
     }
@@ -5058,6 +5041,82 @@ bool EpubReaderActivity::handleFrontlightPanelResult(const FrontlightPanelResult
   if (!activityManager.goToNearbyBookSend(epub->getPath(), true)) return false;
   APP_STATE.setPendingOverlayResume(std::move(resume));
   return true;
+}
+
+bool EpubReaderActivity::startSyncHandoff(const uint8_t autoMode, const PendingOverlayResume* replacementResume) {
+  // Persist current position so the reader resumes at the right page on return.
+  // goToReader() depends on this file, so abort the sync if the write fails.
+  if (!saveProgressBeforeRestart()) {
+    LOG_ERR("KOSync", "Aborting sync because current progress could not be saved");
+    pendingSyncSaveError = true;
+    requestUpdate();
+    return false;
+  }
+
+  // ActivityManager owns this one-shot handoff across deferred reader teardown.
+  auto restartActivity = makeUniqueNoThrow<KOReaderSyncActivity>(
+      renderer, mappedInput, SETTINGS.orientation, static_cast<KOReaderSyncActivity::AutoSyncMode>(autoMode));
+  if (!restartActivity) {
+    LOG_ERR("KOSync", "OOM: restart handoff (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+    drawToast(renderer, tr(STR_KOREADER_SYNC_LOW_MEMORY));
+    delay(1200);
+    requestUpdate();
+    return false;
+  }
+
+  if (replacementResume) APP_STATE.setPendingOverlayResume(*replacementResume);
+  pauseReadingPaceTimer("sync_progress");
+  activityManager.replaceActivity(std::move(restartActivity));
+  return true;
+}
+
+bool EpubReaderActivity::autoSyncAvailable() const {
+  // Only a network the device already knows: no Wi-Fi picker, no scan of
+  // unknown networks, so a sync costs one short connection.
+  return epub && KOREADER_STORE.getAutoSync() && KOREADER_STORE.hasCredentials() && WIFI_STORE.getCredentialCount() > 0;
+}
+
+bool EpubReaderActivity::startAutoSyncOnOpen() {
+  if (!autoSyncAvailable()) return false;
+  const std::string& path = epub->getPath();
+  // Once per opening: the sync restarts back into this same book.
+  if (APP_STATE.autoSyncBookPath == path) return false;
+  APP_STATE.autoSyncBookPath = path;
+  APP_STATE.autoSyncSpine = -1;
+  APP_STATE.autoSyncPage = -1;
+  APP_STATE.saveToFile();
+  autoSyncOpenPending = true;
+  return true;
+}
+
+void EpubReaderActivity::runPendingAutoSyncOnOpen() {
+  if (RenderLock::peek()) return;
+  {
+    RenderLock lock(*this);
+    if (!section || section->isBuilding()) return;
+  }
+  autoSyncOpenPending = false;
+  LOG_INF("KOSync", "Sync on open: %s", epub->getPath().c_str());
+  startSyncHandoff(static_cast<uint8_t>(KOReaderSyncActivity::AutoSyncMode::OPEN));
+}
+
+void EpubReaderActivity::goHomeAfterReading() {
+  if (autoSyncAvailable()) {
+    const std::string& path = epub->getPath();
+    const int spine = currentSpineIndex;
+    const int page = section ? section->currentPage : nextPageNumber;
+    const bool unchanged =
+        APP_STATE.autoSyncBookPath == path && APP_STATE.autoSyncSpine == spine && APP_STATE.autoSyncPage == page;
+    APP_STATE.autoSyncBookPath.clear();
+    APP_STATE.saveToFile();
+    if (unchanged) {
+      LOG_DBG("KOSync", "Sync on close skipped: position unchanged since last sync");
+    } else {
+      LOG_INF("KOSync", "Sync on close: %s", path.c_str());
+      if (startSyncHandoff(static_cast<uint8_t>(KOReaderSyncActivity::AutoSyncMode::CLOSE))) return;
+    }
+  }
+  onGoHome();
 }
 
 bool EpubReaderActivity::handleExternalReaderMenuAction(const uint8_t action) {
@@ -6437,7 +6496,7 @@ bool EpubReaderActivity::handleEndOfBookPageTurn(const bool isForwardTurn) {
   if (endOfBookOptions && endOfBookOptions->menuActive()) return true;
 
   if (isForwardTurn) {
-    onGoHome();
+    goHomeAfterReading();
   } else {
     currentSpineIndex = epub->getSpineItemsCount() - 1;
     nextPageNumber = 0;

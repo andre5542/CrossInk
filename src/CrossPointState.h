@@ -44,6 +44,12 @@ class CrossPointState : public PersistableStore<CrossPointState> {
   uint16_t releaseNotesSeen = 0;
   uint16_t releaseNotesUpdateTried = 0;
   PendingOverlayResume pendingOverlayResume{};
+  // Sync on Open and Close: the book whose open-time sync already ran this
+  // session, and the position it settled on (-1 = unknown). Close-time sync
+  // only runs when the reader moved away from that position.
+  std::string autoSyncBookPath;
+  int16_t autoSyncSpine = -1;
+  int16_t autoSyncPage = -1;
 
   void setPendingOverlayResume(PendingOverlayResume value);
   bool consumePendingOverlayResume(PendingOverlayResume& value);
