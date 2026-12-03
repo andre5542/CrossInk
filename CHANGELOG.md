@@ -23,6 +23,12 @@
 - `Download all` checks the top folder (or the download folder set in the OPDS settings) once per run, so a book copied there by hand is recorded as downloaded instead of saved a second time under `/Storyteller/<letter>/`.
 - When a linked Storyteller account's 30-day link expires, the reader now says so and points to `Settings > System > Sync Server > Link with code`, instead of asking to check a username and password it never used. This shows in the Storyteller library, Authenticate and sync. Background downloads pause at the first refusal and keep the rest queued, rather than marking every book failed; `Resume downloads` continues once the reader is linked again.
 - One cover that fails with a server error no longer turns covers off for the rest of a Storyteller list visit. Only that book shows without a cover; covers still stop after three failures in a row, or when the server refuses to sign in for them.
+- Link with code no longer says the code expired when Storyteller approved it but the reply was lost on the way (a dropped connection or a proxy error). A code works only once, so the reader asks for a new code right away and says the approval didn't reach it; approving the new code finishes linking. If that reply is lost too, the reader says so instead of calling the code expired.
+- A book removed from Storyteller and imported again (which gives it a new id) syncs again. When Storyteller no longer knows the book the reader had recorded, the reader looks the title up once more, records the new copy and syncs with it, instead of reporting that the book is not in the library.
+- The Sync Books subtitle in File Transfer names only what the sync server takes: "Reading progress for every book" for Storyteller and other progress-only servers, instead of always mentioning stats and clippings.
+- The sync conflict screen names the chapter each position is actually in when several chapters share one file, instead of the first chapter in that file.
+- `Download all` no longer appears on the Storyteller Authors, Collections and Series lists, which hold no books.
+- Going back in the Storyteller library and other OPDS catalogs returns to the row you opened instead of the top of the list.
 
 ## [v2.0.0] - 2026-11-24
 

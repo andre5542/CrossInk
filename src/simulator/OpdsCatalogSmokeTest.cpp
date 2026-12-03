@@ -56,7 +56,7 @@ struct OpdsCatalogSmokeTest {
     require(browser.state == State::BROWSING && browser.entries && browser.entryCount == 3, "catalog not restored");
     require(browser.selectorIndex == 2 && browser.topIndex == 0, "browsing position lost");
     require(browser.currentPath == "/fiction" && browser.navigationHistory.size() == 1 &&
-                browser.navigationHistory[0].empty() && !browser.searchTemplate.empty(),
+                browser.navigationHistory[0].path.empty() && !browser.searchTemplate.empty(),
             "navigation/search lost");
     require(!browser.catalogReleasedForDownload, "release state not reset");
   }
@@ -65,7 +65,7 @@ struct OpdsCatalogSmokeTest {
     {
       RenderLock lock;
       browser.currentPath = "/fiction";
-      browser.navigationHistory.emplace_back("");
+      browser.navigationHistory.push_back({"", 0, 0});
     }
     browser.fetchFeed(browser.currentPath);
     start(browser);

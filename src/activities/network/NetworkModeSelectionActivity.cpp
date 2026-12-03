@@ -74,6 +74,18 @@ bool entryVisible(const NetworkMode mode) {
   }
 }
 
+// Sync Books carries stats and clippings only when the server takes them (a
+// Storyteller server syncs reading positions alone).
+StrId entryDescription(const MenuEntry& entry) {
+  if (entry.mode != NetworkMode::SYNC_BOOKS) return entry.description;
+  const bool stats = ReadingSyncUpload::canSyncReadingStats();
+  const bool clippings = ReadingSyncUpload::canSyncClippings();
+  if (stats && clippings) return entry.description;
+  if (stats) return StrId::STR_SYNC_BOOKS_STATS_DESC;
+  if (clippings) return StrId::STR_SYNC_BOOKS_CLIPPINGS_DESC;
+  return StrId::STR_SYNC_BOOKS_PROGRESS_DESC;
+}
+
 StrId sectionHeading(const MenuSection section) {
   return section == MenuSection::Nearby ? StrId::STR_NEARBY_DEVICE : StrId::STR_SYNC_SERVER;
 }
@@ -242,7 +254,7 @@ void NetworkModeSelectionActivity::buildListScreen(UiApp::ScreenType& screen) {
 
     fui::ListItem item;
     item.label = I18N.get(entry.label);
-    item.subtitle = I18N.get(entry.description);
+    item.subtitle = I18N.get(entryDescription(entry));
     if (entry.mode == NetworkMode::USB_DRIVE) {
       item.icon = fui::bitmapFromIcon(icon_usb_32);
     } else if (entry.mode == NetworkMode::NEARBY_BOOK_RECEIVE) {

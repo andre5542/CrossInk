@@ -368,16 +368,34 @@ Error searchByTitle(const std::string& title, BookRef& out) {
   return KOReaderSyncClient::BOOK_NOT_FOUND;
 }
 
-Error resolveBook(const std::string& documentHash, const std::string& fileName, const std::string& title,
-                  BookRef& out) {
+// `fromMap` reports whether the book came from the saved map, which can be
+// stale: re-importing a book on the server gives it a new uuid.
+Error resolveBook(const std::string& documentHash, const std::string& fileName, const std::string& title, BookRef& out,
+                  bool& fromMap) {
   bool needsDocument = false;
-  if (findMapped(documentHash, fileName.c_str(), out, needsDocument)) {
+  fromMap = findMapped(documentHash, fileName.c_str(), out, needsDocument);
+  if (fromMap) {
     if (needsDocument) appendMapped(out, documentHash, fileName.c_str());
     return KOReaderSyncClient::OK;
   }
   const Error error = searchByTitle(title, out);
   if (error == KOReaderSyncClient::OK) appendMapped(out, documentHash, fileName.c_str());
   return error;
+}
+
+// Called when Storyteller answers 404 for a book taken from the map. Looks the
+// title up again; when the library now holds it under another uuid (the book
+// was removed and imported again), the map gets a newer line and `ref` points
+// at the new copy. Returns false when the saved book is still the right one.
+bool remapAfterNotFound(const std::string& documentHash, const std::string& fileName, const std::string& title,
+                        BookRef& ref) {
+  BookRef fresh;
+  if (searchByTitle(title, fresh) != KOReaderSyncClient::OK) return false;
+  if (std::strcmp(fresh.uuid, ref.uuid) == 0 && std::strcmp(fresh.format, ref.format) == 0) return false;
+  LOG_INF(TAG, "Storyteller book %s is gone; now %s (%s)", ref.uuid, fresh.uuid, fresh.format);
+  appendMapped(fresh, documentHash, fileName.c_str());
+  ref = fresh;
+  return true;
 }
 
 std::string progressUrl(const BookRef& ref) {
@@ -546,29 +564,46 @@ LinkState pollDeviceLink(DeviceLink& link, Error& error) {
   }
   const int status = send("POST", KOREADER_STORE.getBaseUrl() + "/api/v2/device/token", "application/json", body, false,
                           MAX_TOKEN_BYTES, error, true);
-  if (status >= 500 || status == 429) {
-    // A busy or restarting server (or its proxy's HTML error page): the code
-    // stays valid, so keep polling rather than ending the link screen.
-    LOG_INF(TAG, "Link poll: HTTP %d, retrying", status);
+  if (status == 429) {
+    // Rate limited before the code was looked at: plainly still pending.
+    LOG_INF(TAG, "Link poll: HTTP 429, retrying");
     Storage.remove(RESPONSE_PATH);
     error = KOReaderSyncClient::OK;
     return LinkState::PENDING;
   }
+  if (status >= 500) {
+    // A busy or restarting server (or its proxy's HTML error page). The code
+    // usually stays valid, so keep polling; a proxy timeout can also hide an
+    // approval the server already handed out, hence LOST.
+    LOG_INF(TAG, "Link poll: HTTP %d, retrying", status);
+    Storage.remove(RESPONSE_PATH);
+    error = KOReaderSyncClient::OK;
+    return LinkState::LOST;
+  }
   if (error != KOReaderSyncClient::OK) {
     Storage.remove(RESPONSE_PATH);
-    return LinkState::FAILED;
+    // The request may have reached the server before the connection dropped.
+    return error == KOReaderSyncClient::NETWORK_ERROR ? LinkState::LOST : LinkState::FAILED;
   }
   JsonDocument filter;
   filter["access_token"] = true;
   filter["error"] = true;
   JsonDocument doc;
   error = parseResponse(doc, filter);
-  if (error != KOReaderSyncClient::OK) return LinkState::FAILED;
+  if (error != KOReaderSyncClient::OK) {
+    // A cut 2xx reply still used up the code on the server.
+    if (status >= 200 && status < 300) {
+      LOG_ERR(TAG, "Link approval reply was unreadable");
+      return LinkState::LOST;
+    }
+    return LinkState::FAILED;
+  }
   if (status >= 200 && status < 300) {
     const char* token = doc["access_token"] | "";
     if (!*token) {
+      LOG_ERR(TAG, "Link approval reply has no token");
       error = KOReaderSyncClient::INVALID_AUTH_RESPONSE;
-      return LinkState::FAILED;
+      return LinkState::LOST;
     }
     accessToken = token;
     // Show whose account this is; a missing name is not worth failing over.
@@ -606,13 +641,21 @@ LinkState pollDeviceLink(DeviceLink& link, Error& error) {
 
 Error getProgress(const std::string& documentHash, const KOReaderMetadata* hint, KOReaderProgress& out) {
   if (!KOREADER_STORE.hasCredentials()) return KOReaderSyncClient::NO_CREDENTIALS;
+  const std::string fileName = hint ? hint->filename : std::string{};
+  const std::string title = hint ? hint->title : std::string{};
   BookRef ref;
-  Error error =
-      resolveBook(documentHash, hint ? hint->filename : std::string{}, hint ? hint->title : std::string{}, ref);
+  bool fromMap = false;
+  Error error = resolveBook(documentHash, fileName, title, ref, fromMap);
   if (error != KOReaderSyncClient::OK) return error;
 
-  const int status = sendAuthorized("GET", progressUrl(ref), nullptr, std::string{}, MAX_PROGRESS_BYTES, error);
+  int status = sendAuthorized("GET", progressUrl(ref), nullptr, std::string{}, MAX_PROGRESS_BYTES, error);
   if (error != KOReaderSyncClient::OK) return error;
+  // 404 also means "no position yet", so only a different uuid in the library
+  // shows the saved one is stale.
+  if (status == 404 && fromMap && remapAfterNotFound(documentHash, fileName, title, ref)) {
+    status = sendAuthorized("GET", progressUrl(ref), nullptr, std::string{}, MAX_PROGRESS_BYTES, error);
+    if (error != KOReaderSyncClient::OK) return error;
+  }
   if (status < 200 || status >= 300) return statusError(status);
 
   JsonDocument filter;
@@ -662,9 +705,11 @@ Error updateProgress(const KOReaderProgress& progress) {
     LOG_ERR(TAG, "Clock is not set; Storyteller would treat the position as old");
     return KOReaderSyncClient::SERVER_ERROR;
   }
+  const std::string fileName = progress.metadata ? progress.metadata->filename : std::string{};
+  const std::string title = progress.metadata ? progress.metadata->title : std::string{};
   BookRef ref;
-  Error error = resolveBook(progress.document, progress.metadata ? progress.metadata->filename : std::string{},
-                            progress.metadata ? progress.metadata->title : std::string{}, ref);
+  bool fromMap = false;
+  Error error = resolveBook(progress.document, fileName, title, ref, fromMap);
   if (error != KOReaderSyncClient::OK) return error;
 
   std::string body;
@@ -685,9 +730,15 @@ Error updateProgress(const KOReaderProgress& progress) {
     doc["references"].add("#crengine(" + progress.progress + ")");
     serializeJson(doc, body);
   }
-  const int status = sendAuthorized("POST", progressUrl(ref), "application/json", body, MAX_PROGRESS_BYTES, error);
+  int status = sendAuthorized("POST", progressUrl(ref), "application/json", body, MAX_PROGRESS_BYTES, error);
   Storage.remove(RESPONSE_PATH);
   if (error != KOReaderSyncClient::OK) return error;
+  // Storyteller answers 404 when the book itself is gone.
+  if (status == 404 && fromMap && remapAfterNotFound(progress.document, fileName, title, ref)) {
+    status = sendAuthorized("POST", progressUrl(ref), "application/json", body, MAX_PROGRESS_BYTES, error);
+    Storage.remove(RESPONSE_PATH);
+    if (error != KOReaderSyncClient::OK) return error;
+  }
   if (status >= 200 && status < 300) return KOReaderSyncClient::OK;
   if (status == 409) LOG_ERR(TAG, "Storyteller already has a newer position for this book");
   const Error result = statusError(status);

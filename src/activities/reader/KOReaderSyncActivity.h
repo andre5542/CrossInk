@@ -105,6 +105,7 @@ class KOReaderSyncActivity final : public Activity {
   std::shared_ptr<Epub> epub;  // released between pre-network mapping and TLS
   std::string epubPath;
   std::string localChapterName;
+  std::string remoteChapterName;
   int currentSpineIndex;
   int currentPage;
   int totalPagesInSpine;
@@ -165,6 +166,7 @@ class KOReaderSyncActivity final : public Activity {
   void onWifiSelectionComplete(bool success);
   void performSync();
   void finishComparison(KOReaderSyncClient::Error result);
+  void prepareRemoteChapterName();
   std::optional<KOReaderMetadata> preparedMetadata;
   void performUpload();
   bool uploadExtras();
