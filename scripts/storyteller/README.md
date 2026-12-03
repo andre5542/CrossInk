@@ -4,6 +4,12 @@ Tools for testing CrossInk's Storyteller support (sync, account linking,
 library browser, background downloads, covers) in the simulator. `../mock_storyteller_server.py`
 is a small stand-in server. The scripts here target a real Storyteller.
 
+The stand-in server also covers Link with code (approved at once), paging
+(`--page-size N`, `--virtual N` extra books for long catalogs), a page that
+fails once (`--fail-page N`), two books with one title and author (a file
+named `Title - Author~2.epub`), and an expired link
+(`curl -X POST http://127.0.0.1:8001/mock/expire-tokens`).
+
 | File | Use |
 | --- | --- |
 | `make_test_books.py OUT` | Three plain EPUB3 books with several chapters. |
