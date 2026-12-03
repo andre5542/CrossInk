@@ -9,9 +9,13 @@ It covers the parts of the Storyteller API that CrossInk uses:
   GET  /api/v3/books/<uuid>/progress?format= reading position (404 when none)
   POST /api/v3/books/<uuid>/progress?format= save a reading position
   GET  /opds/v1, /opds/v1/books              OPDS 1.2 Atom feeds (Basic or bearer)
-  POST /api/v2/device/start, /device/token   "Link with code" (approved at once)
+  GET  /opds/v1/authors, /collections, /series   folder lists (navigation only)
+  POST /api/v2/device/start, /device/token   "Link with code" (approved at once;
+                                             --pending-polls N waits N polls first;
+                                             --lose-link-replies N drops the approving reply)
   GET  /api/v2/user                          who a token belongs to
   POST /mock/expire-tokens                   test hook: every issued token stops working
+  POST /mock/reimport/<uuid>                 test hook: the book gets a new uuid, as after a re-import
 
 Every .epub in --books becomes one book. A "~<tag>" at the end of a file name
 is left out of the title and author, so "Dune - Frank Herbert~2.epub" is a
@@ -47,6 +51,8 @@ BOOKS = {}  # uuid -> {"uuid", "title", "author", "path"}
 PROGRESS = {}  # (uuid, format) -> progression document
 TOKENS = set()
 DEVICE_CODES = set()
+USED_DEVICE_CODES = set()
+PENDING_POLLS = {}  # device code -> polls answered "authorization_pending"
 ARGS = None
 
 
@@ -176,10 +182,12 @@ class Handler(BaseHTTPRequestHandler):
             code = str(uuid.uuid4())
             with STATE_LOCK:
                 DEVICE_CODES.add(code)
+                user_code = f"MOCK-{len(USED_DEVICE_CODES) + len(DEVICE_CODES):04d}"
             base = f"http://127.0.0.1:{ARGS.port}"
-            return self.send_json(200, {"device_code": code, "user_code": "MOCK-CODE",
+            log(f"device link started, user code {user_code}")
+            return self.send_json(200, {"device_code": code, "user_code": user_code,
                                         "verification_uri": base + "/device",
-                                        "verification_uri_complete": base + "/device?code=MOCK-CODE",
+                                        "verification_uri_complete": base + "/device?code=" + user_code,
                                         "expires_in": 900, "interval": 1})
         if url.path == "/api/v2/device/token":
             try:
@@ -187,15 +195,49 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 code = None
             with STATE_LOCK:
+                pending = code in DEVICE_CODES and PENDING_POLLS.get(code, 0) < ARGS.pending_polls
+                if pending:
+                    PENDING_POLLS[code] = PENDING_POLLS.get(code, 0) + 1
+            if pending:
+                return self.send_json(400, {"error": "authorization_pending"})
+            with STATE_LOCK:
                 known = code in DEVICE_CODES
+                used = code in USED_DEVICE_CODES
                 DEVICE_CODES.discard(code)
                 token = str(uuid.uuid4())
                 if known:
                     TOKENS.add(token)
+                    USED_DEVICE_CODES.add(code)
+                lose = known and ARGS.lose_link_replies > 0
+                if lose:
+                    ARGS.lose_link_replies -= 1
+            if used:
+                # Storyteller answers a consumed code with expired_token.
+                return self.send_json(400, {"error": "expired_token"})
             if not known:
                 return self.send_json(400, {"error": "invalid_grant"})
+            if lose:
+                # Approved and used up, but the reply never reaches the reader.
+                log(f"linked a device with token {token}, dropping the reply")
+                self.close_connection = True
+                self.connection.shutdown(2)
+                return
             log(f"linked a device with token {token}")
             return self.send_json(200, {"access_token": token, "expires_in": 2592000, "token_type": "bearer"})
+        match = re.fullmatch(r"/mock/reimport/([0-9a-f-]{36})", url.path)
+        if match:
+            # As removing a book and importing it again: same file, new uuid,
+            # and the old uuid answers 404 from then on.
+            with STATE_LOCK:
+                book = BOOKS.pop(match.group(1), None)
+                if not book:
+                    return self.send_empty(404)
+                book["uuid"] = str(uuid.uuid4())
+                BOOKS[book["uuid"]] = book
+                for key in [k for k in PROGRESS if k[0] == match.group(1)]:
+                    del PROGRESS[key]
+            log(f"re-imported '{book['title']}' as {book['uuid']}")
+            return self.send_json(200, {"uuid": book["uuid"]})
         if url.path == "/mock/expire-tokens":
             with STATE_LOCK:
                 count = len(TOKENS)
@@ -291,6 +333,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             return self.send_json(200, {"id": "mock-user", "username": ARGS.user})
 
+        match = re.fullmatch(r"/opds/v1/(authors|collections|series)/?", url.path)
+        if match:
+            # Folder lists, as Storyteller's: navigation entries only, paged
+            # like the book feed.
+            if not self.require_auth(basic_challenge=True):
+                return
+            page = int((query.get("page") or ["1"])[0])
+            return self.send_folder_list(match.group(1), page)
         if url.path.rstrip("/") in ("/opds/v1", "/opds/v1/books"):
             if not self.require_auth(basic_challenge=True):
                 return
@@ -302,6 +352,39 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_opds(url.path.rstrip("/").endswith("/books"), page)
 
         self.send_empty(404)
+
+    def send_folder_list(self, kind, page):
+        now = iso_now()
+        if kind == "authors":
+            names = sorted({b["author"] for b in BOOKS.values()})
+        else:
+            names = [f"{kind.title()} {n}" for n in range(1, 4)]
+        next_link = ""
+        if ARGS.page_size:
+            start = (page - 1) * ARGS.page_size
+            if start + ARGS.page_size < len(names):
+                next_link = (f'  <link rel="next" href="/opds/v1/{kind}?page={page + 1}" '
+                             'type="application/atom+xml;profile=opds-catalog;kind=navigation"/>\n')
+            names = names[start:start + ARGS.page_size]
+        entries = "\n".join(f"""  <entry>
+    <title>{escape(name)}</title>
+    <id>urn:storyteller:{kind}:{n}</id>
+    <updated>{now}</updated>
+    <link rel="subsection" href="/opds/v1/books" type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+  </entry>""" for n, name in enumerate(names))
+        body = f"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog">
+  <id>urn:storyteller:{kind}</id>
+  <title>{kind.title()}</title>
+  <updated>{now}</updated>
+{next_link}{entries}
+</feed>"""
+        data = body.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/atom+xml;profile=opds-catalog;kind=navigation")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def send_opds(self, acquisition, page=1):
         now = iso_now()
@@ -364,6 +447,10 @@ def main():
     parser.add_argument("--password", default="secret")
     parser.add_argument("--seed", action="append", default=[],
                         help="'<file stem>=<progression>=<crengine xpath>': a position saved by another device")
+    parser.add_argument("--lose-link-replies", type=int, default=0,
+                        help="drop the reply to this many approved Link with code polls (the code is still used up)")
+    parser.add_argument("--pending-polls", type=int, default=0,
+                        help="answer each link code's first N polls with authorization_pending")
     parser.add_argument("--page-size", type=int, default=0, help="books per OPDS page (0: one page)")
     parser.add_argument("--fail-page", type=int, default=0,
                         help="answer 500 the first time this page of the book feed is requested")

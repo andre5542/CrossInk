@@ -43,7 +43,10 @@ struct DeviceLink {
   uint32_t intervalSeconds = 5;
   uint32_t expiresInSeconds = 900;
 };
-enum class LinkState : uint8_t { PENDING, LINKED, DENIED, EXPIRED, FAILED };
+// LOST: no usable answer arrived (a dropped connection, a proxy error, a cut
+// reply). The server may still have approved the code and used it up, so a
+// later EXPIRED can mean the token was lost on the way rather than a timeout.
+enum class LinkState : uint8_t { PENDING, LINKED, DENIED, EXPIRED, LOST, FAILED };
 
 Error startDeviceLink(DeviceLink& out);
 // One poll. LINKED stores the token (and the account name) in KOREADER_STORE.

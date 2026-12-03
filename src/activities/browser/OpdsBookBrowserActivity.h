@@ -77,7 +77,15 @@ class OpdsBookBrowserActivity final : public Activity {
   size_t entryCount = 0;
   bool hasPrevPageRow = false;
   bool hasNextPageRow = false;
-  std::vector<std::string> navigationHistory;
+  // Each parent feed with the row that was selected in it, so Back returns
+  // to the same place in the list.
+  struct HistoryEntry {
+    std::string path;
+    int selectorIndex;
+    int topIndex;
+  };
+  std::vector<HistoryEntry> navigationHistory;
+  void pushHistory();
   std::string currentPath;
   std::string searchTemplate;
   std::string searchBaseUrl;  // Final feed/descriptor URL; templates remain unencoded until expansion.

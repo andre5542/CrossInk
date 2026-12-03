@@ -1297,7 +1297,7 @@ void OpdsBookBrowserActivity::navigateToEntry(const OpdsEntry& entry, const bool
   }
   if (storytellerLibrary && entry.href == STORYTELLER_READING_HREF) {
     // Back returns to the menu, not to the intermediate status list.
-    navigationHistory.push_back(currentPath);
+    pushHistory();
     currentPath = server.url + "/statuses";
     autoEnterTitle = STORYTELLER_READING_STATUS;
     autoEnterHref.clear();
@@ -1312,7 +1312,7 @@ void OpdsBookBrowserActivity::navigateToEntry(const OpdsEntry& entry, const bool
     return;
   }
   // Pagination stays in the same catalog; Back should return to its parent.
-  if (!pageLink) navigationHistory.push_back(currentPath);
+  if (!pageLink) pushHistory();
   // Resolve to a full URL so sub-sub-navigation retains parent path context
   const std::string feedUrl = UrlUtils::buildUrl(server.url, currentPath);
   currentPath = UrlUtils::resolveReference(feedUrl, entry.href);
@@ -1321,15 +1321,25 @@ void OpdsBookBrowserActivity::navigateToEntry(const OpdsEntry& entry, const bool
   fetchFeed(currentPath);
 }
 
+void OpdsBookBrowserActivity::pushHistory() { navigationHistory.push_back({currentPath, selectorIndex, topIndex}); }
+
 void OpdsBookBrowserActivity::navigateBack() {
   catalogReleasedForDownload = false;
   if (navigationHistory.empty()) {
     onGoHome();
   } else {
-    currentPath = navigationHistory.back();
+    HistoryEntry parent = std::move(navigationHistory.back());
     navigationHistory.pop_back();
+    currentPath = std::move(parent.path);
     showLoadingBeforeFetch();
     fetchFeed(currentPath);
+    RenderLock lock;
+    if (state != BrowserState::BROWSING || entryCount == 0) return;
+    // The feed is fetched again, so a changed list only clamps the old row.
+    selectorIndex = std::clamp(parent.selectorIndex, 0, static_cast<int>(entryCount) - 1);
+    topIndex = scrollListBy(parent.topIndex, 0, visibleRows, static_cast<int>(entryCount));
+    topIndex = followListSelection(selectorIndex, topIndex, visibleRows, static_cast<int>(entryCount));
+    requestUpdate();
   }
 }
 
@@ -1676,6 +1686,11 @@ int OpdsBookBrowserActivity::preferredCopy(const size_t index) const {
 }
 
 void OpdsBookBrowserActivity::addDownloadAllRow() {
+  // Author, collection and series lists hold only folders; their later pages
+  // do too, so there is nothing to download from them.
+  bool hasBooks = false;
+  for (size_t i = 0; i < entryCount && !hasBooks; ++i) hasBooks = entries[i].type == OpdsEntryType::BOOK;
+  if (!hasBooks) return;
   size_t missing = 0;
   for (size_t i = 0; i < entryCount; ++i) {
     if (preferredCopy(i) != static_cast<int>(i)) continue;  // not a book, or another copy of one
@@ -2221,7 +2236,7 @@ void OpdsBookBrowserActivity::performSearch(const std::string& query) {
       searchBaseUrl.empty() ? UrlUtils::buildUrl(UrlUtils::ensureProtocol(server.url), currentPath) : searchBaseUrl;
   const std::string url = UrlUtils::resolveReference(feedUrl, expanded);
 
-  navigationHistory.push_back(currentPath);
+  pushHistory();
   currentPath = url;
 
   showLoadingBeforeFetch();

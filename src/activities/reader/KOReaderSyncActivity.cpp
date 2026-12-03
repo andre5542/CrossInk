@@ -99,6 +99,21 @@ void KOReaderSyncActivity::ensureEpubLoaded() {
   }
 }
 
+namespace {
+// The chapter a page belongs to, worked out as the reader's own header does:
+// several chapters can share one spine file, so the section's anchor map
+// (already on SD from reading) places the page. Without a cached layout the
+// lookup falls back to the first chapter in the file. Empty when the file has
+// no chapter.
+std::string chapterTitleAt(Epub& epub, GfxRenderer& renderer, const int spineIndex, const int page) {
+  if (spineIndex < 0 || spineIndex >= epub.getSpineItemsCount()) return "";
+  const auto renderMode = static_cast<EpubRenderMode>(EpubReaderActivity::loadBookRenderMode(epub));
+  const Section section(epub, spineIndex, renderer, sectionCacheSuffixForRenderMode(renderMode));
+  const int tocIndex = section.getTocIndexForPage(std::max(0, page));
+  return tocIndex >= 0 ? epub.getTocItem(tocIndex).title : "";
+}
+}  // namespace
+
 bool KOReaderSyncActivity::ensureLocalProgressLoaded() {
   if (!localProgressDeferred) return localProgress.valid;
 
@@ -128,8 +143,7 @@ bool KOReaderSyncActivity::ensureLocalProgressLoaded() {
                                                       ? PositionCoordinateSpace::SourceDocument
                                                       : PositionCoordinateSpace::CurrentDocument;
   localProgress = ProgressMapper::toKOReader(epub, localPos, coordinateSpace);
-  const int tocIdx = epub->getTocIndexForSpineIndex(currentSpineIndex);
-  localChapterName = tocIdx >= 0 ? epub->getTocItem(tocIdx).title : "";
+  localChapterName = chapterTitleAt(*epub, renderer, currentSpineIndex, currentPage);
   localProgressDeferred = false;
   return localProgress.valid;
 }
@@ -536,9 +550,16 @@ bool KOReaderSyncActivity::sameReadingProgress(float reader, float server) {
   return std::fabs(reader - server) <= 0.001f;  // 0.1 percentage points
 }
 
+void KOReaderSyncActivity::prepareRemoteChapterName() {
+  // Reads the section's anchor map from SD, so it runs here rather than on
+  // every render of the comparison screen.
+  remoteChapterName = epub ? chapterTitleAt(*epub, renderer, remotePosition.spineIndex, remotePosition.pageNumber) : "";
+}
+
 void KOReaderSyncActivity::finishComparison(const KOReaderSyncClient::Error result) {
   if (!folderSync && localPositionUnavailable && result == KOReaderSyncClient::OK && remotePosition.valid) {
     // Recovery is explicitly download-only, even when smart sync is enabled.
+    prepareRemoteChapterName();
     RenderLock lock(*this);
     state = SHOWING_RESULT;
     selectedOption = 0;
@@ -585,6 +606,7 @@ void KOReaderSyncActivity::finishComparison(const KOReaderSyncClient::Error resu
     deferChoice();
     return;
   }
+  prepareRemoteChapterName();
   {
     RenderLock lock(*this);
     state = SHOWING_RESULT;
@@ -1025,11 +1047,11 @@ void KOReaderSyncActivity::render(RenderLock&&) {
                                             EpdFontFamily::BOLD, 4) +
            metrics.verticalSpacing;
 
-    // Remote chapter name requires Epub (loaded lazily in performSync before this state).
-    const int remoteTocIndex = epub->getTocIndexForSpineIndex(remotePosition.spineIndex);
+    // Worked out with the local one before this state, the same way.
     const std::string remoteChapter =
-        (remoteTocIndex >= 0) ? epub->getTocItem(remoteTocIndex).title
-                              : (std::string(tr(STR_SECTION_PREFIX)) + std::to_string(remotePosition.spineIndex + 1));
+        !remoteChapterName.empty()
+            ? remoteChapterName
+            : (std::string(tr(STR_SECTION_PREFIX)) + std::to_string(remotePosition.spineIndex + 1));
     // Local chapter name was pre-computed before Epub was released.
     const std::string localChapter =
         !localChapterName.empty() ? localChapterName

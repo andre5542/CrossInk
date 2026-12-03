@@ -124,8 +124,31 @@ void KOReaderAuthActivity::pollLink() {
   const auto linkState = StorytellerSync::pollDeviceLink(*link, error);
   lastPollMs = millis();
   if (linkState == StorytellerSync::LinkState::PENDING) return;
-  if (linkState == StorytellerSync::LinkState::FAILED && error == KOReaderSyncClient::NETWORK_ERROR) {
-    LOG_INF("KOAuth", "Link poll failed; retrying");  // a dropped request is not a refusal
+  if (linkState == StorytellerSync::LinkState::LOST) {
+    // A dropped request is not a refusal, but it may have carried the approval.
+    LOG_INF("KOAuth", "Link poll got no usable reply; retrying");
+    replyMaybeLost = true;
+    return;
+  }
+  if (linkState == StorytellerSync::LinkState::EXPIRED && replyMaybeLost &&
+      millis() - linkStartedMs < link->expiresInSeconds * 1000UL) {
+    // The code was used up before its time ran out, right after a lost reply:
+    // the approval went through but the token never arrived. A code works only
+    // once, so ask for a new one instead of calling this one expired.
+    if (!relinkedAfterLostReply) {
+      LOG_INF("KOAuth", "Approval reply was lost; requesting a new code");
+      relinkedAfterLostReply = true;
+      replyMaybeLost = false;
+      startLink();
+      return;
+    }
+    LOG_ERR("KOAuth", "Approval reply was lost again");
+    {
+      RenderLock lock(*this);
+      state = FAILED;
+      errorMessage = tr(STR_LINK_REPLY_LOST);
+    }
+    requestUpdate();
     return;
   }
   {
@@ -168,6 +191,11 @@ void KOReaderAuthActivity::renderLinkCode(int top) {
   const int line = renderer.getLineHeight(UI_10_FONT_ID);
   const int gap = metrics.verticalSpacing > 0 ? metrics.verticalSpacing : 8;
   int y = top;
+  if (relinkedAfterLostReply) {
+    y += UITheme::drawCenteredWrappedText(renderer, area, UI_10_FONT_ID, y, tr(STR_LINK_REPLY_LOST_NEW_CODE), 2, true,
+                                          EpdFontFamily::BOLD, 4) +
+         gap;
+  }
   y += UITheme::drawCenteredWrappedText(renderer, area, UI_10_FONT_ID, y, tr(STR_LINK_OPEN_URL), 3, true,
                                         EpdFontFamily::REGULAR, 4);
   y += UITheme::drawCenteredWrappedText(renderer, area, UI_10_FONT_ID, y, link->verificationUri.c_str(), 2, true,

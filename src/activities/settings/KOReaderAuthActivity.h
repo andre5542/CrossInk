@@ -43,6 +43,11 @@ class KOReaderAuthActivity final : public Activity {
   std::unique_ptr<StorytellerSync::DeviceLink> link;
   unsigned long linkStartedMs = 0;
   unsigned long lastPollMs = 0;
+  // A poll got no usable reply, so the server may have approved the code and
+  // used it up without the token reaching the reader.
+  bool replyMaybeLost = false;
+  // A new code was requested after a lost approval; shown above the code.
+  bool relinkedAfterLostReply = false;
 
   void onWifiSelectionComplete(bool success);
   void performAuthentication();
