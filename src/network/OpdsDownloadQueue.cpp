@@ -71,23 +71,23 @@ bool OpdsDownloadQueue::append(const std::string& url, const std::string& path, 
   return true;
 }
 
-bool OpdsDownloadQueue::readPosition(size_t& offset, uint16_t& done, uint16_t& failed) {
+bool OpdsDownloadQueue::readPosition(size_t& offset, uint16_t& doneCount, uint16_t& failedCount) {
   offset = 0;
-  done = failed = 0;
+  doneCount = failedCount = 0;
   char text[48] = {};
   if (!Storage.exists(POSITION_PATH)) return true;
   if (Storage.readFileToBuffer(POSITION_PATH, text, sizeof(text)) == 0) return false;
   unsigned long o = 0, d = 0, f = 0;
   if (std::sscanf(text, "%lu %lu %lu", &o, &d, &f) != 3) return false;
   offset = o;
-  done = static_cast<uint16_t>(d);
-  failed = static_cast<uint16_t>(f);
+  doneCount = static_cast<uint16_t>(d);
+  failedCount = static_cast<uint16_t>(f);
   return true;
 }
 
-bool OpdsDownloadQueue::writePosition(const size_t offset, const uint16_t done, const uint16_t failed) {
+bool OpdsDownloadQueue::writePosition(const size_t offset, const uint16_t doneCount, const uint16_t failedCount) {
   char text[48];
-  snprintf(text, sizeof(text), "%lu %u %u\n", static_cast<unsigned long>(offset), done, failed);
+  snprintf(text, sizeof(text), "%lu %u %u\n", static_cast<unsigned long>(offset), doneCount, failedCount);
   HalFile file;
   if (!Storage.openFileForWrite(TAG, POSITION_PATH, file)) return false;
   const size_t length = std::strlen(text);
@@ -134,8 +134,8 @@ size_t OpdsDownloadQueue::remaining() {
   const int32_t known = remaining_.load();
   if (known >= 0) return static_cast<size_t>(known);
   size_t offset;
-  uint16_t done, failed;
-  if (!Storage.exists(QUEUE_PATH) || !readPosition(offset, done, failed)) return 0;
+  uint16_t doneCount, failedCount;
+  if (!Storage.exists(QUEUE_PATH) || !readPosition(offset, doneCount, failedCount)) return 0;
   HalFile file;
   if (!Storage.openFileForRead(TAG, QUEUE_PATH, file)) return 0;
   size_t lines = 0;
@@ -164,8 +164,8 @@ void OpdsDownloadQueue::forEachQueued(void (*visit)(const char* url, size_t urlL
                                                     size_t pathLength, void* context),
                                       void* context) {
   size_t offset;
-  uint16_t done, failed;
-  if (!Storage.exists(QUEUE_PATH) || !readPosition(offset, done, failed)) return;
+  uint16_t doneCount, failedCount;
+  if (!Storage.exists(QUEUE_PATH) || !readPosition(offset, doneCount, failedCount)) return;
   const auto line = makeUniqueNoThrow<char[]>(LINE_CAP);
   if (!line) {
     LOG_ERR(TAG, "Cannot allocate %u bytes to read the queue", static_cast<unsigned>(LINE_CAP));
@@ -295,16 +295,16 @@ void OpdsDownloadQueue::run() {
     return;
   }
   size_t offset;
-  uint16_t done, failed;
-  if (!readPosition(offset, done, failed)) {
+  uint16_t doneCount, failedCount;
+  if (!readPosition(offset, doneCount, failedCount)) {
     LOG_ERR(TAG, "Unreadable queue position; starting over");
-    offset = done = failed = 0;
+    offset = doneCount = failedCount = 0;
   }
-  done_.store(done);
-  failed_.store(failed);
-  total_.store(static_cast<uint16_t>(done + failed + remaining()));
-  LOG_INF(TAG, "Downloading %u books (%u done before)", static_cast<unsigned>(total_.load() - done - failed),
-          static_cast<unsigned>(done + failed));
+  done_.store(doneCount);
+  failed_.store(failedCount);
+  total_.store(static_cast<uint16_t>(doneCount + failedCount + remaining()));
+  LOG_INF(TAG, "Downloading %u books (%u done before)", static_cast<unsigned>(total_.load() - doneCount - failedCount),
+          static_cast<unsigned>(doneCount + failedCount));
 
   const std::string origin = UrlUtils::ensureProtocol(server_.url);
   bool reachedEnd = false;
@@ -373,27 +373,27 @@ void OpdsDownloadQueue::run() {
       if (!clearBookCachePreservingUserState(resolvedPath, true)) {
         LOG_ERR(TAG, "Saved %s, but its cache could not be refreshed", resolvedPath.c_str());
       }
-      ++done;
+      ++doneCount;
     } else if (result == HttpDownloader::FILE_EXISTS) {
       // Already on the card but not in the sync map (copied over, or from
       // before the map existed): keep it, and map it so it counts as downloaded.
       StorytellerSync::rememberDownload(url, path);
-      ++done;
+      ++doneCount;
     } else {
       LOG_ERR(TAG, "Download failed (%d): %s", static_cast<int>(result), title);
       appendLine(FAILED_PATH, url, path, title);
-      ++failed;
+      ++failedCount;
       if (result == HttpDownloader::INSUFFICIENT_SPACE) {
         stopRequested_.store(true);
       }
     }
     offset = next;
     if (remaining_.load() > 0) remaining_.fetch_sub(1);
-    if (!writePosition(offset, done, failed)) LOG_ERR(TAG, "Cannot save the queue position");
-    done_.store(done);
-    failed_.store(failed);
+    if (!writePosition(offset, doneCount, failedCount)) LOG_ERR(TAG, "Cannot save the queue position");
+    done_.store(doneCount);
+    failed_.store(failedCount);
     generation_.fetch_add(1);
   }
   if (reachedEnd) finishRun();
-  LOG_INF(TAG, "Download run %s: %u done, %u failed", reachedEnd ? "finished" : "paused", done, failed);
+  LOG_INF(TAG, "Download run %s: %u done, %u failed", reachedEnd ? "finished" : "paused", doneCount, failedCount);
 }
