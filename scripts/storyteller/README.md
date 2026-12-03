@@ -7,8 +7,12 @@ is a small stand-in server. The scripts here target a real Storyteller.
 The stand-in server also covers Link with code (approved at once), paging
 (`--page-size N`, `--virtual N` extra books for long catalogs), a page that
 fails once (`--fail-page N`), two books with one title and author (a file
-named `Title - Author~2.epub`), and an expired link
-(`curl -X POST http://127.0.0.1:8001/mock/expire-tokens`).
+named `Title - Author~2.epub`), an expired link
+(`curl -X POST http://127.0.0.1:8001/mock/expire-tokens`), a re-imported book
+that gets a new id (`curl -X POST http://127.0.0.1:8001/mock/reimport/<uuid>`),
+a link approval whose reply is lost (`--lose-link-replies N`, with
+`--pending-polls N` to keep each code waiting first), and Authors, Collections
+and Series lists (paged with `--page-size`).
 
 | File | Use |
 | --- | --- |
