@@ -1479,6 +1479,10 @@ void SettingsActivity::toggleCurrentSetting() {
     // Toggle the boolean value using the member pointer
     const bool currentValue = SETTINGS.*(setting.valuePtr);
     SETTINGS.*(setting.valuePtr) = !currentValue;
+    if (setting.valuePtr == &CrossPointSettings::otaUpdatesEnabled) {
+      // System's "Check for Updates" row only exists while online updates are on.
+      systemSettings = buildSystemSettingsParentList({});
+    }
   } else if (setting.type == SettingType::ENUM && setting.valuePtr != nullptr) {
     const uint8_t currentValue = SETTINGS.*(setting.valuePtr);
     const uint8_t currentIndex = enumDisplayIndexForRawValue(setting, currentValue);
@@ -1622,6 +1626,10 @@ void SettingsActivity::toggleCurrentSetting() {
         startActivityForResult(std::make_unique<ClearCacheActivity>(renderer, mappedInput), resultHandler);
         break;
       case SettingAction::CheckForUpdates:
+        if (!SETTINGS.otaUpdatesEnabled) {
+          LOG_INF("SET", "Online updates are disabled; ignoring update check");
+          break;
+        }
         silentRestartToNetwork(NetworkBootTarget::OTA);
         break;
       case SettingAction::SdFirmwareUpdate:

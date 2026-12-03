@@ -305,6 +305,8 @@ void forEachBaseSetting(SettingVisitor visitor, void* context) {
                         "wifiTransmitPower", StrId::STR_CAT_SYSTEM)
           .withEnumRawValues(std::vector<uint8_t>(std::begin(WifiTransmitPower::TRANSMIT_POWER_LEVELS),
                                                   std::end(WifiTransmitPower::TRANSMIT_POWER_LEVELS))));
+  add(SettingInfo::Toggle(StrId::STR_ONLINE_UPDATES, &CrossPointSettings::otaUpdatesEnabled, "otaUpdatesEnabled",
+                          StrId::STR_CAT_SYSTEM));
   add(SettingInfo::String(StrId::STR_DEVICE_NAME, SETTINGS.deviceName, sizeof(SETTINGS.deviceName), "deviceName",
                           StrId::STR_CAT_SYSTEM));
   add(SettingInfo::Value(

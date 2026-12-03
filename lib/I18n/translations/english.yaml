@@ -257,6 +257,7 @@ STR_RESET_ALL_TIME_STATS_CONFIRM: "Clear this reader's all-time stats? Backups a
 STR_REFRESH_FREQ: "Refresh Frequency"
 STR_SYNC_SERVER: "Sync Server"
 STR_CHECK_UPDATES: "Check for Updates"
+STR_ONLINE_UPDATES: "Online Updates"
 STR_LANGUAGE: "Language"
 STR_KEYBOARD_LAYOUTS: "Keyboard Layouts"
 STR_CLEAR_READING_CACHE: "Clear Reading Cache"

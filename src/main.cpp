@@ -1794,6 +1794,10 @@ void setup() {
     bool launched = false;
     switch (static_cast<NetworkBootTarget>(snapshotTarget)) {
       case NetworkBootTarget::OTA: {
+        if (!SETTINGS.otaUpdatesEnabled) {
+          LOG_INF("MAIN", "Online updates are disabled; skipping OTA boot target");
+          break;
+        }
         auto otaActivity = makeUniqueNoThrow<OtaUpdateActivity>(renderer, mappedInputManager);
         if (otaActivity) {
           activityManager.replaceActivity(std::move(otaActivity));
