@@ -2075,9 +2075,10 @@ void OpdsBookBrowserActivity::pumpCovers() {
   int target = -1;
   {
     RenderLock lock;  // render() reads the slots through provideRow()
-    for (auto& entry : coverEntry) {
-      if (entry >= 0 && (entry < first || entry >= last)) entry = -1;
-    }
+    // Release the slots of rows that scrolled out of view.
+    std::replace_if(
+        coverEntry.begin(), coverEntry.end(),
+        [first, last](const int16_t entry) { return entry >= 0 && (entry < first || entry >= last); }, -1);
     for (int i = first; i < last && target < 0; ++i) {
       const auto& entry = entries[i];
       if (entry.type != OpdsEntryType::BOOK || entry.thumbnailHref.empty() || coverFailed.test(i)) continue;
@@ -2131,7 +2132,7 @@ void OpdsBookBrowserActivity::pumpCovers() {
   uint16_t height = 0;
   // The slot is unreferenced (-1) until published below, so it can be filled
   // without the render lock.
-  uint8_t* pixels = coverPixels.get() + slot * COVER_BYTES;
+  uint8_t* pixels = &coverPixels[slot * COVER_BYTES];
   ok = ok && OpdsCoverCache::loadBw1(path, pixels, COVER_BYTES, width, height);
   {
     RenderLock lock;

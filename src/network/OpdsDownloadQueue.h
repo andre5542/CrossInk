@@ -97,8 +97,8 @@ class OpdsDownloadQueue {
   void unlockNetwork();
   static void taskEntry(void* context);
   void run();
-  bool readPosition(size_t& offset, uint16_t& done, uint16_t& failed);
-  bool writePosition(size_t offset, uint16_t done, uint16_t failed);
+  bool readPosition(size_t& offset, uint16_t& doneCount, uint16_t& failedCount);
+  bool writePosition(size_t offset, uint16_t doneCount, uint16_t failedCount);
   // Reads the line at `offset`; false at the end of the queue.
   bool readLine(size_t& offset, char* line, size_t capacity, size_t& length);
   void finishRun();

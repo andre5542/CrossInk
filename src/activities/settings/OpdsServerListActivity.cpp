@@ -6,6 +6,7 @@
 #include <Memory.h>
 #include <strings.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -56,11 +57,11 @@ std::string_view urlKey(std::string_view url) {
 
 bool presetAdded(const OpdsPreset& preset) {
   const std::string_view key = urlKey(preset.url);
-  for (const auto& server : OPDS_STORE.getServers()) {
+  const auto& servers = OPDS_STORE.getServers();
+  return std::any_of(servers.begin(), servers.end(), [key](const auto& server) {
     const std::string_view other = urlKey(server.url);
-    if (other.size() == key.size() && strncasecmp(other.data(), key.data(), key.size()) == 0) return true;
-  }
-  return false;
+    return other.size() == key.size() && strncasecmp(other.data(), key.data(), key.size()) == 0;
+  });
 }
 }  // namespace
 
