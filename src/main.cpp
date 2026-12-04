@@ -521,16 +521,19 @@ static uint32_t encodeKOReaderSyncOrientation(const uint8_t orientation) {
   return orientation < CrossPointSettings::ORIENTATION_COUNT ? static_cast<uint32_t>(orientation) + 1 : 0;
 }
 
-static uint8_t decodeKOReaderSyncOrientation(const uint32_t payload) {
+static uint8_t decodeKOReaderSyncOrientation(uint32_t payload) {
+  payload &= 0xFF;  // the automatic-sync mode rides in the next byte
   return payload > 0 && payload <= CrossPointSettings::ORIENTATION_COUNT ? static_cast<uint8_t>(payload - 1)
                                                                          : CrossPointSettings::ORIENTATION_COUNT;
 }
+
+static uint8_t decodeKOReaderSyncAutoMode(const uint32_t payload) { return static_cast<uint8_t>((payload >> 8) & 0x3); }
 
 bool isGlobalPowerButtonAction(const CrossPointSettings::SHORT_PWRBTN action) {
   return isPowerButtonActionAvailableOutsideReader(action);
 }
 
-bool startGlobalSyncProgress(const bool networkBootReady, const uint8_t readerOrientation) {
+bool startGlobalSyncProgress(const bool networkBootReady, const uint8_t readerOrientation, const uint8_t autoMode) {
   if (activityManager.hasActivityNamed(KOReaderSyncActivity::NAME)) {
     LOG_DBG("MAIN", "Ignoring KOReader sync shortcut while sync is already active");
     return true;
@@ -551,7 +554,8 @@ bool startGlobalSyncProgress(const bool networkBootReady, const uint8_t readerOr
   }
 
   if (!networkBootReady) {
-    return silentRestartToNetwork(NetworkBootTarget::KOREADER_SYNC, encodeKOReaderSyncOrientation(readerOrientation));
+    return silentRestartToNetwork(NetworkBootTarget::KOREADER_SYNC,
+                                  encodeKOReaderSyncOrientation(readerOrientation) | (uint32_t{autoMode} << 8));
   }
 
   const DocumentMatchMethod matchMethod = KOREADER_STORE.getMatchMethod();
@@ -561,6 +565,7 @@ bool startGlobalSyncProgress(const bool networkBootReady, const uint8_t readerOr
     LOG_ERR("MAIN", "OOM: KOReader sync activity (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
     return false;
   }
+  syncActivity->setAutoMode(static_cast<KOReaderSyncActivity::AutoSyncMode>(autoMode));
   activityManager.replaceActivity(std::move(syncActivity));
   return true;
 }
@@ -1794,6 +1799,10 @@ void setup() {
     bool launched = false;
     switch (static_cast<NetworkBootTarget>(snapshotTarget)) {
       case NetworkBootTarget::OTA: {
+        if (!SETTINGS.otaUpdatesEnabled) {
+          LOG_INF("MAIN", "Online updates are disabled; skipping OTA boot target");
+          break;
+        }
         auto otaActivity = makeUniqueNoThrow<OtaUpdateActivity>(renderer, mappedInputManager);
         if (otaActivity) {
           activityManager.replaceActivity(std::move(otaActivity));
@@ -1811,11 +1820,13 @@ void setup() {
         launched = activityManager.goToPlugins(true);
         break;
       case NetworkBootTarget::KOREADER_SYNC:
-        launched = startGlobalSyncProgress(true, decodeKOReaderSyncOrientation(snapshotPayload));
+        launched = startGlobalSyncProgress(true, decodeKOReaderSyncOrientation(snapshotPayload),
+                                           decodeKOReaderSyncAutoMode(snapshotPayload));
         break;
       case NetworkBootTarget::KOREADER_AUTH: {
-        const auto mode =
-            snapshotPayload == 1 ? KOReaderAuthActivity::Mode::SIGN_UP : KOReaderAuthActivity::Mode::AUTHENTICATE;
+        const auto mode = snapshotPayload == 1   ? KOReaderAuthActivity::Mode::SIGN_UP
+                          : snapshotPayload == 2 ? KOReaderAuthActivity::Mode::LINK
+                                                 : KOReaderAuthActivity::Mode::AUTHENTICATE;
         auto authActivity = makeUniqueNoThrow<KOReaderAuthActivity>(renderer, mappedInputManager, mode);
         if (authActivity) {
           activityManager.replaceActivity(std::move(authActivity));

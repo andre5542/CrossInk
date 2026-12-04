@@ -6,6 +6,7 @@
 
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <memory>
 #include <string>
 #include <utility>
@@ -15,6 +16,7 @@
 #include "activities/Activity.h"
 #include "activities/ScreenTransitionRefresh.h"
 #include "network/HttpDownloader.h"
+#include "network/OpdsAuthHeaders.h"
 #include "network/OpdsCatalogClient.h"
 #include "util/ButtonNavigator.h"
 
@@ -35,7 +37,10 @@ class OpdsBookBrowserActivity final : public Activity {
     SEARCH_INPUT
   };
 
-  explicit OpdsBookBrowserActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, OpdsServer server);
+  // `storytellerLibrary` opens on a Storyteller menu (Search, Currently Reading,
+  // Recently Added, ...) over Storyteller's OPDS catalog instead of its root.
+  explicit OpdsBookBrowserActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, OpdsServer server,
+                                   bool storytellerLibrary = false);
 
   void onEnter() override;
   void onExit() override;
@@ -72,7 +77,15 @@ class OpdsBookBrowserActivity final : public Activity {
   size_t entryCount = 0;
   bool hasPrevPageRow = false;
   bool hasNextPageRow = false;
-  std::vector<std::string> navigationHistory;
+  // Each parent feed with the row that was selected in it, so Back returns
+  // to the same place in the list.
+  struct HistoryEntry {
+    std::string path;
+    int selectorIndex;
+    int topIndex;
+  };
+  std::vector<HistoryEntry> navigationHistory;
+  void pushHistory();
   std::string currentPath;
   std::string searchTemplate;
   std::string searchBaseUrl;  // Final feed/descriptor URL; templates remain unencoded until expansion.
@@ -83,7 +96,90 @@ class OpdsBookBrowserActivity final : public Activity {
   size_t downloadTotal = 0;
 
   OpdsCatalogClient catalogClient;
-  OpdsServer server;  // Copied at construction — safe even if the store changes during browsing
+  OpdsServer server;            // Copied at construction — safe even if the store changes during browsing
+  OpdsAuthHeaders authHeaders;  // bearer token header when the server has one
+  const bool storytellerLibrary;
+  // Storyteller's "Reading" status has a per-server id: Currently Reading
+  // fetches the status list, then opens the entry with this title.
+  std::string autoEnterTitle;
+  std::string autoEnterHref;
+  // Rows whose book is already on the SD card (Storyteller library only).
+  std::bitset<OPDS_BROWSER_ENTRY_CAPACITY> downloaded;
+  // Storyteller books already downloaded, as sorted FNV-1a keys of
+  // "uuid\tformat" from the sync map (4 bytes a book, read incrementally from
+  // mapOffset). Checking the card instead would cost one directory scan per
+  // row, which on FAT grows with every book in the download folder.
+  std::vector<uint32_t> mappedBooks;
+  // Which book each downloaded file name belongs to (the newest map line wins),
+  // sorted by name key: 8 bytes a book. Two books can share a title and author,
+  // and so a file name; the second one is saved under a name of its own.
+  struct NameOwner {
+    uint32_t name;
+    uint32_t book;
+    bool operator<(const NameOwner& other) const { return name < other.name; }
+  };
+  std::vector<NameOwner> mappedNames;
+  // Download all only, read once per run and freed at the end: the books
+  // already in the queue (so a second Download all, or one during downloads,
+  // does not queue them again), the paths they take (so a different book with
+  // the same file name gets its own name instead of being skipped or
+  // overwriting it), and the EPUB names in the top folder (books copied there
+  // by hand, or saved before the letter folders), all as sorted key hashes.
+  std::vector<uint32_t> queuedBooks;
+  std::vector<NameOwner> queuedPaths;
+  std::vector<uint32_t> topFolderNames;
+  size_t mapOffset = 0;
+  bool mapIndexOk = true;  // false after an allocation failure: use file lookups
+  void refreshMappedBooks();
+  bool isMappedBook(const OpdsEntry& entry) const;
+  bool isMappedBook(const char* uuid, const char* format) const;
+  // Records a mapping made during Download all, before the map is read again.
+  void noteMappedBook(uint32_t book, uint32_t name);
+  // True when the sync map gives `fileName` to a book other than `book`.
+  bool nameTakenByAnotherBook(const OpdsEntry& book, const std::string& path) const;
+  // Where `book` is saved: destinationPath(), with the book's id added to the
+  // file name when another book already has that name.
+  bool bookPath(const OpdsEntry& book, std::string& path) const;
+  void readTopFolderNames();
+  bool linkedAccount() const { return storytellerLibrary && !server.bearerToken.empty(); }
+  // Rows waiting in the background download queue (Storyteller library only).
+  std::bitset<OPDS_BROWSER_ENTRY_CAPACITY> queued;
+  // Last queue progress shown; loop() refreshes badges when it changes.
+  uint32_t shownQueueGeneration = 0;
+  bool shownQueueRunning = false;
+  bool linkExpiredShown = false;  // the queue stopped on an expired link, already said
+  // Badge refreshes while the queue runs: each is a full-list e-ink update,
+  // so at most this often, and not while the buttons are in use.
+  static constexpr unsigned long QUEUE_REFRESH_MS = 8000;
+  static constexpr unsigned long INPUT_IDLE_MS = 1500;
+  unsigned long queueRefreshedMs = 0;
+  unsigned long lastInputMs = 0;
+  std::array<char, 48> headerTitle{};
+#if CROSSINK_OPDS_COVERS
+  // Covers for the visible book rows: a slot per visible row, filled one per
+  // loop() pass from the SD cache or the server. ~10 KB while browsing.
+  static constexpr size_t COVER_SLOTS = 16;
+  static constexpr size_t COVER_BYTES = 7 * 80;  // up to 56x80 px, 1 bit each
+  std::unique_ptr<uint8_t[]> coverPixels;
+  std::array<int16_t, COVER_SLOTS> coverEntry{};
+  std::array<freeink::ui::BitmapRef, COVER_SLOTS> coverRefs{};
+  std::bitset<OPDS_BROWSER_ENTRY_CAPACITY> coverFailed;
+  int16_t coverSize = 0;  // square icon box per row, set by the layout
+  bool listHasBooks = false;
+  bool coversDirty = false;
+  unsigned long coversPaintedMs = 0;
+  // Network fetches wait until the buttons have been idle this long, so
+  // scrolling stays responsive; covers already on the card load at once.
+  static constexpr unsigned long COVER_FETCH_IDLE_MS = 1500;
+  // Off for the rest of this visit once the server sends covers this build
+  // cannot decode, or after COVER_MAX_FAILURES failures in a row.
+  bool coversOff = false;
+  uint8_t coverFailures = 0;
+  static constexpr uint8_t COVER_MAX_FAILURES = 3;
+  bool coversEnabled() const { return storytellerLibrary && listHasBooks && !coversOff; }
+  void resetCovers();
+  void pumpCovers();
+#endif
 
   freeink::ui::GfxRendererTarget uiTarget;  // must precede `app`: the app holds a reference to it
   UiApp app;
@@ -135,6 +231,23 @@ class OpdsBookBrowserActivity final : public Activity {
   void navigateBack();
   bool loadPublication(OpdsEntry& book, const std::string& url);
   void openPublication(OpdsEntry& book);
+  bool destinationPath(const OpdsEntry& book, std::string& path) const;
+  bool legacyStorytellerPath(const OpdsEntry& book, std::string& path) const;
+  static constexpr const char* STORYTELLER_FOLDER = "/Storyteller";
+  void buildStorytellerMenu();
+  void markDownloadedEntries();
+  void addDownloadAllRow();
+  // Index of the copy Download all takes for the book at `index` (the plain
+  // ebook when Storyteller lists both formats), or -1 to skip the row.
+  int preferredCopy(size_t index) const;
+  void startDownloadAll();
+  // `chosen`: the reader picked this copy, so a read-aloud EPUB is queued even
+  // when the plain ebook is already on the card (Download all skips it).
+  bool queueBook(const OpdsEntry& book, const std::string& feedUrl, bool chosen = false);
+  void startQueue();
+  void pollQueue();
+  const char* headerText();
+  void offerToOpen(const std::string& path, const std::string& title);
   void requestDownload(const OpdsEntry& book);
   void confirmDownload(DownloadRequest request, const std::string& destination);
   void downloadBook(DownloadRequest request, const std::string& approvedPath = "");

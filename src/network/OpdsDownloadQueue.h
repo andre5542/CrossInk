@@ -1,0 +1,123 @@
+#pragma once
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+#include "OpdsServerStore.h"
+#include "network/OpdsAuthHeaders.h"
+
+/**
+ * A download queue on the SD card, worked through by a background task.
+ *
+ * The OPDS browser appends books (Download all walks every page of a feed),
+ * then start() downloads them one at a time while the browser stays usable.
+ * Progress is kept on the card after each book, so leaving the screen or a
+ * reboot only interrupts the book in flight; the queue resumes next time.
+ *
+ * Queue: /.crosspoint/download_queue.tsv, one "url \t path \t title" line per
+ * book. Position: download_queue.pos, "byteOffset done failed". Books that fail
+ * go to download_queue_failed.tsv, which becomes the queue again when the run
+ * ends, so Resume retries them.
+ *
+ * Concurrency: one worker, one download at a time, and FilePublication
+ * recovery must not run while it works (it would treat the in-flight staged
+ * file as interrupted). wolfSSL is built SINGLE_THREADED, so for an https
+ * server the worker holds networkLock() around each download, and catalog
+ * requests take it too. Plain-HTTP servers browse and download in parallel.
+ */
+class OpdsDownloadQueue {
+ public:
+  static OpdsDownloadQueue& instance();
+
+  // --- Queue file (main task) ---
+  bool append(const std::string& url, const std::string& path, const std::string& title);
+  // Books not yet attempted (0 when there is no queue).
+  size_t remaining();
+  // Calls `visit` with the URL and path of every book still waiting, in one pass.
+  void forEachQueued(void (*visit)(const char* url, size_t urlLength, const char* path, size_t pathLength,
+                                   void* context),
+                     void* context);
+  void discard();
+
+  // --- Worker ---
+  // Copies the server's URL and credentials for the run. False when already
+  // running, the queue is empty, or the task could not be created.
+  bool start(const OpdsServer& server);
+  void requestStop() { stopRequested_.store(true); }
+  // Requests a stop and waits for the book in flight to unwind (cancelled
+  // between chunks). Returns false on timeout.
+  bool stop(uint32_t timeoutMs);
+  bool running() const { return running_.load(); }
+  // The last run stopped because the server rejected the linked Storyteller
+  // token (a link lasts 30 days). The book in flight stays queued.
+  bool authRejected() const { return authRejected_.load(); }
+
+  // Counters for the current run; read from any task.
+  uint16_t done() const { return done_.load(); }
+  uint16_t failed() const { return failed_.load(); }
+  uint16_t total() const { return total_.load(); }
+  // Bumped after every finished book so the UI can refresh its badges.
+  uint32_t generation() const { return generation_.load(); }
+  uint32_t bytesDone() const { return bytesDone_.load(); }
+  uint32_t bytesTotal() const { return bytesTotal_.load(); }
+
+  // Serializes TLS use between the worker and catalog requests. A no-op for
+  // plain-HTTP servers and while the worker is idle; releases only what it took.
+  class NetworkGuard {
+   public:
+    NetworkGuard() : taken_(instance().lockNetwork()) {}
+    // Does not wait: busy() is true when the worker holds the network, so
+    // optional work (covers) can try again later instead of stalling the UI
+    // for a whole book download.
+    struct NoWait {};
+    explicit NetworkGuard(NoWait) : taken_(instance().tryLockNetwork(busy_)) {}
+    bool busy() const { return busy_; }
+    ~NetworkGuard() {
+      if (taken_) instance().unlockNetwork();
+    }
+    NetworkGuard(const NetworkGuard&) = delete;
+    NetworkGuard& operator=(const NetworkGuard&) = delete;
+
+   private:
+    bool busy_ = false;
+    bool taken_;
+  };
+
+ private:
+  OpdsDownloadQueue() = default;
+
+  bool lockNetwork();
+  bool tryLockNetwork(bool& busy);
+  void unlockNetwork();
+  static void taskEntry(void* context);
+  void run();
+  bool readPosition(size_t& offset, uint16_t& doneCount, uint16_t& failedCount);
+  bool writePosition(size_t offset, uint16_t doneCount, uint16_t failedCount);
+  // Reads the line at `offset`; false at the end of the queue.
+  bool readLine(size_t& offset, char* line, size_t capacity, size_t& length);
+  void finishRun();
+
+  OpdsServer server_;
+  OpdsAuthHeaders authHeaders_;
+  bool tls_ = false;
+  SemaphoreHandle_t netMutex_ = nullptr;
+  TaskHandle_t task_ = nullptr;
+  std::atomic<bool> running_{false};
+  std::atomic<bool> stopRequested_{false};
+  std::atomic<bool> authRejected_{false};
+  std::atomic<uint16_t> done_{0};
+  std::atomic<uint16_t> failed_{0};
+  std::atomic<uint16_t> total_{0};
+  std::atomic<uint32_t> generation_{0};
+  std::atomic<uint32_t> bytesDone_{0};
+  std::atomic<uint32_t> bytesTotal_{0};
+  // Books not yet attempted, or -1 until counted: counting reads the whole
+  // queue, which the menu and badges would otherwise do on every refresh.
+  std::atomic<int32_t> remaining_{-1};
+};

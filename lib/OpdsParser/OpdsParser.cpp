@@ -267,6 +267,15 @@ void XMLCALL OpdsParser::startElement(void* userData, const XML_Char* name, cons
       }
 
       if (self->inEntry) {
+#if CROSSINK_OPDS_COVERS
+        // A thumbnail wins over the full cover image, whatever their order.
+        if (rel && strstr(rel, "opds-spec.org/image") != nullptr) {
+          const bool thumbnail = strstr(rel, "thumbnail") != nullptr;
+          if (thumbnail || self->currentEntry.thumbnailHref.empty()) {
+            assignBounded(self->currentEntry.thumbnailHref, href, MAX_HREF_CHARS);
+          }
+        }
+#endif
         if (rel && type && strstr(rel, "opds-spec.org/acquisition") != nullptr &&
             strcmp(type, "application/epub+zip") == 0) {
           // Prefer plain EPUB links over derived formats when multiple
@@ -359,7 +368,11 @@ void XMLCALL OpdsParser::endElement(void* userData, const XML_Char* name) {
         self->currentEntry.count = -1;
       else
         self->currentEntry.description[0] = '\0';
-      if (self->entryCount < self->entryCapacity) {
+      OpdsEntry* previous = self->entryCount > 0 ? &self->entries[self->entryCount - 1] : nullptr;
+      if (self->mergeCopies && previous && !self->currentEntry.id.empty() && previous->id == self->currentEntry.id) {
+        // Another copy of the previous book: keep the preferred one.
+        if (self->mergeCopies(*previous, self->currentEntry)) *previous = std::move(self->currentEntry);
+      } else if (self->entryCount < self->entryCapacity) {
         self->entries[self->entryCount++] = std::move(self->currentEntry);
       } else {
         self->truncated = true;

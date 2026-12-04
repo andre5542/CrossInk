@@ -77,50 +77,72 @@ DirectoryEntryVisibility directoryEntryVisibility(const char* directoryPath, con
   return DirectoryEntryVisibility::Missing;
 }
 
-bool resolveRootDirectoryIgnoreCase(const char* expectedPath, char* resolvedPath, const size_t resolvedPathSize,
-                                    bool* iterationFailed) {
+uint8_t resolveRootDirectoriesIgnoreCase(const char* const* expectedPaths, const size_t count,
+                                         char* const* resolvedPaths, const size_t resolvedPathSize,
+                                         bool* iterationFailed) {
   if (iterationFailed) *iterationFailed = false;
-  if (!expectedPath || expectedPath[0] != '/' || expectedPath[1] == '\0' || strchr(expectedPath + 1, '/') ||
-      !resolvedPath || resolvedPathSize == 0) {
-    return false;
-  }
+  if (!expectedPaths || !resolvedPaths || count == 0 || count > MAX_ROOT_LOOKUPS || resolvedPathSize == 0) return 0;
 
-  HalFile exact = Storage.open(expectedPath);
-  if (exact && exact.isDirectory()) {
-    const int written = snprintf(resolvedPath, resolvedPathSize, "%s", expectedPath);
+  uint8_t valid = 0;
+  uint8_t found = 0;
+  for (size_t i = 0; i < count; ++i) {
+    const char* expected = expectedPaths[i];
+    if (!expected || expected[0] != '/' || expected[1] == '\0' || strchr(expected + 1, '/') || !resolvedPaths[i]) {
+      continue;
+    }
+    valid |= static_cast<uint8_t>(1u << i);
+    // The exact spelling needs no walk of the root folder.
+    HalFile exact = Storage.open(expected);
+    if (exact && exact.isDirectory()) {
+      const int written = snprintf(resolvedPaths[i], resolvedPathSize, "%s", expected);
+      if (written > 0 && static_cast<size_t>(written) < resolvedPathSize) found |= static_cast<uint8_t>(1u << i);
+      exact.close();
+      continue;
+    }
+    const bool allocationFailed = exact.allocationFailed();
     exact.close();
-    return written > 0 && static_cast<size_t>(written) < resolvedPathSize;
+    if (allocationFailed && iterationFailed) {
+      *iterationFailed = true;
+      return found;
+    }
   }
-  const bool allocationFailed = exact.allocationFailed();
-  exact.close();
-  if (allocationFailed && iterationFailed) {
-    *iterationFailed = true;
-    return false;
-  }
+  if ((found & valid) == valid) return found;  // all found by exact path (or nothing valid to look for)
 
+  // One pass over the root for every name still missing. The root can hold
+  // thousands of books, so each pass costs a full read of its entries.
   HalFile root = Storage.open("/");
   if (!root || !root.isDirectory()) {
     if (iterationFailed) *iterationFailed = true;
     root.close();
-    return false;
+    return found;
   }
 
   char name[256];  // FAT long filenames are at most 255 bytes.
-  const char* expectedName = expectedPath + 1;
   for (HalFile entry = root.openNextFile(); entry; entry = root.openNextFile()) {
     const bool isDirectory = entry.isDirectory();
-    entry.getName(name, sizeof(name));
+    if (isDirectory) entry.getName(name, sizeof(name));
     entry.close();
-    if (!isDirectory || strcasecmp(name, expectedName) != 0) continue;
-
-    const int written = snprintf(resolvedPath, resolvedPathSize, "/%s", name);
-    root.close();
-    return written > 0 && static_cast<size_t>(written) < resolvedPathSize;
+    if (!isDirectory) continue;
+    for (size_t i = 0; i < count; ++i) {
+      const uint8_t bit = static_cast<uint8_t>(1u << i);
+      if (!(valid & bit) || (found & bit) || strcasecmp(name, expectedPaths[i] + 1) != 0) continue;
+      const int written = snprintf(resolvedPaths[i], resolvedPathSize, "/%s", name);
+      if (written > 0 && static_cast<size_t>(written) < resolvedPathSize) found |= bit;
+    }
+    if ((found & valid) == valid) {
+      root.close();
+      return found;
+    }
   }
 
   if (iterationFailed) *iterationFailed = directoryIterationFailed(root);
   root.close();
-  return false;
+  return found;
+}
+
+bool resolveRootDirectoryIgnoreCase(const char* expectedPath, char* resolvedPath, const size_t resolvedPathSize,
+                                    bool* iterationFailed) {
+  return resolveRootDirectoriesIgnoreCase(&expectedPath, 1, &resolvedPath, resolvedPathSize, iterationFailed) != 0;
 }
 
 namespace {

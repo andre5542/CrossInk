@@ -107,7 +107,8 @@ class KOReaderSyncClient {
     FEED_UNSUPPORTED,   // stock KOSync or an older CrossPoint Sync: no change feed
     BATCH_UNSUPPORTED,  // no PUT /api/v1/progress/batch: send one PUT per book
     RESPONSE_TOO_LARGE,
-    STORAGE_ERROR
+    STORAGE_ERROR,
+    BOOK_NOT_FOUND  // Storyteller: no book in the library matches this file
   };
 
   // Progress positions per batch request: each item is a few hundred bytes and
@@ -140,9 +141,11 @@ class KOReaderSyncClient {
    * Get reading progress for a document.
    * @param documentHash The document hash (from KOReaderDocumentId)
    * @param outProgress Output: the progress data
+   * @param hint File name and title; Storyteller uses them to find the book
    * @return OK on success, NOT_FOUND if no progress exists, error code on failure
    */
-  static Error getProgress(const std::string& documentHash, KOReaderProgress& outProgress);
+  static Error getProgress(const std::string& documentHash, KOReaderProgress& outProgress,
+                           const KOReaderMetadata* hint = nullptr);
 
   /**
    * Update reading progress for a document.

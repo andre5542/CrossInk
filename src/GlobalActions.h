@@ -66,5 +66,6 @@ void enterDeepSleep(bool fromTimeout = false);
 bool handleGlobalPowerButtonAction(CrossPointSettings::SHORT_PWRBTN action,
                                    QuickLockTrigger quickLockTrigger = QuickLockTrigger::None);
 bool dispatchShortcutAction(CrossPointSettings::SHORT_PWRBTN action);
+// `autoMode` is a KOReaderSyncActivity::AutoSyncMode (0 = a sync the reader asked for).
 bool startGlobalSyncProgress(bool networkBootReady = false,
-                             uint8_t readerOrientation = CrossPointSettings::ORIENTATION_COUNT);
+                             uint8_t readerOrientation = CrossPointSettings::ORIENTATION_COUNT, uint8_t autoMode = 0);

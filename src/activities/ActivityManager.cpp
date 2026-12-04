@@ -30,6 +30,7 @@
 #include "CrossPointState.h"
 #include "FilenameFontSystem.h"
 #include "GlobalActions.h"
+#include "KOReaderCredentialStore.h"
 #include "OpdsServerStore.h"
 #include "RecentBooksStore.h"
 #include "ReleaseNotes.h"
@@ -761,6 +762,16 @@ void ActivityManager::processPendingActivities() {
         currentActivity->handleExternalReaderMenuAction(action);
       }
 
+      if (pendingAction == PendingAction::None && currentActivity->isEpubReaderActivity() &&
+          !APP_STATE.pendingOverlayResume.valid()) {
+        currentActivity->startAutoSyncOnOpen();
+      } else if (pendingAction == PendingAction::None && currentActivity->isHomeActivity() &&
+                 !APP_STATE.autoSyncBookPath.empty()) {
+        // Back at Home: the next opening of that book syncs again.
+        APP_STATE.autoSyncBookPath.clear();
+        APP_STATE.saveToFile();
+      }
+
       if (pendingAction == PendingAction::None && APP_STATE.pendingOverlayResume.valid()) {
         const PendingOverlayResume resume = APP_STATE.pendingOverlayResume;
         if (resume.returnHomeAfterReaderFlow && currentActivity->isEpubReaderActivity() &&
@@ -1131,16 +1142,35 @@ bool ActivityManager::goToOpdsServer(const uint32_t serverIndex, const bool netw
   (void)networkBootReady;
 #endif
 
-  OPDS_STORE.loadFromFile();
-  const auto* storedServer = OPDS_STORE.getServer(serverIndex);
-  if (!storedServer) {
-    LOG_ERR("ACT", "OPDS network boot server index out of range: %lu", static_cast<unsigned long>(serverIndex));
-    return false;
+  OpdsServer server;
+  const bool storyteller = serverIndex == OPDS_STORYTELLER_LIBRARY;
+  if (storyteller) {
+    // Storyteller serves its OPDS catalog beside the sync API with the same
+    // account (a linked token or Basic auth), so the sync settings are the
+    // only configuration.
+    if (!KOREADER_STORE.isStoryteller() || !KOREADER_STORE.hasCredentials()) {
+      LOG_ERR("ACT", "Storyteller library needs a Storyteller sync account");
+      return false;
+    }
+    server.name = tr(STR_STORYTELLER);
+    server.url = KOREADER_STORE.getBaseUrl() + "/opds/v1";
+    if (KOREADER_STORE.hasStorytellerToken()) {
+      server.bearerToken = KOREADER_STORE.getStorytellerToken();
+    } else {
+      server.username = KOREADER_STORE.getUsername();
+      server.password = KOREADER_STORE.getPassword();
+    }
+  } else {
+    OPDS_STORE.loadFromFile();
+    const auto* storedServer = OPDS_STORE.getServer(serverIndex);
+    if (!storedServer) {
+      LOG_ERR("ACT", "OPDS network boot server index out of range: %lu", static_cast<unsigned long>(serverIndex));
+      return false;
+    }
+    server = *storedServer;
+    OPDS_STORE.release();
   }
-
-  OpdsServer server = *storedServer;
-  OPDS_STORE.release();
-  auto browser = makeUniqueNoThrow<OpdsBookBrowserActivity>(renderer, mappedInput, std::move(server));
+  auto browser = makeUniqueNoThrow<OpdsBookBrowserActivity>(renderer, mappedInput, std::move(server), storyteller);
   if (!browser) {
     LOG_ERR("ACT", "OOM: OPDS browser after minimal boot (free=%u maxAlloc=%u)", ESP.getFreeHeap(),
             ESP.getMaxAllocHeap());

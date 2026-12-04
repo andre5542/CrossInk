@@ -4,6 +4,8 @@
 #include <MD5Builder.h>
 #include <ObfuscationUtils.h>
 
+#include <string_view>
+
 namespace {
 // Default sync server URL. crosspoint-sync speaks the full KOSync protocol, so
 // pointing at any other kosync server (e.g. https://sync.koreader.rocks:443)
@@ -26,6 +28,7 @@ void KOReaderCredentialStore::toJson(JsonDocument& doc) const {
   doc["password_obf"] = obfuscation::obfuscateToBase64(password);
   doc["serverUrl"] = serverUrl;
   doc["serverType"] = static_cast<uint8_t>(serverType);
+  if (!storytellerToken.empty()) doc["token_obf"] = obfuscation::obfuscateToBase64(storytellerToken);
   auto headers = doc["headers"].to<JsonArray>();
   for (const auto& header : customHeaders) {
     auto entry = headers.add<JsonObject>();
@@ -40,7 +43,11 @@ void KOReaderCredentialStore::toJson(JsonDocument& doc) const {
     doc["serverSupport"] = static_cast<uint8_t>(serverSupport);
     doc["serverSupportUrl"] = serverSupportUrl;
   }
-  doc["syncBehavior"] = static_cast<uint8_t>(syncBehavior);
+  // Older firmware reads only syncBehavior.
+  doc["syncBehavior"] = static_cast<uint8_t>(getSyncBehavior());
+  doc["syncNewer"] = static_cast<uint8_t>(syncNewer);
+  doc["syncOlder"] = static_cast<uint8_t>(syncOlder);
+  doc["autoSync"] = autoSync;
 }
 
 bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
@@ -80,7 +87,7 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
   if (cfgVersion < 3 || type.isNull()) {
     serverType = usesCrossPointSyncServer() ? KOReaderServerType::CROSSPOINT : KOReaderServerType::KOSYNC;
     needsResave = true;
-  } else if (type.is<unsigned>() && type.as<unsigned>() <= 2) {
+  } else if (type.is<unsigned>() && type.as<unsigned>() < KOREADER_SERVER_TYPE_COUNT) {
     serverType = static_cast<KOReaderServerType>(type.as<unsigned>());
   } else {
     serverType = KOReaderServerType::KOSYNC;
@@ -109,17 +116,32 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
                       ? static_cast<SyncServerSupport>(support)
                       : SyncServerSupport::UNKNOWN;
 
-  const JsonVariantConst behaviorValue = doc["syncBehavior"];
-  const bool missingBehavior = behaviorValue.isNull();
-  uint8_t behavior = behaviorValue | static_cast<uint8_t>(KOReaderSyncBehavior::ASK_EVERY_TIME);
-  if (behavior <= static_cast<uint8_t>(KOReaderSyncBehavior::SMART)) {
-    setSyncBehavior(static_cast<KOReaderSyncBehavior>(behavior));
-    needsResave = needsResave || missingBehavior;
+  const JsonVariantConst newerValue = doc["syncNewer"];
+  const JsonVariantConst olderValue = doc["syncOlder"];
+  if (!newerValue.isNull() && !olderValue.isNull()) {
+    const uint8_t newer = newerValue | static_cast<uint8_t>(KOReaderSyncStrategy::PROMPT);
+    const uint8_t older = olderValue | static_cast<uint8_t>(KOReaderSyncStrategy::NEVER);
+    if (newer >= KOREADER_SYNC_STRATEGY_COUNT || older >= KOREADER_SYNC_STRATEGY_COUNT) {
+      LOG_DBG("KRS", "Invalid sync strategy %u/%u in JSON, resetting", newer, older);
+      needsResave = true;
+    }
+    setSyncNewer(static_cast<KOReaderSyncStrategy>(newer));
+    setSyncOlder(static_cast<KOReaderSyncStrategy>(older));
   } else {
-    LOG_DBG("KRS", "Invalid syncBehavior %u in JSON, resetting to ASK_EVERY_TIME", behavior);
-    setSyncBehavior(KOReaderSyncBehavior::ASK_EVERY_TIME);
+    // A file from before the two settings: carry the old choice over.
+    const JsonVariantConst behaviorValue = doc["syncBehavior"];
+    uint8_t behavior = behaviorValue | static_cast<uint8_t>(KOReaderSyncBehavior::ASK_EVERY_TIME);
+    if (behavior > static_cast<uint8_t>(KOReaderSyncBehavior::SMART)) {
+      LOG_DBG("KRS", "Invalid syncBehavior %u in JSON, resetting to ASK_EVERY_TIME", behavior);
+      behavior = static_cast<uint8_t>(KOReaderSyncBehavior::ASK_EVERY_TIME);
+    }
+    setSyncBehavior(static_cast<KOReaderSyncBehavior>(behavior));
     needsResave = true;
   }
+  autoSync = doc["autoSync"] | false;
+
+  // After the URL and type: their setters clear the token.
+  storytellerToken = obfuscation::deobfuscateFromBase64(doc["token_obf"] | "");
 
   if (needsResave) {
     LOG_DBG("KRS", "Resaving KOReader credentials to update format");
@@ -131,6 +153,9 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
 
 void KOReaderCredentialStore::setCredentials(const std::string& user, const std::string& pass) {
   ensureLoaded();
+  // New credentials replace a linked Storyteller account; the token would
+  // otherwise keep winning over them (sync tries the token first).
+  if (user != username || pass != password) storytellerToken.clear();
   username = user;
   password = pass;
 }
@@ -152,11 +177,26 @@ std::string KOReaderCredentialStore::getMd5Password() const {
 
 bool KOReaderCredentialStore::hasCredentials() const {
   ensureLoaded();
+  if (serverType == KOReaderServerType::STORYTELLER && !storytellerToken.empty()) return true;
   return !username.empty() && !password.empty();
 }
 
+void KOReaderCredentialStore::setStorytellerToken(const std::string& token) {
+  ensureLoaded();
+  storytellerToken = token;
+}
+
+namespace {
+// The same server whether or not the address ends in a slash.
+std::string_view withoutTrailingSlashes(std::string_view url) {
+  while (!url.empty() && url.back() == '/') url.remove_suffix(1);
+  return url;
+}
+}  // namespace
+
 void KOReaderCredentialStore::setServerUrl(const std::string& url) {
   ensureLoaded();
+  if (withoutTrailingSlashes(url) != withoutTrailingSlashes(serverUrl)) storytellerToken.clear();
   serverUrl = url;
 }
 
@@ -184,6 +224,8 @@ bool KOReaderCredentialStore::usesCrossPointSyncServer() const { return getBaseU
 
 SyncServerSupport KOReaderCredentialStore::getServerSupport() const {
   ensureLoaded();
+  // Storyteller has no CrossPoint stats or clippings API.
+  if (serverType == KOReaderServerType::STORYTELLER) return SyncServerSupport::UNSUPPORTED;
   const std::string base = getBaseUrl();
   if (base == DEFAULT_SERVER_URL) return SyncServerSupport::SUPPORTED;
   // A changed URL (from the device or the web portal) invalidates what was learned.
@@ -234,17 +276,60 @@ void KOReaderCredentialStore::setSendMetadata(bool enabled) {
   sendMetadata = enabled;
 }
 
-void KOReaderCredentialStore::setSyncBehavior(KOReaderSyncBehavior behavior) {
+void KOReaderCredentialStore::setSyncBehavior(const KOReaderSyncBehavior behavior) {
   ensureLoaded();
-  if (static_cast<uint8_t>(behavior) > static_cast<uint8_t>(KOReaderSyncBehavior::SMART)) {
-    behavior = KOReaderSyncBehavior::ASK_EVERY_TIME;
+  if (behavior == KOReaderSyncBehavior::SMART) {
+    syncNewer = KOReaderSyncStrategy::SILENT;
+    syncOlder = KOReaderSyncStrategy::NEVER;
+  } else {
+    syncNewer = KOReaderSyncStrategy::PROMPT;
+    syncOlder = KOReaderSyncStrategy::PROMPT;
   }
-  syncBehavior = behavior;
+}
+
+KOReaderSyncBehavior KOReaderCredentialStore::getSyncBehavior() const {
+  ensureLoaded();
+  return syncNewer == KOReaderSyncStrategy::SILENT && syncOlder == KOReaderSyncStrategy::NEVER
+             ? KOReaderSyncBehavior::SMART
+             : KOReaderSyncBehavior::ASK_EVERY_TIME;
+}
+
+void KOReaderCredentialStore::setSyncNewer(const KOReaderSyncStrategy strategy) {
+  ensureLoaded();
+  syncNewer = static_cast<uint8_t>(strategy) < KOREADER_SYNC_STRATEGY_COUNT ? strategy : KOReaderSyncStrategy::PROMPT;
+}
+
+void KOReaderCredentialStore::setSyncOlder(const KOReaderSyncStrategy strategy) {
+  ensureLoaded();
+  syncOlder = static_cast<uint8_t>(strategy) < KOREADER_SYNC_STRATEGY_COUNT ? strategy : KOReaderSyncStrategy::NEVER;
+}
+
+KOReaderSyncDecision KOReaderCredentialStore::decide(const float local, const float remote) const {
+  ensureLoaded();
+  const bool serverAhead = remote > local;
+  switch (serverAhead ? syncNewer : syncOlder) {
+    case KOReaderSyncStrategy::SILENT:
+      return KOReaderSyncDecision::USE_SERVER;
+    case KOReaderSyncStrategy::PROMPT:
+      return KOReaderSyncDecision::ASK;
+    case KOReaderSyncStrategy::NEVER:
+      // Never moving back still sends the reader's further position; never
+      // moving forward leaves the newer server position for its own device.
+      return serverAhead ? KOReaderSyncDecision::KEEP_LOCAL : KOReaderSyncDecision::KEEP_LOCAL_AND_SYNC;
+  }
+  return KOReaderSyncDecision::ASK;
+}
+
+void KOReaderCredentialStore::setAutoSync(const bool enabled) {
+  ensureLoaded();
+  autoSync = enabled;
 }
 
 void KOReaderCredentialStore::setServerType(KOReaderServerType type) {
   ensureLoaded();
-  serverType = static_cast<unsigned>(type) <= 2 ? type : KOReaderServerType::KOSYNC;
+  const auto next = static_cast<unsigned>(type) < KOREADER_SERVER_TYPE_COUNT ? type : KOReaderServerType::KOSYNC;
+  if (next != serverType) storytellerToken.clear();
+  serverType = next;
 }
 
 bool KOReaderCredentialStore::setCustomHeader(size_t index, const std::string& name, const std::string& value) {

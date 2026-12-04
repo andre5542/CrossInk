@@ -24,6 +24,9 @@ struct OpdsServer {
   OpdsFilenameFormat filenameFormat = OpdsFilenameFormat::AUTHOR_TITLE;
   std::string downloadFolder;  // Empty: shared default; '/': SD root
   bool useServerFilename = false;
+  // Storyteller account linked by code: sent as a bearer token instead of
+  // Basic auth. Set only for the Storyteller library; never saved here.
+  std::string bearerToken;
 };
 
 // Missing fields preserve current values; legacy server_filename enables the toggle.
@@ -39,14 +42,14 @@ class OpdsServerStore : public PersistableStore<OpdsServerStore> {
   std::vector<OpdsServer> servers;
   bool loaded_ = false;
 
-  static constexpr size_t MAX_SERVERS = 8;
-
   OpdsServerStore() = default;
   bool migrateFromSettings();
 
   friend class PersistableStore<OpdsServerStore>;
 
  public:
+  static constexpr size_t MAX_SERVERS = 8;
+
   static const char* getFilePath() { return "/.crosspoint/opds.json"; }
   void toJson(JsonDocument& doc) const;
   bool fromJson(JsonVariantConst doc);

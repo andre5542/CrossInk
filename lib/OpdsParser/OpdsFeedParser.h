@@ -23,6 +23,8 @@ class OpdsFeedParser final : public Print {
   const std::string& getNextPageUrl() const;
   const std::string& getPrevPageUrl() const;
   void setPreferredLanguage(const char* language);
+  // OPDS 1 (Atom) feeds only; see OpdsCopyPreference.
+  void setMergeCopies(OpdsCopyPreference prefer) { mergeCopies = prefer; }
 
  private:
   OpdsEntry* entries;
@@ -32,4 +34,5 @@ class OpdsFeedParser final : public Print {
   OpdsParserError failure = OpdsParserError::NONE;
   uint8_t bomBytes = 0;
   char language[12] = {};
+  OpdsCopyPreference mergeCopies = nullptr;
 };

@@ -1,0 +1,132 @@
+name: Storyteller firmware
+
+# Builds the X3/X4 and X4 Classic firmware from main on every push and
+# publishes it as the "Storyteller (latest build)" pre-release, which each run
+# replaces. Needs only the repository's own GITHUB_TOKEN, so it works
+# on a fork (unlike release.yml / release_candidate.yml, which publish to the
+# upstream asset repositories with RELEASE_PAT).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: storyteller-latest
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # A newer push cancels builds still running. This is set per job, not for
+    # the whole run, so that it cannot also cancel the publish job below.
+    concurrency:
+      group: storyteller-firmware-${{ github.ref }}-${{ matrix.name }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - environment: default
+            name: x3x4
+            chip: esp32c3
+          - environment: x4-classic
+            name: x4classic
+            chip: esp32s3
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - uses: ./.github/actions/setup-platformio
+        with:
+          cache-scope: ${{ matrix.environment }}
+
+      - name: Name this build
+        shell: bash
+        run: |
+          # About shows e.g. 2.0.0-storyteller.1a2b3c4d (plus -x4-classic), not a
+          # plain release number. The ignored local override is how
+          # release_candidate.yml sets its version too.
+          base=$(awk -F'= *' '/^\[crossink\]/{f=1;next} /^\[/{f=0} f&&/^version/{print $2; exit}' platformio.ini)
+          printf '[crossink]\nversion = %s-storyteller.%s\n' "$base" "${GITHUB_SHA::8}" > platformio.local.ini
+          cat platformio.local.ini
+
+      - name: Build
+        run: pio run -j1 -e ${{ matrix.environment }}
+
+      - name: Package app and full-flash images
+        shell: bash
+        run: |
+          set -euo pipefail
+          short="${GITHUB_SHA::8}"
+          build=".pio/build/${{ matrix.environment }}"
+          out="dist"
+          mkdir -p "$out"
+          base="crossink-storyteller-${short}-${{ matrix.name }}"
+          cp "$build/firmware.bin" "$out/${base}-app.bin"
+          boot_app0="$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin"
+          "$HOME/.platformio/penv/bin/python" "$HOME/.platformio/packages/tool-esptoolpy/esptool.py" \
+            --chip ${{ matrix.chip }} merge_bin -o "$out/${base}-full-flash.bin" \
+            0x0 "$build/bootloader.bin" 0x8000 "$build/partitions.bin" 0xe000 "$boot_app0" 0x10000 "$build/firmware.bin"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: storyteller-firmware-${{ matrix.name }}
+          path: dist/*.bin
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    # Own group, never cancelled: a push arriving between deleting and
+    # recreating the release must not leave none.
+    concurrency:
+      group: storyteller-firmware-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: storyteller-firmware-*
+          path: dist
+          merge-multiple: true
+
+      - name: Write README and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          cat > README.txt <<EOF
+          CrossInk with Storyteller, ${GITHUB_REF_NAME} @ ${GITHUB_SHA::8}
+          Built by GitHub Actions from https://github.com/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}
+
+          *-x4classic-*  Xteink X4 Classic (ESP32-S3): covers also from WebP.
+          *-x3x4-*       Xteink X3 and X4 (ESP32-C3, one image for both): covers in JPEG/PNG.
+
+          *-app.bin         The application only: web flashers, SD-card/OTA updates.
+          *-full-flash.bin  Bootloader + partitions + app, flashed at 0x0:
+                            esptool.py --chip esp32s3 write_flash 0x0 <file>   (esp32c3 for X3/X4)
+
+          Setup: Settings > System > Sync Server: Server Type = Storyteller, then
+          Link with code. See docs/storyteller.md.
+          EOF
+          sha256sum *.bin > SHA256SUMS
+          zip -q -9 "crossink-storyteller-firmware-${GITHUB_SHA::8}.zip" *.bin README.txt SHA256SUMS
+
+      - name: Replace the latest pre-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
+          # Delete the tag on its own too: if the release was removed by hand,
+          # a leftover tag would keep pointing at an old commit (--target is
+          # ignored for an existing tag).
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$RELEASE_TAG" 2>/dev/null || true
+          gh release create "$RELEASE_TAG" dist/*.zip dist/*.bin dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "Storyteller (latest build, ${GITHUB_SHA::8})" \
+            --notes "Firmware for ${GITHUB_REF_NAME} at ${GITHUB_SHA}. Simulator-tested only; not yet tested on a reader. Each push replaces this pre-release. See docs/storyteller.md and CHANGELOG.md."

@@ -376,11 +376,11 @@ Which entries you see depends on your device. Button devices show **Front Button
 
 - **WiFi Networks**: Save the Wi-Fi networks the device uses for file transfers and firmware updates.
 
-- **Sync Server**: Account and options for syncing book progress with CrossPoint Sync or a KOReader-compatible server, plus reading stats and clippings on CrossPoint Sync. The sync actions themselves are in [File Transfer](#35-file-transfer-screen). See [Reading Stats Sync](reading-stats-sync.md). **Smart sync** is the default for new setups and settles simple cases for you. Setups migrated from older versions keep **Ask on conflicts**; you can switch **Sync Behavior** at any time.
+- **Sync Server**: Account and options for syncing book progress with CrossPoint Sync or a KOReader-compatible server, plus reading stats and clippings on CrossPoint Sync. The sync actions themselves are in [File Transfer](#35-file-transfer-screen). See [Reading Stats Sync](reading-stats-sync.md). **Server is ahead** and **Server is behind** choose **Silently**, **Prompt** or **Never** for each direction, and **Sync on Open and Close** syncs a book automatically over a saved Wi-Fi network.
 
 - **OPDS Servers**: Manage one or more OPDS [(Open Publication Distribution System)](https://en.wikipedia.org/wiki/Open_Publication_Distribution_System) libraries (online book catalogs) for browsing and downloading books. See [OPDS Servers (Multiple Libraries)](#365-opds-servers-multiple-libraries) below.
 
-- **Check for Updates** and **SD Card Firmware Update**: Check for new firmware over Wi-Fi, or install a `firmware.bin` file you placed on the SD card.
+- **Check for Updates** and **SD Card Firmware Update**: Check for new firmware over Wi-Fi, or install a `firmware.bin` file you placed on the SD card. **Check for Updates** is hidden until you turn on **Advanced > Online Updates**, which is off by default: online updates install official CrossInk releases, which would replace this Storyteller build.
 
 - **About**: Shows the device model, software version, screen, storage, and memory details. Use the buttons or swipe to scroll; **Back** returns to Settings. The figures are captured when the screen opens; reopen it for a fresh snapshot. See [Troubleshooting](./troubleshooting.md#device-information). You can also choose **Export** to save a support file (`/crossink-support.json`) to the SD card, with device and global settings alone or with the last opened EPUB's saved settings without its title or filename. Nothing is uploaded. See [export coverage and privacy](./troubleshooting.md#export-support-information).
 
@@ -392,7 +392,7 @@ CrossInk supports saving multiple OPDS servers and switching between them when b
 
 1. Open **Settings > System > OPDS Servers**.
 
-2. Select **Add Server** to create a new entry, or select an existing server to edit it.
+2. Select **Add Server** to create a new entry, or select an existing server to edit it. **Add Server** first offers the catalogs KOReader ships with (Project Gutenberg, Standard Ebooks, ManyBooks, Internet Archive, Fireside Folio, textos.info and Gallica); pick one to add it as is, or choose **Custom server** to enter your own.
 
 3. Configure these fields:
    - **Server Name**: Optional display name (for example, "Home Calibre" or "Public Catalog").
@@ -491,12 +491,19 @@ If your service requires **Custom Header 1/2**, copy the complete values from
 its setup instructions. These settings can usually be left empty. Clear a row
 to remove it; saved values are hidden.
 
+##### Option D: Storyteller
+
+Set **Server Type** to **Storyteller**, enter your Storyteller address, then
+choose **Link with code** (or enter your Storyteller username and password).
+Storyteller also adds a **Storyteller** entry to **File Transfer** for
+browsing and downloading your library. See [Storyteller](storyteller.md).
+
 ##### Syncing While Reading
 
 Once any of the options above is set up, press **Confirm** while reading to open the Reader Menu and select **Sync Book** (on button devices it is in the **Bookmarks** tab). You can also set **Settings > Controls > Front Buttons > Long-press Menu** to **Sync Book** (or assign **Sync Book** to a Power button action) and hold **Confirm** to start a sync directly.
 
-- With **Sync Behavior** set to **Ask on conflicts**, CrossInk asks only when the server's position differs from yours: choose **Apply Remote** to jump to remote progress or **Upload Local** to push current progress. With no remote position it uploads without asking, and matching positions show **Already synced**.
-- With **Sync Behavior** set to **Smart sync**, CrossInk auto-resolves simple cases: upload when no remote progress exists, confirm and leave both unchanged when local and remote progress are already synchronized, upload when local progress is further ahead, or apply remote when remote progress is further ahead.
+- When the positions differ and the setting for that direction is **Prompt**, CrossInk shows both positions and offers **Use server** (jump to the server's position), **Keep local and sync** (keep and send this position) or **Keep local** (keep this position, leave the server's). **Silently** takes the server's position without asking; **Never** keeps this one and, when the server is behind, sends it. With no remote position it uploads without asking, and matching positions show **Already synced**.
+- With **Sync on Open and Close** on, opening a book syncs it, and leaving it for Home sends your position if you turned a page. It only uses a Wi-Fi network the reader already knows and never asks for one. See [Reading Stats Sync](reading-stats-sync.md#progress-and-stats-together).
 
 ### 3.7 Sleep Screen
 

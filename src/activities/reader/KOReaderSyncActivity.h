@@ -28,8 +28,15 @@ class KOReaderSyncActivity final : public Activity {
  public:
   static constexpr const char* NAME = "KOReaderSync";
 
-  explicit KOReaderSyncActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const uint8_t readerOrientation)
+  // Automatic sync (Settings > Sync Server > Auto Sync). OPEN checks the server
+  // as a book opens; CLOSE sends the position as it closes and then goes Home.
+  // Neither shows the Wi-Fi list: without a saved network they return quietly.
+  enum class AutoSyncMode : uint8_t { NONE = 0, OPEN = 1, CLOSE = 2 };
+
+  explicit KOReaderSyncActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const uint8_t readerOrientation,
+                                const AutoSyncMode autoMode = AutoSyncMode::NONE)
       : Activity(NAME, renderer, mappedInput),
+        autoMode(autoMode),
         currentSpineIndex(0),
         currentPage(0),
         totalPagesInSpine(1),
@@ -61,6 +68,7 @@ class KOReaderSyncActivity final : public Activity {
   // input. An Ask on conflicts choice is kept (parked) for the end of the run,
   // and a failure is reported in the result instead of a Skip book screen.
   void setBackground() { background = true; }
+  void setAutoMode(const AutoSyncMode mode) { autoMode = mode; }
 
   // Incremental bulk sync: apply a position the change feed already delivered
   // (no progress request), and leave stats and clippings to the push.
@@ -102,9 +110,11 @@ class KOReaderSyncActivity final : public Activity {
     NO_CREDENTIALS
   };
 
+  AutoSyncMode autoMode = AutoSyncMode::NONE;
   std::shared_ptr<Epub> epub;  // released between pre-network mapping and TLS
   std::string epubPath;
   std::string localChapterName;
+  std::string remoteChapterName;
   int currentSpineIndex;
   int currentPage;
   int totalPagesInSpine;
@@ -150,6 +160,11 @@ class KOReaderSyncActivity final : public Activity {
   // in a bulk sync's no-remote screen (0=Upload, 1=Skip).
   int selectedOption = 0;
 
+  // The positions were settled by a Silently/Never setting, not by a choice
+  // on screen, so the result screen returns by itself.
+  bool decidedSilently = false;
+  bool keptLocal = false;
+
   // Timed return for successful smart-sync terminal states.
   unsigned long autoReturnAt = 0;
   static constexpr unsigned long AUTO_RETURN_DELAY_MS = 1200;
@@ -165,13 +180,20 @@ class KOReaderSyncActivity final : public Activity {
   void onWifiSelectionComplete(bool success);
   void performSync();
   void finishComparison(KOReaderSyncClient::Error result);
+  void prepareRemoteChapterName();
   std::optional<KOReaderMetadata> preparedMetadata;
   void performUpload();
   bool uploadExtras();
   // Per-data result rows; `withProgress` adds a Progress row (failure screen).
   void drawExtrasResults(Rect textArea, int y, bool withProgress = false) const;
   bool consumeInitialConfirmRelease();
-  bool smartSyncEnabled() const;
+  KOReaderSyncDecision decide() const;
+  int resultOptionCount() const;
+  void chooseResultOption(int option);
+  // Keep this reader's position without uploading it.
+  void keepLocal();
+  // Remembers where this book settled so Sync on Close can skip an unchanged position.
+  void recordSettledPosition(int spineIndex, int pageNumber);
   void markAutoReturn();
   void completeAlreadySynced();
   void ensureEpubLoaded();

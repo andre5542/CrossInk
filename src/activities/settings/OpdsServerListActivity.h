@@ -50,4 +50,8 @@ class OpdsServerListActivity final : public Activity {
 
   int getItemCount() const;
   void handleSelection();
+  // "Add Server": offers the catalogs KOReader ships with that are not added
+  // yet, then a custom server; opens the editor when none are left to offer.
+  void startAddServer();
+  void openServerEditor();
 };

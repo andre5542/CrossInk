@@ -305,6 +305,8 @@ void forEachBaseSetting(SettingVisitor visitor, void* context) {
                         "wifiTransmitPower", StrId::STR_CAT_SYSTEM)
           .withEnumRawValues(std::vector<uint8_t>(std::begin(WifiTransmitPower::TRANSMIT_POWER_LEVELS),
                                                   std::end(WifiTransmitPower::TRANSMIT_POWER_LEVELS))));
+  add(SettingInfo::Toggle(StrId::STR_ONLINE_UPDATES, &CrossPointSettings::otaUpdatesEnabled, "otaUpdatesEnabled",
+                          StrId::STR_CAT_SYSTEM));
   add(SettingInfo::String(StrId::STR_DEVICE_NAME, SETTINGS.deviceName, sizeof(SETTINGS.deviceName), "deviceName",
                           StrId::STR_CAT_SYSTEM));
   add(SettingInfo::Value(
@@ -349,7 +351,8 @@ void forEachBaseSetting(SettingVisitor visitor, void* context) {
 
   // --- KOReader Sync (web-only, uses KOReaderCredentialStore) ---
   add(SettingInfo::DynamicEnum(
-      StrId::STR_SERVER_TYPE, {StrId::STR_CROSSPOINT, StrId::STR_KOSYNC_SERVER, StrId::STR_OTHER},
+      StrId::STR_SERVER_TYPE,
+      {StrId::STR_CROSSPOINT, StrId::STR_KOSYNC_SERVER, StrId::STR_OTHER, StrId::STR_STORYTELLER},
       [] { return static_cast<uint8_t>(KOREADER_STORE.getServerType()); },
       [](uint8_t value) {
         KOREADER_STORE.setServerType(static_cast<KOReaderServerType>(value));
@@ -411,13 +414,29 @@ void forEachBaseSetting(SettingVisitor visitor, void* context) {
       "koSendMetadata", StrId::STR_SYNC_SERVER));
 
   add(SettingInfo::DynamicEnum(
-      StrId::STR_SYNC_BEHAVIOR, {StrId::STR_ASK_EVERY_TIME, StrId::STR_SMART_SYNC},
-      [] { return static_cast<uint8_t>(KOREADER_STORE.getSyncBehavior()); },
+      StrId::STR_SYNC_NEWER, {StrId::STR_SYNC_SILENTLY, StrId::STR_SYNC_PROMPT, StrId::STR_SYNC_NEVER},
+      [] { return static_cast<uint8_t>(KOREADER_STORE.getSyncNewer()); },
       [](uint8_t v) {
-        KOREADER_STORE.setSyncBehavior(static_cast<KOReaderSyncBehavior>(v));
+        KOREADER_STORE.setSyncNewer(static_cast<KOReaderSyncStrategy>(v));
         KOREADER_STORE.saveToFile();
       },
-      "koSyncBehavior", StrId::STR_SYNC_SERVER));
+      "koSyncNewer", StrId::STR_SYNC_SERVER));
+  add(SettingInfo::DynamicEnum(
+      StrId::STR_SYNC_OLDER, {StrId::STR_SYNC_SILENTLY, StrId::STR_SYNC_PROMPT, StrId::STR_SYNC_NEVER},
+      [] { return static_cast<uint8_t>(KOREADER_STORE.getSyncOlder()); },
+      [](uint8_t v) {
+        KOREADER_STORE.setSyncOlder(static_cast<KOReaderSyncStrategy>(v));
+        KOREADER_STORE.saveToFile();
+      },
+      "koSyncOlder", StrId::STR_SYNC_SERVER));
+  add(SettingInfo::DynamicEnum(
+      StrId::STR_AUTO_SYNC, {StrId::STR_OFF, StrId::STR_ON},
+      [] { return static_cast<uint8_t>(KOREADER_STORE.getAutoSync()); },
+      [](uint8_t v) {
+        KOREADER_STORE.setAutoSync(v != 0);
+        KOREADER_STORE.saveToFile();
+      },
+      "koAutoSync", StrId::STR_SYNC_SERVER));
 
   // Legacy fields stay in JSON for one-time status bar migration; the web
   // editor uses /api/status-bars instead of exposing these controls.

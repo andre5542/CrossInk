@@ -4,6 +4,7 @@
 #include <I18n.h>
 
 #include "CrossPointSettings.h"
+#include "KOReaderCredentialStore.h"
 #include "MappedInputManager.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
@@ -32,6 +33,8 @@ struct MenuEntry {
 
 // Display order. A section heading precedes the first visible row of its section.
 constexpr MenuEntry MENU_ENTRIES[] = {
+    {NetworkMode::STORYTELLER_LIBRARY, StrId::STR_STORYTELLER, StrId::STR_STORYTELLER_LIBRARY_DESC, UIIcon::Library,
+     MenuSection::None},
     {NetworkMode::OPDS_BROWSER, StrId::STR_OPDS_BROWSER, StrId::STR_OPDS_SERVERS, UIIcon::Opds, MenuSection::None},
     {NetworkMode::JOIN_NETWORK, StrId::STR_JOIN_NETWORK, StrId::STR_JOIN_DESC, UIIcon::Wifi, MenuSection::None},
     {NetworkMode::CONNECT_CALIBRE, StrId::STR_CALIBRE_WIRELESS, StrId::STR_CALIBRE_DESC, UIIcon::Library,
@@ -57,6 +60,9 @@ static_assert(MENU_ENTRY_COUNT <= NetworkModeSelectionActivity::MAX_MENU_ROWS, "
 
 bool entryVisible(const NetworkMode mode) {
   switch (mode) {
+    case NetworkMode::STORYTELLER_LIBRARY:
+      // Uses the Storyteller account from the sync settings.
+      return KOREADER_STORE.isStoryteller() && KOREADER_STORE.hasCredentials();
     case NetworkMode::NEARBY_STATS_SYNC:
       return SETTINGS.shouldTrackReadingStats();
     case NetworkMode::SYNC_READING_STATS:
@@ -66,6 +72,18 @@ bool entryVisible(const NetworkMode mode) {
     default:
       return true;
   }
+}
+
+// Sync Books carries stats and clippings only when the server takes them (a
+// Storyteller server syncs reading positions alone).
+StrId entryDescription(const MenuEntry& entry) {
+  if (entry.mode != NetworkMode::SYNC_BOOKS) return entry.description;
+  const bool stats = ReadingSyncUpload::canSyncReadingStats();
+  const bool clippings = ReadingSyncUpload::canSyncClippings();
+  if (stats && clippings) return entry.description;
+  if (stats) return StrId::STR_SYNC_BOOKS_STATS_DESC;
+  if (clippings) return StrId::STR_SYNC_BOOKS_CLIPPINGS_DESC;
+  return StrId::STR_SYNC_BOOKS_PROGRESS_DESC;
 }
 
 StrId sectionHeading(const MenuSection section) {
@@ -236,7 +254,7 @@ void NetworkModeSelectionActivity::buildListScreen(UiApp::ScreenType& screen) {
 
     fui::ListItem item;
     item.label = I18N.get(entry.label);
-    item.subtitle = I18N.get(entry.description);
+    item.subtitle = I18N.get(entryDescription(entry));
     if (entry.mode == NetworkMode::USB_DRIVE) {
       item.icon = fui::bitmapFromIcon(icon_usb_32);
     } else if (entry.mode == NetworkMode::NEARBY_BOOK_RECEIVE) {

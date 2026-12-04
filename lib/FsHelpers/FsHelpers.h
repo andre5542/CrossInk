@@ -1,6 +1,9 @@
 #pragma once
+
 #include <WString.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,6 +31,16 @@ DirectoryEntryVisibility directoryEntryVisibility(const char* directoryPath, con
 // writes its on-disk path to resolvedPath.
 bool resolveRootDirectoryIgnoreCase(const char* expectedPath, char* resolvedPath, size_t resolvedPathSize,
                                     bool* iterationFailed = nullptr);
+
+// The same for several names at once, with at most one pass over the root
+// folder (a name spelled exactly needs none). Bit i of the result is set when
+// expectedPaths[i] was found; resolvedPaths[i] then holds its on-disk path.
+// Callers that try names in order (".fonts", then "fonts") should use this:
+// each missing name otherwise costs a full read of a root that may hold
+// thousands of books.
+constexpr size_t MAX_ROOT_LOOKUPS = 8;
+uint8_t resolveRootDirectoriesIgnoreCase(const char* const* expectedPaths, size_t count, char* const* resolvedPaths,
+                                         size_t resolvedPathSize, bool* iterationFailed = nullptr);
 
 std::string decodeUriEscapes(const std::string& path);
 

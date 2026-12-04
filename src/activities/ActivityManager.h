@@ -176,7 +176,11 @@ class ActivityManager {
   void goToLibrary();
   void goToBrowser();
   bool goToPlugins(bool networkBootReady = false);
+  // OPDS_STORYTELLER_LIBRARY opens the Storyteller library of the sync account
+  // instead of a configured OPDS server.
+  static constexpr uint32_t OPDS_STORYTELLER_LIBRARY = 0xFFFFFFFFu;
   bool goToOpdsServer(uint32_t serverIndex, bool networkBootReady = false);
+  void goToStorytellerLibrary() { goToOpdsServer(OPDS_STORYTELLER_LIBRARY); }
   void goToReader(std::string path, bool suppressBackRelease = false, bool allowFastInitialRefresh = false,
                   bool cleanImageBaseOnEntry = false, bool keepWakeFrame = false);
   void goToReaderAndRunMenuAction(std::string path, uint8_t action);

@@ -36,6 +36,9 @@ struct OpdsEntry {
   // 257 bytes per entry, no per-description heap allocations (13 KB / feed).
   std::array<char, MAX_OPDS_DESCRIPTION_BYTES + 1> description{};
   std::string selfHref;  // OPDS 2 publication metadata document
+#if CROSSINK_OPDS_COVERS
+  std::string thumbnailHref;  // opds-spec.org/image/thumbnail (or full image)
+#endif
   bool indirect = false;
   bool unsupportedAcquisition = false;  // Purchase or LCP service required
 };
@@ -136,6 +139,12 @@ class OpdsBookView {
  *     }
  *   }
  */
+// Some servers list one entry per copy of a book (Storyteller: ebook,
+// read-aloud), sharing the entry id. With a preference set, an entry whose id
+// equals the previous entry's id replaces it when the preference returns true
+// and is dropped otherwise, so a page of N books fits N entries.
+using OpdsCopyPreference = bool (*)(const OpdsEntry& kept, const OpdsEntry& next);
+
 class OpdsParser final : public Print {
  public:
   OpdsParser(OpdsEntry* entries, size_t entryCapacity);
@@ -171,6 +180,7 @@ class OpdsParser final : public Print {
   OpdsEntryView getEntries() const { return OpdsEntryView(entries, entryCount); }
   OpdsBookView getBooks() const { return OpdsBookView(entries, entryCount); }
   bool wasTruncated() const { return truncated; }
+  void setMergeCopies(OpdsCopyPreference prefer) { mergeCopies = prefer; }
 
   /**
    * Clear all parsed entries.
@@ -216,4 +226,5 @@ class OpdsParser final : public Print {
   bool errorOccured = false;
   OpdsParserError errorReason = OpdsParserError::NONE;
   bool truncated = false;
+  OpdsCopyPreference mergeCopies = nullptr;
 };

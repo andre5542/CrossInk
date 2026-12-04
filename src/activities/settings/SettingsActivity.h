@@ -383,6 +383,7 @@ class SettingsActivity final : public Activity {
 #endif
   freeink::ui::Rect simulatorSafeRect() const { return app.device().safeRect(); }
   SettingAction simulatorActiveSubmenu() const { return activeSubmenu; }
+  const std::vector<SettingInfo>& simulatorSystemSettings() const { return systemSettings; }
   bool simulatorLanguageDownloadsOpen() const { return languageDownloadsOpen && optionPopup.isActive(); }
 #endif
   void onEnter() override;

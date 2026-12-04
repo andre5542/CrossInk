@@ -91,6 +91,10 @@ class WifiSelectionActivity final : public Activity {
   // Reader flows keep the reader orientation while WiFi is selected. Button
   // hint text needs the same inverted portrait treatment in that context.
   const bool useReaderButtonHints;
+  const bool savedOnly;
+  bool savedOnlyGaveUp() const {
+    return savedOnly && (state == WifiSelectionState::NETWORK_LIST || state == WifiSelectionState::CONNECTION_FAILED);
+  }
 
   // Whether we are attempting to auto-connect or auto-scan saved networks.
   bool autoConnecting = false;
@@ -158,8 +162,10 @@ class WifiSelectionActivity final : public Activity {
   void onComplete(bool connected);
 
  public:
+  // `savedOnly`: join a saved network or give up, never showing the network
+  // list or a password prompt (automatic sync).
   explicit WifiSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool autoConnect = true,
-                                 bool useReaderButtonHints = false);
+                                 bool useReaderButtonHints = false, bool savedOnly = false);
   void onEnter() override;
   void onExit() override;
   void loop() override;

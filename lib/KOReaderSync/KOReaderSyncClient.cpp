@@ -31,6 +31,7 @@
 
 #include "KOReaderCredentialStore.h"
 #include "Memory.h"
+#include "StorytellerSync.h"
 #include "SyncJsonAllocator.h"
 
 #ifndef SIMULATOR
@@ -298,6 +299,7 @@ class ProgressRequest final : public SyncLog::Request {
                              : result == STORAGE_ERROR                                   ? "storage-error"
                              : result == NO_CREDENTIALS                                  ? "no-credentials"
                              : result == RESPONSE_TOO_LARGE                              ? "response-too-large"
+                             : result == BOOK_NOT_FOUND                                  ? "book-not-found"
                                                                                          : "invalid-response");
     return result;
   }
@@ -305,6 +307,12 @@ class ProgressRequest final : public SyncLog::Request {
 }  // namespace
 
 KOReaderSyncClient::Error KOReaderSyncClient::authenticate() {
+  if (KOREADER_STORE.isStoryteller()) {
+    ProgressRequest request("POST", "/api/v2/token", lastHttpCode);
+    lastHttpCode = 0;
+    lastTransportError = 0;
+    return request.finish(StorytellerSync::authenticate());
+  }
   ProgressRequest request("GET", "/users/auth", lastHttpCode);
 
   lastHttpCode = 0;
@@ -431,6 +439,8 @@ KOReaderSyncClient::Error KOReaderSyncClient::createUser() {
   ProgressRequest request("POST", "/users/create", lastHttpCode);
 
   lastHttpCode = 0;
+  // Storyteller accounts come from an invitation on the server.
+  if (KOREADER_STORE.isStoryteller()) return request.finish(SERVER_ERROR);
   if (!KOREADER_STORE.hasCredentials()) {
     LOG_DBG("KOSync", "No credentials configured");
     return request.finish(NO_CREDENTIALS);
@@ -468,7 +478,13 @@ KOReaderSyncClient::Error KOReaderSyncClient::createUser() {
 }
 
 KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& documentHash,
-                                                          KOReaderProgress& outProgress) {
+                                                          KOReaderProgress& outProgress, const KOReaderMetadata* hint) {
+  if (KOREADER_STORE.isStoryteller()) {
+    ProgressRequest request("GET", "/api/v3/books/:book/progress", lastHttpCode);
+    lastHttpCode = 0;
+    lastTransportError = 0;
+    return request.finish(StorytellerSync::getProgress(documentHash, hint, outProgress));
+  }
   ProgressRequest request("GET", "/syncs/progress/:document", lastHttpCode);
 
   lastHttpCode = 0;
@@ -636,6 +652,12 @@ KOReaderSyncClient::Error putResult(const int httpCode) {
 }  // namespace
 
 KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgress& progress) {
+  if (KOREADER_STORE.isStoryteller()) {
+    ProgressRequest request("POST", "/api/v3/books/:book/progress", lastHttpCode);
+    lastHttpCode = 0;
+    lastTransportError = 0;
+    return request.finish(StorytellerSync::updateProgress(progress));
+  }
   ProgressRequest request("PUT", "/syncs/progress", lastHttpCode);
 
   lastHttpCode = 0;
@@ -667,6 +689,8 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgressBatch(std::vector<KO
   lastTransportError = 0;
   if (!KOREADER_STORE.hasCredentials()) return request.finish(NO_CREDENTIALS);
   if (items.empty()) return request.finish(OK);
+  // Storyteller saves one book per request; the caller then PUTs each book.
+  if (KOREADER_STORE.isStoryteller()) return request.finish(BATCH_UNSUPPORTED);
   const std::string url = KOREADER_STORE.getBaseUrl() + "/api/v1/progress/batch";
   // Serialize, then release the items and the JSON tree before the TLS
   // connection allocates its buffers: only the body is alive during the request.
@@ -751,6 +775,8 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgressChanges(const uint32_t 
   ProgressRequest request("GET", "/api/v1/progress/changes", lastHttpCode);
 
   lastHttpCode = 0;
+  // Storyteller has no change feed: bulk sync walks the books one by one.
+  if (KOREADER_STORE.isStoryteller()) return request.finish(FEED_UNSUPPORTED);
   lastTransportError = 0;
   page = {};
   if (!KOREADER_STORE.hasCredentials()) return request.finish(NO_CREDENTIALS);
@@ -798,6 +824,11 @@ bool KOReaderSyncClient::readerId(char* out, const size_t capacity) {
 }
 
 std::string KOReaderSyncClient::errorString(Error error) {
+  // A rejected Storyteller link (expired after 30 days, or revoked): say how
+  // to fix it instead of blaming a password the reader never had.
+  if (error == AUTH_FAILED && lastHttpCode == 401 && KOREADER_STORE.reliesOnLinkedToken()) {
+    return tr(STR_STORYTELLER_LINK_EXPIRED);
+  }
   if (lastHttpCode > 0 &&
       (error == AUTH_FAILED || error == JSON_ERROR || error == INVALID_AUTH_RESPONSE || error == RESPONSE_TOO_LARGE)) {
     const char* reason =
@@ -833,6 +864,8 @@ std::string KOReaderSyncClient::errorString(Error error) {
     case FEED_UNSUPPORTED:
     case BATCH_UNSUPPORTED:
       return tr(STR_KOREADER_SYNC_HTTP_404);
+    case BOOK_NOT_FOUND:
+      return tr(STR_STORYTELLER_BOOK_NOT_FOUND);
     default:
       return tr(STR_UNKNOWN_ERROR);
   }

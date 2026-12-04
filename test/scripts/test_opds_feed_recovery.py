@@ -103,7 +103,9 @@ struct OpdsBookBrowserActivity {
   int selectorIndex = 0, topIndex = 0;
   BrowserState state = BrowserState::ERROR;
   std::string errorMessage, searchTemplate, searchBaseUrl, currentPath;
-  std::vector<std::string> navigationHistory;
+  struct HistoryEntry { std::string path; int selectorIndex; int topIndex; };
+  std::vector<HistoryEntry> navigationHistory;
+  void pushHistory() { navigationHistory.push_back({currentPath, selectorIndex, topIndex}); }
   void showLoadingBeforeFetch() {}
   void performSearch(const std::string&);
   struct { std::string url = "http://opds.example/recent", username, password; } server;
@@ -238,7 +240,7 @@ int main() {
   browser.searchTemplate = "search{?query,title,author}";
   browser.performSearch("a & café");
   assert(HttpDownloader::requestedUrl == "http://opds.example/catalog/fiction/search?query=a%20%26%20caf%C3%A9");
-  assert(browser.navigationHistory.back() == "/catalog/fiction/index.json?page=1");
+  assert(browser.navigationHistory.back().path == "/catalog/fiction/index.json?page=1");
   browser.searchBaseUrl.clear();
   browser.currentPath = "/catalog/fiction/index.json?page=1";
   browser.searchTemplate = "{?query}";

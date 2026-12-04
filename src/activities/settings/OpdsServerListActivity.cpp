@@ -4,8 +4,14 @@
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <strings.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <cstring>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
@@ -25,6 +31,38 @@ namespace fui = freeink::ui;
 namespace {
 constexpr fui::ActionId ACTION_ROW = 1;
 
+// KOReader's default OPDS catalogs (plugins/opds.koplugin/main.lua), offered
+// under "Add Server". Names are the catalogs' own and are not translated.
+struct OpdsPreset {
+  const char* name;
+  const char* url;
+};
+constexpr OpdsPreset OPDS_PRESETS[] = {
+    {"Project Gutenberg", "https://m.gutenberg.org/ebooks.opds/?format=opds"},
+    {"Standard Ebooks", "https://standardebooks.org/feeds/opds"},
+    {"ManyBooks", "http://manybooks.net/opds/index.php"},
+    {"Internet Archive", "https://bookserver.archive.org/"},
+    {"Fireside Folio", "https://firesidefolio.com/opds/catalog/v2"},
+    {"textos.info", "https://www.textos.info/catalogo.atom"},
+    {"Gallica", "https://gallica.bnf.fr/opds"},
+};
+
+// "https://host/path/" and "host/path" name the same catalog.
+std::string_view urlKey(std::string_view url) {
+  const size_t scheme = url.find("://");
+  if (scheme != std::string_view::npos) url.remove_prefix(scheme + 3);
+  while (!url.empty() && url.back() == '/') url.remove_suffix(1);
+  return url;
+}
+
+bool presetAdded(const OpdsPreset& preset) {
+  const std::string_view key = urlKey(preset.url);
+  const auto& servers = OPDS_STORE.getServers();
+  return std::any_of(servers.begin(), servers.end(), [key](const auto& server) {
+    const std::string_view other = urlKey(server.url);
+    return other.size() == key.size() && strncasecmp(other.data(), key.data(), key.size()) == 0;
+  });
+}
 }  // namespace
 
 int OpdsServerListActivity::getItemCount() const {
@@ -134,17 +172,7 @@ void OpdsServerListActivity::handleSelection() {
     if (selectedIndex < serverCount) {
       activityManager.goToOpdsServer(static_cast<uint32_t>(selectedIndex));
     } else {
-      auto editor = makeUniqueNoThrow<OpdsSettingsActivity>(renderer, mappedInput, -1);
-      if (!editor) {
-        LOG_ERR("OPDS", "OOM: OPDS settings activity");
-        return;
-      }
-      startActivityForResult(std::move(editor), [this](const ActivityResult&) {
-        OPDS_STORE.loadFromFile();
-        selectedIndex = 0;
-        topIndex = 0;
-        requestUpdate();
-      });
+      startAddServer();
     }
     return;
   }
@@ -190,8 +218,64 @@ void OpdsServerListActivity::handleSelection() {
   if (selectedIndex < serverCount) {
     startActivityForResult(std::make_unique<OpdsSettingsActivity>(renderer, mappedInput, selectedIndex), resultHandler);
   } else {
-    startActivityForResult(std::make_unique<OpdsSettingsActivity>(renderer, mappedInput, -1), resultHandler);
+    startAddServer();
   }
+}
+
+void OpdsServerListActivity::openServerEditor() {
+  auto editor = makeUniqueNoThrow<OpdsSettingsActivity>(renderer, mappedInput, -1);
+  if (!editor) {
+    LOG_ERR("OPDS", "OOM: OPDS settings activity");
+    return;
+  }
+  startActivityForResult(std::move(editor), [this](const ActivityResult&) {
+    OPDS_STORE.loadFromFile();
+    selectedIndex = 0;
+    topIndex = 0;
+    requestUpdate();
+  });
+}
+
+void OpdsServerListActivity::startAddServer() {
+  showFolderError = showSaveError = false;  // a new attempt replaces an old error
+  // Popup rows: "Custom server", then the presets not added yet. Built only
+  // when the popup opens; the popup copies the labels.
+  std::vector<std::string> labels;
+  std::vector<uint8_t> presetForRow;
+  if (OPDS_STORE.getCount() < OpdsServerStore::MAX_SERVERS) {
+    constexpr size_t PRESET_COUNT = sizeof(OPDS_PRESETS) / sizeof(OPDS_PRESETS[0]);
+    labels.reserve(PRESET_COUNT + 1);
+    presetForRow.reserve(PRESET_COUNT + 1);
+    labels.emplace_back(tr(STR_CUSTOM_SERVER));
+    presetForRow.push_back(UINT8_MAX);
+    for (size_t i = 0; i < PRESET_COUNT; ++i) {
+      if (presetAdded(OPDS_PRESETS[i])) continue;
+      labels.emplace_back(OPDS_PRESETS[i].name);
+      presetForRow.push_back(static_cast<uint8_t>(i));
+    }
+  }
+  if (labels.size() <= 1) {
+    openServerEditor();  // nothing to offer (or the list is full: the editor explains)
+    return;
+  }
+  optionPopup.show(StrId::STR_ADD_SERVER, labels, 0, [this, presetForRow](const int row) {
+    if (row <= 0 || row >= static_cast<int>(presetForRow.size())) {
+      openServerEditor();
+      return;
+    }
+    const OpdsPreset& preset = OPDS_PRESETS[presetForRow[row]];
+    OpdsServer server;
+    server.name = preset.name;
+    server.url = preset.url;
+    if (!OPDS_STORE.addServer(server)) {
+      LOG_ERR("OPDS", "Cannot add preset %s", preset.name);
+      showSaveError = true;
+    } else {
+      LOG_INF("OPDS", "Added preset %s", preset.name);
+    }
+    requestUpdate();
+  });
+  requestUpdate();
 }
 
 void OpdsServerListActivity::listScreen(UiApp::ScreenType& screen, void* user) {

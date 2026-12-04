@@ -153,10 +153,16 @@ void CrossPointState::toJson(JsonDocument& doc) const {
   doc["pendingOverlayReturnHome"] = pendingOverlayResume.returnHomeAfterReaderFlow;
   doc["pendingOverlayReaderOrientation"] = pendingOverlayResume.readerOrientation;
   doc["pendingOverlayPreserveReaderOrientation"] = pendingOverlayResume.preserveReaderOrientation;
+  doc["autoSyncBookPath"] = autoSyncBookPath;
+  doc["autoSyncSpine"] = autoSyncSpine;
+  doc["autoSyncPage"] = autoSyncPage;
 }
 
 bool CrossPointState::fromJson(JsonVariantConst doc) {
   openEpubPath = doc["openEpubPath"] | "";
+  autoSyncBookPath = doc["autoSyncBookPath"] | "";
+  autoSyncSpine = doc["autoSyncSpine"] | static_cast<int16_t>(-1);
+  autoSyncPage = doc["autoSyncPage"] | static_cast<int16_t>(-1);
   favoriteSleepImagePath = doc["favoriteSleepImagePath"] | "";
   preferredSleepFolderPath = doc["preferredSleepFolderPath"] | "";
   std::fill_n(recentSleepImages, SLEEP_RECENT_COUNT, static_cast<uint16_t>(0));

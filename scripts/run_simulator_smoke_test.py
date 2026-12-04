@@ -461,6 +461,8 @@ def run_smoke(args: argparse.Namespace) -> int:
         env["CROSSINK_SIMULATOR_SMOKE_TEST"] = "1"
         if args.wifi_transmit_power:
             env["CROSSINK_SIMULATOR_SMOKE_WIFI_POWER"] = "1"
+        if args.online_updates:
+            env["CROSSINK_SIMULATOR_SMOKE_ONLINE_UPDATES"] = "1"
         if args.image_display:
             env["CROSSINK_SIMULATOR_SMOKE_IMAGE_DISPLAY"] = "1"
         if args.tilt_settings:
@@ -563,6 +565,10 @@ def run_smoke(args: argparse.Namespace) -> int:
         print("Simulator did not complete Wi-Fi transmit-power checks", file=sys.stderr)
         return 2
 
+    if args.online_updates and "Simulator smoke test passed: online updates" not in proc.stdout:
+        print("Simulator did not complete online-update checks", file=sys.stderr)
+        return 2
+
     if args.settings_back and "Simulator smoke test passed: settings back zones" not in proc.stdout:
         print("Simulator did not complete the Settings back-zone checks", file=sys.stderr)
         return 2
@@ -646,6 +652,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--env", choices=("simulator", "simulator-X3", "x4-classic-simulator", "sticky-simulator", "x4-pro-simulator"), default="simulator",
                         help="PlatformIO simulator environment to build and run")
     parser.add_argument("--status-bar-lifecycle", action="store_true", help="Exercise reader settings return and reflow")
+    parser.add_argument("--online-updates", action="store_true", help="Check online updates are off by default and the toggle reveals Check for Updates")
     parser.add_argument("--wifi-transmit-power", action="store_true", help="Check Wi-Fi power defaults, device picker and persistence")
     parser.add_argument("--image-display", action="store_true", help="Check combined image choices and saved preference compatibility")
     parser.add_argument("--tilt-settings", action="store_true", help="Check tilt preference visibility, device editing and persistence")

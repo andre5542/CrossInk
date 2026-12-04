@@ -612,6 +612,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t sleepTimeoutMinutes = 10;
   // Quarter-dBm ceiling; 0 preserves the driver's default transmit power.
   uint8_t wifiTransmitPower = 0;
+  // Online (OTA) firmware updates. Off by default: this build is a Storyteller
+  // fork, and upstream release checks would replace it with stock CrossInk.
+  uint8_t otaUpdatesEnabled = 0;
   // E-ink refresh frequency (default 15 pages)
   uint8_t refreshFrequency = REFRESH_15;
   uint8_t hyphenationEnabled = 0;

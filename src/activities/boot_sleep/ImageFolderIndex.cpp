@@ -423,13 +423,15 @@ bool selectFromCache(const std::string& directory, const bool includePng, const 
 }  // namespace
 
 bool resolveBootScreenDirectory(std::string& directory) {
-  char resolvedPath[256] = {};  // FAT long filenames are at most 255 bytes.
-  if (!FsHelpers::resolveRootDirectoryIgnoreCase("/.bootscreen", resolvedPath, sizeof(resolvedPath)) &&
-      !FsHelpers::resolveRootDirectoryIgnoreCase("/bootscreen", resolvedPath, sizeof(resolvedPath))) {
-    return false;
-  }
-
-  directory = resolvedPath;
+  // Both names in one pass over the root, which may hold thousands of books.
+  // A match differs only in letter case, so it is as long as the name.
+  char hidden[16];
+  char visible[16];
+  const char* const names[] = {"/.bootscreen", "/bootscreen"};
+  char* const resolved[] = {hidden, visible};
+  const uint8_t found = FsHelpers::resolveRootDirectoriesIgnoreCase(names, 2, resolved, sizeof(hidden));
+  if (!found) return false;
+  directory = (found & 1) ? hidden : visible;
   return true;
 }
 

@@ -102,6 +102,19 @@ TEST_F(KOReaderLongChapter, PreservesPercentageFallbackForMissingAnchorInReadabl
   EXPECT_EQ(mapped.pageNumber, percentageOnly.pageNumber);
 }
 
+TEST_F(KOReaderLongChapter, UsesPercentageWhenRemoteChapterIsNotInThisBook) {
+  // Another edition (or a read-aloud copy) can name a chapter this book lacks.
+  // Its paragraph numbers belong to that chapter, not to the one the
+  // percentage picks here.
+  const auto mapped =
+      ProgressMapper::toCrossPoint(epub, {"/body/DocFragment[3]/body/section[1]/p[5]/text()[1].1", 0.9f}, 0, 480);
+  EXPECT_TRUE(mapped.valid);
+  const auto percentageOnly = ProgressMapper::toCrossPoint(epub, {"", 0.9f}, 0, 480);
+  EXPECT_EQ(mapped.spineIndex, percentageOnly.spineIndex);
+  EXPECT_EQ(mapped.pageNumber, percentageOnly.pageNumber);
+  EXPECT_FALSE(mapped.hasVisibleTextOffset);
+}
+
 TEST_F(KOReaderLongChapter, PreservesReoptimizationReasonForMissingSourceMap) {
   epub->sourceMapRequired = true;
   const auto mapped = ProgressMapper::toKOReader(epub, {0, 471, 480}, PositionCoordinateSpace::SourceDocument);

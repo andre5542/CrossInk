@@ -10,6 +10,7 @@
 #include "KOReaderCredentialStore.h"
 #include "MappedInputManager.h"
 #include "SilentRestart.h"
+#include "activities/settings/KOReaderAuthActivity.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/TouchHeaderBackButton.h"
@@ -37,17 +38,24 @@ enum Row : uint8_t {
   ROW_AUTHENTICATE,
   ROW_INCLUDE_STATS,
   ROW_INCLUDE_CLIPPINGS,
-  ROW_SYNC_BEHAVIOR,
+  ROW_SYNC_NEWER,
+  ROW_SYNC_OLDER,
+  ROW_AUTO_SYNC,
   ROW_DOCUMENT_MATCHING,
   ROW_SEND_METADATA,
   ROW_COUNT
 };
 constexpr StrId ROW_LABELS[ROW_COUNT] = {
-    StrId::STR_USERNAME,        StrId::STR_PASSWORD,        StrId::STR_SYNC_SERVER_URL, StrId::STR_SERVER_TYPE,
-    StrId::STR_CUSTOM_HEADER_1, StrId::STR_CUSTOM_HEADER_2, StrId::STR_SIGN_UP,         StrId::STR_AUTHENTICATE,
-    StrId::STR_READING_STATS,   StrId::STR_CLIPPINGS,       StrId::STR_SYNC_BEHAVIOR,   StrId::STR_DOCUMENT_MATCHING,
-    StrId::STR_SEND_METADATA};
-constexpr StrId SERVER_TYPES[] = {StrId::STR_CROSSPOINT, StrId::STR_KOSYNC_SERVER, StrId::STR_OTHER};
+    StrId::STR_USERNAME,        StrId::STR_PASSWORD,          StrId::STR_SYNC_SERVER_URL, StrId::STR_SERVER_TYPE,
+    StrId::STR_CUSTOM_HEADER_1, StrId::STR_CUSTOM_HEADER_2,   StrId::STR_SIGN_UP,         StrId::STR_AUTHENTICATE,
+    StrId::STR_READING_STATS,   StrId::STR_CLIPPINGS,         StrId::STR_SYNC_NEWER,      StrId::STR_SYNC_OLDER,
+    StrId::STR_AUTO_SYNC,       StrId::STR_DOCUMENT_MATCHING, StrId::STR_SEND_METADATA};
+// KOReaderSyncStrategy order.
+constexpr StrId SYNC_STRATEGIES[] = {StrId::STR_SYNC_SILENTLY, StrId::STR_SYNC_PROMPT, StrId::STR_SYNC_NEVER};
+static_assert(sizeof(SYNC_STRATEGIES) / sizeof(SYNC_STRATEGIES[0]) == KOREADER_SYNC_STRATEGY_COUNT);
+constexpr StrId SERVER_TYPES[] = {StrId::STR_CROSSPOINT, StrId::STR_KOSYNC_SERVER, StrId::STR_OTHER,
+                                  StrId::STR_STORYTELLER};
+static_assert(sizeof(SERVER_TYPES) / sizeof(SERVER_TYPES[0]) == KOREADER_SERVER_TYPE_COUNT);
 constexpr fui::ActionId ACTION_ROW = 1;
 
 bool serverLacksExtensions() { return KOREADER_STORE.getServerSupport() == SyncServerSupport::UNSUPPORTED; }
@@ -201,8 +209,8 @@ void KOReaderSettingsActivity::handleSelection() {
       break;
     }
     case ROW_SERVER_TYPE:
-      optionPopup.show(StrId::STR_SERVER_TYPE, SERVER_TYPES, 3, static_cast<int>(KOREADER_STORE.getServerType()),
-                       [this](int selected) {
+      optionPopup.show(StrId::STR_SERVER_TYPE, SERVER_TYPES, KOREADER_SERVER_TYPE_COUNT,
+                       static_cast<int>(KOREADER_STORE.getServerType()), [this](int selected) {
                          if (selected == static_cast<int>(KOREADER_STORE.getServerType())) return;
                          KOREADER_STORE.setServerType(static_cast<KOReaderServerType>(selected));
                          KOREADER_STORE.saveToFile();
@@ -234,9 +242,17 @@ void KOReaderSettingsActivity::handleSelection() {
       break;
     }
     case ROW_SIGN_UP:
-      // Create a new account on the sync server with the entered credentials
+      // Storyteller accounts come from an invitation on the server, so this
+      // row links an existing account by code instead of signing up.
+      if (KOREADER_STORE.isStoryteller()) {
+        silentRestartToNetwork(NetworkBootTarget::KOREADER_AUTH,
+                               static_cast<uint32_t>(KOReaderAuthActivity::Mode::LINK));
+        break;
+      }
+      // Create a new account on the sync server with the entered credentials.
       if (!KOREADER_STORE.hasCredentials()) return;
-      silentRestartToNetwork(NetworkBootTarget::KOREADER_AUTH, 1);
+      silentRestartToNetwork(NetworkBootTarget::KOREADER_AUTH,
+                             static_cast<uint32_t>(KOReaderAuthActivity::Mode::SIGN_UP));
       break;
     case ROW_AUTHENTICATE:
       // Can't authenticate without credentials
@@ -262,15 +278,28 @@ void KOReaderSettingsActivity::handleSelection() {
       requestUpdate();
       break;
     }
-    case ROW_SYNC_BEHAVIOR: {
-      const auto current = KOREADER_STORE.getSyncBehavior();
-      KOREADER_STORE.setSyncBehavior(current == KOReaderSyncBehavior::ASK_EVERY_TIME
-                                         ? KOReaderSyncBehavior::SMART
-                                         : KOReaderSyncBehavior::ASK_EVERY_TIME);
-      KOREADER_STORE.saveToFile();
+    case ROW_SYNC_NEWER:
+    case ROW_SYNC_OLDER: {
+      const bool newer = selectedIndex == ROW_SYNC_NEWER;
+      const auto current = newer ? KOREADER_STORE.getSyncNewer() : KOREADER_STORE.getSyncOlder();
+      optionPopup.show(newer ? StrId::STR_SYNC_NEWER : StrId::STR_SYNC_OLDER, SYNC_STRATEGIES,
+                       KOREADER_SYNC_STRATEGY_COUNT, static_cast<int>(current), [newer](const int selected) {
+                         const auto strategy = static_cast<KOReaderSyncStrategy>(selected);
+                         if (newer) {
+                           KOREADER_STORE.setSyncNewer(strategy);
+                         } else {
+                           KOREADER_STORE.setSyncOlder(strategy);
+                         }
+                         KOREADER_STORE.saveToFile();
+                       });
       requestUpdate();
       break;
     }
+    case ROW_AUTO_SYNC:
+      KOREADER_STORE.setAutoSync(!KOREADER_STORE.getAutoSync());
+      KOREADER_STORE.saveToFile();
+      requestUpdate();
+      break;
     case ROW_DOCUMENT_MATCHING: {
       // Every book gets a new id, so warn before resetting the sync state.
       auto confirmation = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, std::string{},
@@ -319,7 +348,9 @@ void KOReaderSettingsActivity::fillRow(const uint16_t row, fui::ListItem& item) 
       break;
     }
     case ROW_PASSWORD:
-      rowValue = KOREADER_STORE.getPassword().empty() ? tr(STR_NOT_SET) : "******";
+      rowValue = !KOREADER_STORE.getPassword().empty()  ? "******"
+                 : KOREADER_STORE.hasStorytellerToken() ? tr(STR_LINKED)
+                                                        : tr(STR_NOT_SET);
       break;
     case ROW_SERVER_URL:
       rowValue = KOREADER_STORE.getServerUrl();
@@ -340,6 +371,12 @@ void KOReaderSettingsActivity::fillRow(const uint16_t row, fui::ListItem& item) 
       if (rowValue.empty()) rowValue = tr(STR_NOT_SET);
       break;
     case ROW_SIGN_UP:
+      if (KOREADER_STORE.isStoryteller()) {
+        item.label = tr(STR_LINK_WITH_CODE);
+        if (KOREADER_STORE.hasStorytellerToken()) rowValue = tr(STR_LINKED);
+        break;
+      }
+      [[fallthrough]];
     case ROW_AUTHENTICATE:
       if (needsCredentials) rowValue = std::string("[") + tr(STR_SET_CREDENTIALS_FIRST) + "]";
       break;
@@ -355,10 +392,16 @@ void KOReaderSettingsActivity::fillRow(const uint16_t row, fui::ListItem& item) 
             row == ROW_INCLUDE_STATS ? KOREADER_STORE.getSyncStats() : KOREADER_STORE.getSyncClippings();
       }
       break;
-    case ROW_SYNC_BEHAVIOR:
+    case ROW_SYNC_NEWER:
       item.sectionHeading = tr(STR_SYNC_OPTIONS);
-      rowValue =
-          KOREADER_STORE.getSyncBehavior() == KOReaderSyncBehavior::SMART ? tr(STR_SMART_SYNC) : tr(STR_ASK_EVERY_TIME);
+      rowValue = I18N.get(SYNC_STRATEGIES[static_cast<int>(KOREADER_STORE.getSyncNewer())]);
+      break;
+    case ROW_SYNC_OLDER:
+      rowValue = I18N.get(SYNC_STRATEGIES[static_cast<int>(KOREADER_STORE.getSyncOlder())]);
+      break;
+    case ROW_AUTO_SYNC:
+      item.toggle = true;
+      item.toggleChecked = KOREADER_STORE.getAutoSync();
       break;
     case ROW_DOCUMENT_MATCHING:
       rowValue = KOREADER_STORE.getMatchMethod() == DocumentMatchMethod::FILENAME ? tr(STR_FILENAME) : tr(STR_BINARY);

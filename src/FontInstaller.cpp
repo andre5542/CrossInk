@@ -119,12 +119,14 @@ FontInstaller::Error FontInstaller::deleteFamily(const char* familyName) {
   if (registry_.lastDiscoveryFailed()) return Error::SD_WRITE_ERROR;
   const auto* scalable = registry_.findSummary(familyName);
   if (scalable && scalable->isScalable()) {
-    const char* roots[] = {SdCardFontRegistry::FONTS_DIR_HIDDEN, SdCardFontRegistry::FONTS_DIR_VISIBLE};
-    for (const char* root : roots) {
-      char resolved[32];
-      if (FsHelpers::resolveRootDirectoryIgnoreCase(root, resolved, sizeof(resolved)) &&
-          !deleteScalableFamily(resolved, familyName))
-        return Error::SD_WRITE_ERROR;
+    // Both font folders in one pass over the root, which may hold thousands of books.
+    const char* const roots[] = {SdCardFontRegistry::FONTS_DIR_HIDDEN, SdCardFontRegistry::FONTS_DIR_VISIBLE};
+    char hidden[32];
+    char visible[32];
+    char* const resolved[] = {hidden, visible};
+    const uint8_t found = FsHelpers::resolveRootDirectoriesIgnoreCase(roots, 2, resolved, sizeof(hidden));
+    for (size_t i = 0; i < 2; ++i) {
+      if ((found & (1u << i)) && !deleteScalableFamily(resolved[i], familyName)) return Error::SD_WRITE_ERROR;
     }
     if (strcmp(SETTINGS.sdFontFamilyName, familyName) == 0) {
       SETTINGS.sdFontFamilyName[0] = '\0';

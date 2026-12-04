@@ -160,6 +160,8 @@ void CrossPointWebServerActivity::onNetworkModeSelected(const NetworkMode mode) 
     modeName = "Connect to Calibre";
   } else if (mode == NetworkMode::OPDS_BROWSER) {
     modeName = "OPDS Browser";
+  } else if (mode == NetworkMode::STORYTELLER_LIBRARY) {
+    modeName = "Storyteller";
   } else if (mode == NetworkMode::CREATE_HOTSPOT) {
     modeName = "Create Hotspot";
   } else if (mode == NetworkMode::NEARBY_STATS_SYNC) {
@@ -209,6 +211,10 @@ void CrossPointWebServerActivity::onNetworkModeSelected(const NetworkMode mode) 
     activityManager.goToBrowser();
     return;
   }
+  if (mode == NetworkMode::STORYTELLER_LIBRARY) {
+    activityManager.goToStorytellerLibrary();
+    return;
+  }
 
   networkMode = mode;
   isApMode = (mode == NetworkMode::CREATE_HOTSPOT);
@@ -237,6 +243,7 @@ void CrossPointWebServerActivity::onNetworkModeSelected(const NetworkMode mode) 
         activityManager.goToUsbDrive();
         break;
       case NetworkMode::OPDS_BROWSER:
+      case NetworkMode::STORYTELLER_LIBRARY:
       case NetworkMode::NEARBY_STATS_SYNC:
       case NetworkMode::NEARBY_BOOK_RECEIVE:
       case NetworkMode::SYNC_BOOKS:

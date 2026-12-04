@@ -34,9 +34,10 @@ size_t OpdsFeedParser::write(const uint8_t* bytes, size_t length) {
       ++start;
       continue;
     }
-    if (byte == '<')
+    if (byte == '<') {
       xml = makeUniqueNoThrow<OpdsParser>(entries, capacity);
-    else if (byte == '{') {
+      if (xml) xml->setMergeCopies(mergeCopies);
+    } else if (byte == '{') {
       json = makeUniqueNoThrow<OpdsJsonParser>(entries, capacity);
       if (json) json->setPreferredLanguage(language);
     } else {
