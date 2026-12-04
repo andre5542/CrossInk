@@ -28,6 +28,7 @@
 #include "ReaderUtils.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
+#include "WifiCredentialStore.h"
 #include "activities/ActivityManager.h"
 #include "activities/home/RecentBookProgress.h"
 #include "activities/network/WifiSelectionActivity.h"
@@ -176,6 +177,7 @@ void KOReaderSyncActivity::saveProgressAndReturn(const CrossPointPosition& posit
   }
   RecentBookProgress::saveCachedEpubPercent(*epub, position.spineIndex, position.pageNumber, pageCount);
   progressSucceeded = true;
+  recordSettledPosition(position.spineIndex, position.pageNumber);
   if (!uploadExtras()) return;
   syncSucceeded = true;
   returnToSource();
@@ -191,6 +193,11 @@ void KOReaderSyncActivity::returnToSource() {
       setResult(std::move(result));
     }
     finish();
+    return;
+  }
+  if (autoMode == AutoSyncMode::CLOSE) {
+    // The book was being closed when its position was sent.
+    activityManager.goHome();
     return;
   }
   const PendingOverlayResume& resume = APP_STATE.pendingOverlayResume;
@@ -284,14 +291,67 @@ bool KOReaderSyncActivity::consumeInitialConfirmRelease() {
   return true;
 }
 
-bool KOReaderSyncActivity::smartSyncEnabled() const {
-  return KOREADER_STORE.getSyncBehavior() == KOReaderSyncBehavior::SMART;
+KOReaderSyncDecision KOReaderSyncActivity::decide() const {
+  if (autoMode == AutoSyncMode::CLOSE) {
+    // Leaving the book: never jump and never ask. Send this position unless
+    // the server already holds a further one from another device.
+    return remoteProgress.percentage > localProgress.percentage ? KOReaderSyncDecision::KEEP_LOCAL
+                                                                : KOReaderSyncDecision::KEEP_LOCAL_AND_SYNC;
+  }
+  return KOREADER_STORE.decide(localProgress.percentage, remoteProgress.percentage);
+}
+
+int KOReaderSyncActivity::resultOptionCount() const { return localProgress.valid ? 3 : 2; }
+
+void KOReaderSyncActivity::chooseResultOption(const int option) {
+  // Use server, Keep local and sync, Keep local; without a usable local
+  // position only Use server and Keep local.
+  if (option == 0) {
+    saveProgressAndReturn(remotePosition);
+  } else if (option == 1 && localProgress.valid) {
+    performUpload();
+  } else {
+    keepLocal();
+  }
+}
+
+void KOReaderSyncActivity::keepLocal() {
+  LOG_INF("KOSync", "Keeping this reader's position: %s", epubPath.c_str());
+  if (folderSync) {
+    skipBook();
+    return;
+  }
+  recordSettledPosition(currentSpineIndex, currentPage);
+  // Stats and clippings do not depend on the progress choice.
+  if (!uploadExtras()) return;
+  syncSucceeded = true;
+  if (!decidedSilently) {
+    returnToSource();
+    return;
+  }
+  {
+    RenderLock lock(*this);
+    state = SYNC_COMPLETE;
+    keptLocal = true;
+  }
+  markAutoReturn();
+  requestUpdate(true);
+}
+
+void KOReaderSyncActivity::recordSettledPosition(const int spineIndex, const int pageNumber) {
+  // Bulk syncs and close-time syncs leave the book, so there is nothing to compare later.
+  if (folderSync || autoMode == AutoSyncMode::CLOSE || epubPath.empty()) return;
+  APP_STATE.autoSyncBookPath = epubPath;
+  APP_STATE.autoSyncSpine = static_cast<int16_t>(spineIndex);
+  APP_STATE.autoSyncPage = static_cast<int16_t>(pageNumber);
+  APP_STATE.saveToFile();
 }
 
 void KOReaderSyncActivity::markAutoReturn() { autoReturnAt = millis() + AUTO_RETURN_DELAY_MS; }
 
 void KOReaderSyncActivity::completeAlreadySynced() {
   progressSucceeded = true;
+  recordSettledPosition(currentSpineIndex, currentPage);
   if (!uploadExtras()) return;
   syncSucceeded = true;
   if (folderSync) {
@@ -593,14 +653,20 @@ void KOReaderSyncActivity::finishComparison(const KOReaderSyncClient::Error resu
     return;
   }
 
-  if (smartSyncEnabled()) {
-    if (delta > 0) {
+  const KOReaderSyncDecision decision = decide();
+  decidedSilently = decision != KOReaderSyncDecision::ASK;
+  switch (decision) {
+    case KOReaderSyncDecision::USE_SERVER:
+      saveProgressAndReturn(remotePosition);
+      return;
+    case KOReaderSyncDecision::KEEP_LOCAL_AND_SYNC:
       performUpload();
       return;
-    }
-
-    saveProgressAndReturn(remotePosition);
-    return;
+    case KOReaderSyncDecision::KEEP_LOCAL:
+      keepLocal();
+      return;
+    case KOReaderSyncDecision::ASK:
+      break;
   }
   if (background) {
     deferChoice();
@@ -613,9 +679,9 @@ void KOReaderSyncActivity::finishComparison(const KOReaderSyncClient::Error resu
 
     // Default to the option that corresponds to the furthest progress
     if (localProgress.percentage > remoteProgress.percentage) {
-      selectedOption = 1;  // Upload local progress
+      selectedOption = 1;  // Keep local and sync
     } else {
-      selectedOption = 0;  // Apply remote progress
+      selectedOption = 0;  // Use server
     }
   }
   requestUpdate(true);
@@ -715,6 +781,7 @@ void KOReaderSyncActivity::performUpload() {
 
   if (result == KOReaderSyncClient::OK) {
     progressSucceeded = true;
+    recordSettledPosition(currentSpineIndex, currentPage);
     if (!uploadExtras()) return;
   }
 
@@ -741,9 +808,7 @@ void KOReaderSyncActivity::performUpload() {
     RenderLock lock(*this);
     state = UPLOAD_COMPLETE;
   }
-  if (smartSyncEnabled()) {
-    markAutoReturn();
-  }
+  if (decidedSilently) markAutoReturn();
   requestUpdate(true);
 }
 
@@ -858,7 +923,9 @@ void KOReaderSyncActivity::onEnter() {
     if (hasReaderOrientation) ReaderUtils::applyOrientation(renderer, readerOrientation);
     // Zero means no reader override; valid orientations are encoded one-based.
     const uint32_t orientationPayload = hasReaderOrientation ? static_cast<uint32_t>(readerOrientation) + 1 : 0;
-    if (!silentRestartToNetwork(NetworkBootTarget::KOREADER_SYNC, orientationPayload)) {
+    // The automatic-sync mode rides in the payload's second byte.
+    const uint32_t payload = orientationPayload | (static_cast<uint32_t>(autoMode) << 8);
+    if (!silentRestartToNetwork(NetworkBootTarget::KOREADER_SYNC, payload)) {
       // This handoff has no book object/path of its own. Keep Back functional
       // after the checked restart refuses to discard a dirty filesystem.
       epubPath = APP_STATE.openEpubPath;
@@ -907,10 +974,22 @@ void KOReaderSyncActivity::onEnter() {
 
   // Check for credentials first
   if (!KOREADER_STORE.hasCredentials()) {
+    if (autoMode != AutoSyncMode::NONE) {
+      returnToSource();
+      return;
+    }
     state = NO_CREDENTIALS;
     requestUpdate();
     return;
   }
+  // Automatic sync never asks for a network: without a saved one, go on reading.
+  if (autoMode != AutoSyncMode::NONE && !hasActiveStationWifiConnection() && WIFI_STORE.getCredentialCount() == 0) {
+    LOG_INF("KOSync", "Auto sync skipped: no saved Wi-Fi network");
+    returnToSource();
+    return;
+  }
+  if (autoMode != AutoSyncMode::NONE)
+    LOG_INF("KOSync", "Auto sync on %s", autoMode == AutoSyncMode::OPEN ? "open" : "close");
 
   sdFontSystem.releaseForNetwork(renderer);
 
@@ -962,8 +1041,9 @@ void KOReaderSyncActivity::onEnter() {
   // Launch WiFi selection subactivity
   LOG_INF("KOSync", "launch WiFi selection free=%u maxAlloc=%u stack=%u", ESP.getFreeHeap(), ESP.getMaxAllocHeap(),
           static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
-  startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput, true, true),
-                         [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });
+  startActivityForResult(
+      std::make_unique<WifiSelectionActivity>(renderer, mappedInput, true, true, autoMode != AutoSyncMode::NONE),
+      [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });
 }
 
 void KOReaderSyncActivity::onExit() {
@@ -985,7 +1065,7 @@ void KOReaderSyncActivity::onExit() {
 
   if (wifiActivated && !folderSync) {
     wifiOff();
-    if (APP_STATE.pendingOverlayResume.returnsToBookList()) {
+    if (autoMode == AutoSyncMode::CLOSE || APP_STATE.pendingOverlayResume.returnsToBookList()) {
       silentRestart();
     } else {
       silentRestartToReader(true);
@@ -1074,9 +1154,10 @@ void KOReaderSyncActivity::render(RenderLock&&) {
 
     ProgressSyncComparison::drawCards(renderer, screen, metrics, top, cards[0], cards[1]);
 
-    const auto actions = ProgressSyncComparison::actionLayout(renderer, screen, metrics, hasTouch, folderSync ? 3 : 2);
-    const char* actionLabels[] = {tr(STR_APPLY_REMOTE), localProgress.valid ? tr(STR_UPLOAD_LOCAL) : tr(STR_CANCEL),
-                                  tr(STR_SKIP_BOOK)};
+    const int optionCount = resultOptionCount();
+    const auto actions = ProgressSyncComparison::actionLayout(renderer, screen, metrics, hasTouch, optionCount);
+    const char* actionLabels[] = {
+        tr(STR_USE_SERVER), localProgress.valid ? tr(STR_KEEP_LOCAL_AND_SYNC) : tr(STR_KEEP_LOCAL), tr(STR_KEEP_LOCAL)};
     TouchActionButtons::draw(renderer, actions, actionLabels, selectedOption, selectedOption, UI_10_FONT_ID);
 
     // Bottom button hints. In a bulk sync Back leaves the whole sync, not this book.
@@ -1092,7 +1173,9 @@ void KOReaderSyncActivity::render(RenderLock&&) {
               ? TouchHeaderBackButton::contentTop(renderer, mappedInput, screen.y) + metrics.verticalSpacing
               : screen.y + screen.height / 3;
     top += UITheme::drawCenteredWrappedText(renderer, textArea, UI_10_FONT_ID, top,
-                                            state == UPLOAD_COMPLETE ? tr(STR_UPLOAD_SUCCESS) : tr(STR_ALREADY_SYNCED),
+                                            state == UPLOAD_COMPLETE ? tr(STR_UPLOAD_SUCCESS)
+                                            : keptLocal              ? tr(STR_SYNC_KEPT_LOCAL)
+                                                                     : tr(STR_ALREADY_SYNCED),
                                             2, true, EpdFontFamily::BOLD, 4) +
            24;
     // Same per-data lines as the failure and bulk result screens.
@@ -1194,6 +1277,8 @@ void KOReaderSyncActivity::loop() {
   }
 
   if (state == NO_CREDENTIALS || state == SYNC_FAILED || state == UPLOAD_COMPLETE || state == SYNC_COMPLETE) {
+    // An automatic sync never waits on its result or failure screen.
+    if (autoMode != AutoSyncMode::NONE && autoReturnAt == 0) markAutoReturn();
     if (autoReturnAt != 0 && millis() >= autoReturnAt) {
       returnToSource();
       return;
@@ -1206,19 +1291,8 @@ void KOReaderSyncActivity::loop() {
   }
 
   if (state == SHOWING_RESULT) {
-    const int optionCount = folderSync ? 3 : 2;
-    auto chooseSelected = [this] {
-      if (selectedOption == 0) {
-        saveProgressAndReturn(remotePosition);
-      } else if (selectedOption == 1) {
-        if (localProgress.valid)
-          performUpload();
-        else
-          returnToSource();
-      } else if (selectedOption == 2) {
-        skipBook();
-      }
-    };
+    const int optionCount = resultOptionCount();
+    auto chooseSelected = [this] { chooseResultOption(selectedOption); };
 
     {
       const auto actions =

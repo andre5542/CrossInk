@@ -762,6 +762,16 @@ void ActivityManager::processPendingActivities() {
         currentActivity->handleExternalReaderMenuAction(action);
       }
 
+      if (pendingAction == PendingAction::None && currentActivity->isEpubReaderActivity() &&
+          !APP_STATE.pendingOverlayResume.valid()) {
+        currentActivity->startAutoSyncOnOpen();
+      } else if (pendingAction == PendingAction::None && currentActivity->isHomeActivity() &&
+                 !APP_STATE.autoSyncBookPath.empty()) {
+        // Back at Home: the next opening of that book syncs again.
+        APP_STATE.autoSyncBookPath.clear();
+        APP_STATE.saveToFile();
+      }
+
       if (pendingAction == PendingAction::None && APP_STATE.pendingOverlayResume.valid()) {
         const PendingOverlayResume resume = APP_STATE.pendingOverlayResume;
         if (resume.returnHomeAfterReaderFlow && currentActivity->isEpubReaderActivity() &&

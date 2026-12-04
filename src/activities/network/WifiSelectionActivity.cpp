@@ -192,10 +192,12 @@ const char* wifiAuthName(const int authMode) {
 }  // namespace
 
 WifiSelectionActivity::WifiSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                             const bool autoConnect, const bool useReaderButtonHints)
+                                             const bool autoConnect, const bool useReaderButtonHints,
+                                             const bool savedOnly)
     : Activity("WifiSelection", renderer, mappedInput),
       allowAutoConnect(autoConnect),
       useReaderButtonHints(useReaderButtonHints),
+      savedOnly(savedOnly),
       uiTarget(makeUiTarget(renderer)),
       app(uiTarget, uiTarget.deviceContext()) {}
 
@@ -871,6 +873,11 @@ void WifiSelectionActivity::checkConnectionStatus() {
 }
 
 void WifiSelectionActivity::loop() {
+  if (savedOnlyGaveUp()) {
+    LOG_INF("WIFI", "No saved network joined; giving up without the network list");
+    onComplete(false);
+    return;
+  }
   if (TouchHeaderBackButton::wasTapped(mappedInput, renderer)) {
     switch (state) {
       case WifiSelectionState::SCANNING:
@@ -1231,6 +1238,8 @@ void WifiSelectionActivity::render(RenderLock&&) {
   if (state == WifiSelectionState::PASSWORD_ENTRY || state == WifiSelectionState::HIDDEN_SSID_ENTRY) {
     return;
   }
+  // The next loop() gives up; never flash the list it would offer.
+  if (savedOnlyGaveUp()) return;
 
   renderer.clearScreen();
 
