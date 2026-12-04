@@ -1,13 +1,13 @@
 name: Storyteller firmware
 
-# Builds the X3/X4 and X4 Classic firmware for the Storyteller branch on every
-# push and publishes it as the "Storyteller (latest build)" pre-release, which
-# each run replaces. Needs only the repository's own GITHUB_TOKEN, so it works
+# Builds the X3/X4 and X4 Classic firmware from main on every push and
+# publishes it as the "Storyteller (latest build)" pre-release, which each run
+# replaces. Needs only the repository's own GITHUB_TOKEN, so it works
 # on a fork (unlike release.yml / release_candidate.yml, which publish to the
 # upstream asset repositories with RELEASE_PAT).
 on:
   push:
-    branches: [feat/storyteller-sync]
+    branches: [main]
   workflow_dispatch:
 
 permissions:

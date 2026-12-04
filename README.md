@@ -1,6 +1,18 @@
-> **This is a personal fork of [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader)** with a focus on improved fonts and minimal reading stats.
-
-> **Branch `feat/storyteller-sync`** adds [Storyteller](https://storyteller-platform.dev/docs/welcome) support: position sync with Storyteller's phone app and read-aloud player, account linking by code, and a Storyteller library under File Transfer with background "Download all" and covers. It has been tested in the simulator against a local Storyteller server, not yet on a real reader. See [Storyteller](./docs/storyteller.md). Firmware built from this branch by GitHub Actions is on the [Storyteller latest build](../../releases/tag/storyteller-latest) pre-release.
+> **This is a personal fork of [CrossInk](https://github.com/uxjulia/CrossInk)** (itself a fork of [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader)) that adds [Storyteller](https://storyteller-platform.dev/docs/welcome) support. It is not affiliated with CrossInk, CrossPoint or the Storyteller project. For CrossInk itself, use [uxjulia/CrossInk](https://github.com/uxjulia/CrossInk) and please don't report this fork's changes there. Everything below the list of fork changes is CrossInk's own README.
+>
+> **What this fork adds** (see [Storyteller](./docs/storyteller.md) and the [changelog](./CHANGELOG.md)):
+>
+> - **Position sync with Storyteller**, shared with its phone app and read-aloud player. Link the account by code (with a QR code) instead of typing a password.
+> - **Storyteller library** under `File Transfer > Storyteller`: search, collections, series and authors, with covers, and `Download all` that keeps downloading in the background while you browse.
+> - **Kindle-style sync choices**: `Server is ahead` and `Server is behind`, each `Silently`, `Prompt` or `Never`, and a conflict screen with `Use server`, `Keep local and sync` and `Keep local`.
+> - **Sync on Open and Close**: syncs when a book opens and when you leave it, over Wi-Fi the reader already knows.
+> - **Online updates off by default**, so an official CrossInk release never replaces this build by accident. Turn them on in `Settings > System > Advanced`.
+>
+> Tested in the simulator against a Storyteller server, not yet on a real reader. GitHub Actions builds `main` into the [Storyteller latest build](../../releases/tag/storyteller-latest) pre-release.
+>
+> ---
+>
+> _CrossInk's README:_ CrossInk is a personal fork of [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader) with a focus on improved fonts and minimal reading stats.
 
 ### Supported Devices
 
@@ -55,7 +67,6 @@ My goal with this fork was to maintain the core Crosspoint firmware while integr
 - All-time reading stats [syncing](./docs/reading-stats-sync.md) between two CrossInk devices.
 - Reading [progress sync](./docs/nearby-position-sync.md) between two CrossInk devices.
 - Added customizable Auto Page Turn Interval (anything between 5-120 seconds).
-- [Storyteller](./docs/storyteller.md) sync and library browsing (branch `feat/storyteller-sync`).
 - `Add Server` offers KOReader's default OPDS catalogs (Project Gutenberg, Standard Ebooks and others).
 - A Library screen that lists every book on the SD card, with search, sorting, and a list or cover grid view for recently opened books.
 - To view a more detailed list for each version, visit the [releases](https://github.com/uxjulia/CrossInk/releases) page to read release notes.
