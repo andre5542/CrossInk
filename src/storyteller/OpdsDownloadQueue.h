@@ -10,7 +10,7 @@
 #include <string>
 
 #include "OpdsServerStore.h"
-#include "network/OpdsAuthHeaders.h"
+#include "storyteller/OpdsAuthHeaders.h"
 
 /**
  * A download queue on the SD card, worked through by a background task.
