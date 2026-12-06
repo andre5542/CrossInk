@@ -15,6 +15,34 @@ namespace {
 constexpr char FILENAME_FORMAT_AUTHOR_TITLE[] = "author_title";
 constexpr char FILENAME_FORMAT_TITLE_AUTHOR[] = "title_author";
 constexpr char FILENAME_FORMAT_SERVER[] = "server_filename";
+
+// Catalogs an earlier build added to fresh cards that a reader cannot use
+// without a login or a browser. Removed on load while they still have no
+// login; the Gutenberg mobile address moves to www.
+struct RetiredPreset {
+  const char* name;
+  const char* url;
+  const char* replacement;  // null: remove
+};
+constexpr RetiredPreset RETIRED_PRESETS[] = {
+    {"Project Gutenberg", "https://m.gutenberg.org/ebooks.opds/?format=opds", "https://www.gutenberg.org/ebooks.opds/"},
+    {"Standard Ebooks", "https://standardebooks.org/feeds/opds", nullptr},
+    {"ManyBooks", "http://manybooks.net/opds/index.php", nullptr},
+    {"Gallica (French)", "https://gallica.bnf.fr/opds", nullptr},
+};
+
+// True when `server` should be kept (possibly with a new URL).
+bool updateRetiredPreset(OpdsServer& server, bool& changed) {
+  if (!server.username.empty() || !server.password.empty()) return true;
+  for (const auto& retired : RETIRED_PRESETS) {
+    if (server.name != retired.name || server.url != retired.url) continue;
+    changed = true;
+    if (!retired.replacement) return false;
+    server.url = retired.replacement;
+    return true;
+  }
+  return true;
+}
 }  // namespace
 
 const char* opdsFilenameFormatToJson(const OpdsFilenameFormat format) {
@@ -106,11 +134,15 @@ bool OpdsServerStore::fromJson(JsonVariantConst doc) {
     if (status == obfuscation::DecodeStatus::INVALID && server.password.empty()) {
       LOG_ERR("OPS", "Ignoring unreadable password for OPDS server: %s", server.name.c_str());
     }
+    if (!updateRetiredPreset(server, needsResave)) {
+      LOG_INF("OPS", "Removed unusable default catalog: %s", server.name.c_str());
+      continue;
+    }
     servers.push_back(std::move(server));
   }
 
   if (needsResave) {
-    LOG_DBG("OPS", "Resaving JSON with obfuscated passwords");
+    LOG_DBG("OPS", "Resaving OPDS servers");
     requestResave();
   }
 
@@ -140,6 +172,7 @@ bool OpdsServerStore::loadFromFile() {
 bool OpdsServerStore::seedDefaults() {
   servers.reserve(OPDS_PRESET_COUNT);
   for (const auto& preset : OPDS_PRESETS) {
+    if (!preset.seed) continue;
     OpdsServer server;
     server.name = preset.name;
     server.url = preset.url;

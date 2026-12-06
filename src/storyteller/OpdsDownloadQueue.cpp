@@ -84,7 +84,12 @@ OpdsDownloadQueue& OpdsDownloadQueue::instance() {
   return queue;
 }
 
-bool OpdsDownloadQueue::append(const std::string& url, const std::string& path, const std::string& title) {
+bool OpdsDownloadQueue::append(const std::string& link, const std::string& path, const std::string& title) {
+  std::string url = link;
+  if (!StorytellerSync::keepEbookOnly(url)) {
+    LOG_INF(TAG, "Not queued (no plain ebook): %s", title.c_str());
+    return false;
+  }
   {
     FileLock lock(*this);
     if (!appendLine(QUEUE_PATH, url, path, title)) return false;
@@ -410,7 +415,9 @@ void OpdsDownloadQueue::run() {
     char* url = line.get();
     char* path = std::strchr(url, '\t');
     char* title = path ? std::strchr(path + 1, '\t') : nullptr;
-    if (!path || !title || url[0] == '#') {
+    std::string ebookUrl;
+    if (path) ebookUrl.assign(url, static_cast<size_t>(path - url));
+    if (!path || !title || url[0] == '#' || !StorytellerSync::keepEbookOnly(ebookUrl)) {
       offset = next;  // cancelled, malformed or overlong line
       if (remaining_.load() > 0) remaining_.fetch_sub(1);
       continue;
@@ -427,7 +434,14 @@ void OpdsDownloadQueue::run() {
     const uint32_t book = urlKey(url);
     currentBook_.store(book);
     HttpDownloader::DownloadOptions options;
-    options.shouldCancel = [this, book] { return stopRequested_.load() || skipBook_.load() == book; };
+    uint8_t polls = 0;
+    options.shouldCancel = [this, book, &polls] {
+      // Polled between network buffers. Every few buffers, give the main and
+      // render tasks a tick: on the single-core C3 a busy download at equal
+      // priority otherwise leaves the screen slow to answer buttons.
+      if (++polls % 4 == 0) vTaskDelay(1);
+      return stopRequested_.load() || skipBook_.load() == book;
+    };
     options.bufferSize = DOWNLOAD_BUFFER_SIZE;
     options.reserveFullRecord = true;
     options.transport = HttpDownloader::Transport::WOLFSSL;

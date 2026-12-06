@@ -929,6 +929,19 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
   FsFile file;
   bool fileOpen = false;
   bool checkpointFailed = false;
+  // Bytes known to be on the card (synced). The card is synced every
+  // CHECKPOINT_BYTES rather than after every network buffer: a sync rewrites
+  // the directory entry and FAT sectors, so syncing each 1 KB buffer turned a
+  // 16 MB book into tens of thousands of small SD writes, held the shared SPI
+  // bus away from the display and wore out the card's patience (writes started
+  // failing after a few MB on an X3).
+  constexpr size_t CHECKPOINT_BYTES = 64 * 1024;
+  size_t syncedBytes = 0;
+  size_t unsyncedBytes = 0;
+  // After a failed SD write, the next attempt reopens the file at syncedBytes
+  // (overwriting anything after it) instead of appending.
+  bool reopenAtSynced = false;
+  uint8_t writeRetries = 0;
 #ifndef SIMULATOR
   bool spaceChecked = false;
 #endif
@@ -957,7 +970,10 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
       }
     }
 #endif
-    if (sink.resumeOffset > 0) {
+    if (reopenAtSynced) {
+      file = Storage.open(writePath.c_str(), O_WRONLY);
+      if (file && !file.seekSet(sink.resumeOffset)) file.close();
+    } else if (sink.resumeOffset > 0) {
       file = Storage.open(writePath.c_str(), O_WRONLY | O_APPEND);
     } else {
       fileOpen = Storage.openFileForWrite("HTTP", writePath.c_str(), file);
@@ -975,7 +991,16 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
 
   sink.write = [&](const uint8_t* data, size_t len) {
     if (!openOutputFile()) return false;
-    if (FsHelpers::writeAndCheckpoint(file, data, len)) return true;
+    if (len == 0) return true;
+    if (data && file.write(data, len) == len) {
+      unsyncedBytes += len;
+      if (unsyncedBytes < CHECKPOINT_BYTES) return true;
+      if (file.sync()) {
+        syncedBytes = sink.downloaded + len;
+        unsyncedBytes = 0;
+        return true;
+      }
+    }
     checkpointFailed = true;
     LOG_ERR("HTTP", "Failed to checkpoint downloaded bytes");
     return false;
@@ -990,6 +1015,8 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
     }
     const size_t before = sink.resumeOffset;
     sink.downloaded = before;
+    syncedBytes = before;
+    unsyncedBytes = 0;
     sink.rangeIgnored = sink.retryable = sink.invalidResponse = false;
     sink.responseEnd = 0;
     result = runGet(url, username, password, options.authorizationOrigin, sink, bufferSize, options.transport);
@@ -998,10 +1025,25 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
       const bool synced = file.sync();
       const bool closed = file.close();
       fileOpen = false;
-      if (!synced || !closed) {
+      if (synced && closed) {
+        syncedBytes = sink.downloaded;
+      } else {
         LOG_ERR("HTTP", "Failed to finish downloaded file");
         result = FILE_ERROR;
       }
+    }
+    if (result == FILE_ERROR && checkpointFailed && !insufficientSpace && !sink.validator.empty() && writeRetries < 3 &&
+        !isCancelRequested(sink.cancelFlag, sink.shouldCancel)) {
+      // A failed SD write (a busy or briefly unresponsive card) does not lose
+      // the download: continue from the last synced byte with a Range request
+      // for the same version (If-Range), on a fresh file handle.
+      ++writeRetries;
+      checkpointFailed = false;
+      reopenAtSynced = true;
+      sink.resumeOffset = syncedBytes;
+      LOG_INF("HTTP", "SD write failed; resuming at byte %zu (retry %u)", syncedBytes, writeRetries);
+      delay(200);
+      continue;
     }
     if (result != HTTP_ERROR || (!sink.retryable && !sink.rangeIgnored)) break;
     if (sink.rangeIgnored || (sink.downloaded > 0 && sink.validator.empty())) {

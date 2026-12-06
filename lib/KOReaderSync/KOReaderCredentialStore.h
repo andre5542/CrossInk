@@ -194,8 +194,8 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   // this; `local` and `remote` are 0..1.
   KOReaderSyncDecision decide(float local, float remote) const;
   // Automatic sync triggers. OPEN checks the server as a book opens, CLOSE
-  // sends the position as it closes, WAKE checks the open book after power on,
-  // SLEEP sends the open book's position before sleeping.
+  // sends the position as it closes. WAKE / SLEEP extend them to power on and
+  // off: power on counts as an open, power off as a close.
   static constexpr uint8_t AUTO_SYNC_OPEN = 1;
   static constexpr uint8_t AUTO_SYNC_CLOSE = 2;
   static constexpr uint8_t AUTO_SYNC_WAKE = 4;

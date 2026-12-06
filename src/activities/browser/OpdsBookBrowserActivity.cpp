@@ -100,6 +100,10 @@ OpdsBookBrowserActivity::OpdsBookBrowserActivity(GfxRenderer& renderer, MappedIn
 
 void OpdsBookBrowserActivity::onEnter() {
   Activity::onEnter();
+  // The download queue lives for one visit: leaving restarts the reader, and
+  // books left from an earlier visit (including failed ones) are dropped
+  // rather than retried behind the reader's back.
+  if (storytellerLibrary && !OpdsDownloadQueue::instance().running()) OpdsDownloadQueue::instance().discard();
 
   sdFontSystem.releaseLoadedFont(renderer);
 
@@ -950,8 +954,18 @@ void OpdsBookBrowserActivity::navigateToEntry(const OpdsEntry& entry, const bool
     auto dialog = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_STOP_DOWNLOADS), "");
     if (!dialog) return;
     startActivityForResult(std::move(dialog), [this](const ActivityResult& result) {
-      // The book in flight stays queued and starts over on Resume.
-      if (!result.isCancelled) OpdsDownloadQueue::instance().requestStop();
+      if (!result.isCancelled) {
+        // Stop clears the queue: the book in flight is abandoned and the
+        // waiting ones dropped, so nothing is left to resume.
+        auto& queue = OpdsDownloadQueue::instance();
+        if (queue.stop(20000)) queue.discard();
+        RenderLock lock;
+        if (currentPath.empty()) {
+          buildStorytellerMenu();
+        } else {
+          markDownloadedEntries();
+        }
+      }
       requestUpdate();
     });
     return;
@@ -1146,6 +1160,14 @@ void OpdsBookBrowserActivity::requestDownload(const OpdsEntry& selectedBook) {
   }
   const std::string feedUrl = UrlUtils::buildUrl(server.url, currentPath);
   DownloadRequest request{UrlUtils::resolveReference(feedUrl, book.href), book.title, std::move(path), book.author};
+  if (storytellerLibrary && !StorytellerSync::keepEbookOnly(request.url)) {
+    // Read-aloud or audio only: nothing the reader should download.
+    RenderLock lock;
+    state = BrowserState::ERROR;
+    errorMessage = tr(STR_STORYTELLER_NO_EBOOK);
+    requestUpdate();
+    return;
+  }
   if (server.useServerFilename) {
     downloadBook(std::move(request));
     return;
