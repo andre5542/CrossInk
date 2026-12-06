@@ -49,3 +49,8 @@ Refer to https://freeink.org/llms.txt for guidance.
 - Storyteller serves every cover variant as WebP (or AVIF), whatever `Accept` says, even though its OPDS feed labels thumbnails `image/jpeg`; covers go through `lib/WebPDecoder` (`CROSSINK_OPDS_WEBP`). andre5542/storyteller `fix/opds-jpeg-covers` adds `format=jpeg` (and Accept negotiation); without WebP, covers on the X3/X4 cost about 5 KB of flash.
 - Its OPDS lists a book once per format under one `urn:uuid` id, the read-aloud copy titled `<title> (readaloud)`; that EPUB contains the whole narration.
 - Fork layout: Storyteller code lives in `src/storyteller/` and `lib/Storyteller/` to keep rebases on CrossInk cheap. Fork-added `OpdsBookBrowserActivity` and `KOReaderAuthActivity` members are defined in `src/storyteller/*Storyteller.cpp`; put new Storyteller-only members there, not in the upstream `.cpp`.
+
+## Fork releases / OTA
+
+- OTA reads `andre5542/CrossInk` `/releases/latest` (`src/network/OtaUpdater.h`), which skips pre-releases. `.github/workflows/storyteller-firmware.yml` publishes each `main` push as `v<base>.<run number>` with `firmware-x3-x4.bin` / `firmware-x4-classic.bin`; the four-part version is what makes each build compare newer.
+- GitHub disables Actions on forks until re-enabled in the repo settings; with them off, pushes create no check suites at all. Workflow dispatch is refused from cloud sessions (403), so a build is started by merging a commit into `main`.
