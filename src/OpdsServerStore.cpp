@@ -16,32 +16,39 @@ constexpr char FILENAME_FORMAT_AUTHOR_TITLE[] = "author_title";
 constexpr char FILENAME_FORMAT_TITLE_AUTHOR[] = "title_author";
 constexpr char FILENAME_FORMAT_SERVER[] = "server_filename";
 
-// Catalogs an earlier build added to fresh cards that a reader cannot use
-// without a login or a browser. Removed on load while they still have no
-// login; the Gutenberg mobile address moves to www.
-struct RetiredPreset {
+// Version 2 (\"catalogs\": 2): every KOReader catalog is in OPDS_PRESETS.
+// A card seeded by version 1 had ManyBooks, Gallica and Standard Ebooks
+// removed by the build that followed it; they are offered back once.
+constexpr int CATALOGS_VERSION = 2;
+
+// Addresses an earlier build wrote for a preset. Matching one marks the card
+// as seeded with defaults, and the address moves to the current one.
+struct EarlierPreset {
   const char* name;
   const char* url;
-  const char* replacement;  // null: remove
+  const char* current;  // null: the URL is already current
 };
-constexpr RetiredPreset RETIRED_PRESETS[] = {
+constexpr EarlierPreset EARLIER_PRESETS[] = {
     {"Project Gutenberg", "https://m.gutenberg.org/ebooks.opds/?format=opds", "https://www.gutenberg.org/ebooks.opds/"},
-    {"Standard Ebooks", "https://standardebooks.org/feeds/opds", nullptr},
-    {"ManyBooks", "http://manybooks.net/opds/index.php", nullptr},
-    {"Gallica (French)", "https://gallica.bnf.fr/opds", nullptr},
+    {"ManyBooks", "http://manybooks.net/opds/index.php", "https://manybooks.net/opds/index.php"},
 };
 
-// True when `server` should be kept (possibly with a new URL).
-bool updateRetiredPreset(OpdsServer& server, bool& changed) {
-  if (!server.username.empty() || !server.password.empty()) return true;
-  for (const auto& retired : RETIRED_PRESETS) {
-    if (server.name != retired.name || server.url != retired.url) continue;
+bool isDefaultCatalog(const OpdsServer& server) {
+  for (const auto& preset : OPDS_PRESETS)
+    if (server.name == preset.name && server.url == preset.url) return true;
+  return false;
+}
+
+// Moves an earlier preset address to the current one. Entries with a login
+// are the user's own and stay as they are.
+void updateEarlierPreset(OpdsServer& server, bool& changed) {
+  if (!server.username.empty() || !server.password.empty()) return;
+  for (const auto& earlier : EARLIER_PRESETS) {
+    if (server.name != earlier.name || server.url != earlier.url || !earlier.current) continue;
+    server.url = earlier.current;
     changed = true;
-    if (!retired.replacement) return false;
-    server.url = retired.replacement;
-    return true;
+    return;
   }
-  return true;
 }
 }  // namespace
 
@@ -84,6 +91,7 @@ bool applyOpdsDownloadFolder(JsonVariantConst object, std::string& folder) {
 }
 
 void OpdsServerStore::toJson(JsonDocument& doc) const {
+  doc["catalogs"] = CATALOGS_VERSION;
   JsonArray arr = doc["servers"].to<JsonArray>();
   for (const auto& server : servers) {
     JsonObject obj = arr.add<JsonObject>();
@@ -134,11 +142,13 @@ bool OpdsServerStore::fromJson(JsonVariantConst doc) {
     if (status == obfuscation::DecodeStatus::INVALID && server.password.empty()) {
       LOG_ERR("OPS", "Ignoring unreadable password for OPDS server: %s", server.name.c_str());
     }
-    if (!updateRetiredPreset(server, needsResave)) {
-      LOG_INF("OPS", "Removed unusable default catalog: %s", server.name.c_str());
-      continue;
-    }
+    updateEarlierPreset(server, needsResave);
     servers.push_back(std::move(server));
+  }
+
+  if ((doc["catalogs"] | 0) < CATALOGS_VERSION) {
+    restoreDefaults(needsResave);
+    needsResave = true;  // record the version so this runs once
   }
 
   if (needsResave) {
@@ -169,10 +179,28 @@ bool OpdsServerStore::loadFromFile() {
   return seedDefaults();
 }
 
+// A card whose list still holds one of the catalogs a fresh card starts with
+// was seeded by an earlier build: add back the catalogs it is missing. A card
+// that only holds the user's own servers is left alone.
+void OpdsServerStore::restoreDefaults(bool& changed) {
+  if (std::none_of(servers.begin(), servers.end(), isDefaultCatalog)) return;
+  for (const auto& preset : OPDS_PRESETS) {
+    if (servers.size() >= MAX_SERVERS) break;
+    const bool present = std::any_of(servers.begin(), servers.end(),
+                                     [&preset](const OpdsServer& server) { return server.url == preset.url; });
+    if (present) continue;
+    OpdsServer server;
+    server.name = preset.name;
+    server.url = preset.url;
+    servers.push_back(std::move(server));
+    changed = true;
+    LOG_INF("OPS", "Restored default catalog: %s", preset.name);
+  }
+}
+
 bool OpdsServerStore::seedDefaults() {
   servers.reserve(OPDS_PRESET_COUNT);
   for (const auto& preset : OPDS_PRESETS) {
-    if (!preset.seed) continue;
     OpdsServer server;
     server.name = preset.name;
     server.url = preset.url;
