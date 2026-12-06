@@ -3,6 +3,14 @@
 #include <atomic>
 #include <string>
 
+// Fork: OTA follows andre5542/CrossInk. GitHub's /releases/latest skips
+// pre-releases, so .github/workflows/storyteller-firmware.yml publishes each
+// main build as a full release tagged v<base>.<run>, with firmware-<device>.bin
+// assets. Kept in the header so the simulator's OTA check uses the same URL.
+#ifndef CROSSINK_OTA_RELEASE_URL
+#define CROSSINK_OTA_RELEASE_URL "https://api.github.com/repos/andre5542/CrossInk/releases/latest"
+#endif
+
 class OtaUpdater {
   bool updateAvailable = false;
   std::string latestVersion;
