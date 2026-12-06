@@ -105,12 +105,12 @@ collected for you to review at the end.
 
 **Auto Sync** (Book Open, Book Close, or Open and Close) syncs a book when you
 open it, when you leave it for Home if you turned a page since, or both.
-**Sync on Wake and Sleep** does the same when the reader powers on into a book
-and before it goes to sleep (the sleep sync is skipped when the page has not
+**Also on Power On/Off** makes powering on into a book count as opening it and
+powering off as closing it (the sleep sync is skipped when the page has not
 changed since the last sync). Both only join a Wi-Fi network the reader already
 knows, never show the network list, and give up quietly when that network is
-out of range. Closing a book or going to sleep never moves you to another
-position: it sends yours unless the server already has a further one.
+out of range. Closing a book or powering off never moves you to another
+position and never asks: it always sends yours, so it runs unattended.
 
 In the reader menu, **Fetch Progress** takes the server's position when it is
 further and asks when it is behind; **Push Progress** sends this reader's

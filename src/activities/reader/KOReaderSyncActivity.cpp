@@ -308,12 +308,9 @@ KOReaderSyncDecision KOReaderSyncActivity::decide() const {
     return remoteProgress.percentage > localProgress.percentage ? KOReaderSyncDecision::USE_SERVER
                                                                 : KOReaderSyncDecision::ASK;
   }
-  if (leavesBook(autoMode)) {
-    // Leaving the book: never jump and never ask. Send this position unless
-    // the server already holds a further one from another device.
-    return remoteProgress.percentage > localProgress.percentage ? KOReaderSyncDecision::KEEP_LOCAL
-                                                                : KOReaderSyncDecision::KEEP_LOCAL_AND_SYNC;
-  }
+  // Leaving the book or powering off: never jump, never ask, always send this
+  // position (as KOReader's push on close does), so it runs unattended.
+  if (leavesBook(autoMode)) return KOReaderSyncDecision::KEEP_LOCAL_AND_SYNC;
   return KOREADER_STORE.decide(localProgress.percentage, remoteProgress.percentage);
 }
 
@@ -633,7 +630,8 @@ void KOReaderSyncActivity::prepareRemoteChapterName() {
 }
 
 void KOReaderSyncActivity::finishComparison(const KOReaderSyncClient::Error result) {
-  if (!folderSync && localPositionUnavailable && result == KOReaderSyncClient::OK && remotePosition.valid) {
+  if (!folderSync && localPositionUnavailable && result == KOReaderSyncClient::OK && remotePosition.valid &&
+      !leavesBook(autoMode)) {
     // Recovery is explicitly download-only, even when smart sync is enabled.
     prepareRemoteChapterName();
     RenderLock lock(*this);

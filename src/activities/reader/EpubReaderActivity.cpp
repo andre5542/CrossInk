@@ -5085,7 +5085,8 @@ bool EpubReaderActivity::autoSyncAvailable(const uint8_t trigger) const {
 
 bool EpubReaderActivity::startAutoSyncOnOpen() {
   // Powered on into this book: Sync on Wake checks it even if it was synced before sleeping.
-  const bool wake = APP_STATE.autoSyncWakePending && autoSyncAvailable(KOReaderCredentialStore::AUTO_SYNC_WAKE);
+  const bool wake = APP_STATE.autoSyncWakePending && autoSyncAvailable(KOReaderCredentialStore::AUTO_SYNC_WAKE) &&
+                    KOREADER_STORE.hasAutoSyncTrigger(KOReaderCredentialStore::AUTO_SYNC_OPEN);
   APP_STATE.autoSyncWakePending = false;
   if (!wake && !autoSyncAvailable(KOReaderCredentialStore::AUTO_SYNC_OPEN)) return false;
   const std::string& path = epub->getPath();
@@ -5100,7 +5101,9 @@ bool EpubReaderActivity::startAutoSyncOnOpen() {
 }
 
 bool EpubReaderActivity::startSyncOnSleep(const bool fromTimeout) {
-  if (!autoSyncAvailable(KOReaderCredentialStore::AUTO_SYNC_SLEEP)) return false;
+  if (!autoSyncAvailable(KOReaderCredentialStore::AUTO_SYNC_SLEEP) ||
+      !KOREADER_STORE.hasAutoSyncTrigger(KOReaderCredentialStore::AUTO_SYNC_CLOSE))
+    return false;
   const std::string& path = epub->getPath();
   const int spine = currentSpineIndex;
   const int page = section ? section->currentPage : nextPageNumber;
