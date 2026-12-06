@@ -659,6 +659,7 @@ const char* OpdsBookBrowserActivity::headerText() {
   return headerTitle.data();
 }
 
+#if CROSSINK_OPDS_COVERS
 void OpdsBookBrowserActivity::resetCovers() {
   coverEntry.fill(-1);
   coverFailed.reset();
@@ -760,6 +761,7 @@ void OpdsBookBrowserActivity::pumpCovers() {
     requestUpdate();
   }
 }
+#endif  // CROSSINK_OPDS_COVERS
 
 void OpdsBookBrowserActivity::offerToOpen(const std::string& path, const std::string& title) {
   auto dialog = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_OPEN_DOWNLOADED_BOOK), title);
