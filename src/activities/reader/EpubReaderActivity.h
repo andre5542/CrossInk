@@ -406,6 +406,10 @@ class EpubReaderActivity final : public Activity {
   std::atomic<bool> pendingSyncDue{false};
   // Sync on Open waits for the first chapter's layout so the server position maps to a real page.
   bool autoSyncOpenPending = false;
+  // Back from a quiet automatic sync: once the first page is up, a toast says
+  // it worked. The next page turn repaints over it.
+  bool syncedNoticeCheckPending = true;
+  void showSyncedNoticeOnce();
   void runPendingAutoSyncOnOpen();
   void flushPendingSyncMark();
   bool progressSaveRequiredAfterRelayout = false;

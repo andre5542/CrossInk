@@ -255,6 +255,9 @@ class OpdsBookBrowserActivity final : public Activity {
   bool findDownloadedPath(const OpdsEntry& book, std::string& path) const;
   // Asks, then removes a waiting (or in-flight) book from the download queue.
   void confirmCancelQueued(const OpdsEntry& book);
+  // Back out of the library while the queue runs: asks before stopping it.
+  // True when the question is up (the caller leaves it to the answer).
+  bool confirmLeaveWhileDownloading();
   // The description screen's main button: Open, Cancel (queued) or Download.
   void activateFromDescription();
   const char* descriptionActionLabel() const;

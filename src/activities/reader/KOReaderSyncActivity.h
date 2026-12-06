@@ -132,6 +132,16 @@ class KOReaderSyncActivity final : public Activity {
     NO_CREDENTIALS
   };
 
+  // An automatic sync leaves the reader's page and its "Syncing" note on the
+  // panel; it draws only to ask something or to report a failure.
+  bool quietOnPanel() const {
+    return !folderSync && isAutomatic(autoMode) &&
+           (state == WIFI_SELECTION || state == CONNECTING || state == SYNCING || state == UPLOADING ||
+            state == UPLOAD_COMPLETE || state == SYNC_COMPLETE);
+  }
+
+  // Set once render() draws; a quiet sync that never did leaves the panel as is.
+  bool panelDrawn = false;
   AutoSyncMode autoMode = AutoSyncMode::NONE;
   std::shared_ptr<Epub> epub;  // released between pre-network mapping and TLS
   std::string epubPath;

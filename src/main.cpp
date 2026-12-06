@@ -377,6 +377,13 @@ constexpr uint32_t SILENT_REBOOT_HOME_SYNC_SETTINGS = 1;
 constexpr uint32_t SILENT_REBOOT_FRONTLIGHT_VALID = 1U << 31;
 constexpr uint32_t SILENT_REBOOT_FRONTLIGHT_ON = 1U << 30;
 constexpr uint32_t SILENT_REBOOT_READER_CLEAN_IMAGE_BASE = 1U << 0;
+constexpr uint32_t SILENT_REBOOT_READER_SYNCED_NOTICE = 1U << 1;
+static bool syncedNoticePending = false;
+bool consumeSyncedNotice() {
+  const bool pending = syncedNoticePending;
+  syncedNoticePending = false;
+  return pending;
+}
 constexpr uint32_t SILENT_READER_PAGE_BUILD_MAGIC = 0xC1EAB017;
 constexpr uint32_t SILENT_READER_PAGE_BUILD_AUTO_TURN = 1U << 0;
 constexpr uint32_t NETWORK_RENDER_TASK_STACK_BYTES = 8192;
@@ -422,13 +429,28 @@ static bool syncStorageBeforeTransition() {
 #endif
 }
 
+static uint8_t decodeKOReaderSyncAutoMode(uint32_t payload);
+
+static bool keepPanelOnRestart = false;
+void keepPanelOnNextRestart() { keepPanelOnRestart = true; }
+
 static bool restartWithSilentToken(const uint32_t target, const uint32_t payload, const bool restoreUsbSerial = false) {
   if (deepSleepInProgress) return false;
   std::optional<RenderLock> lock;
   if (!RenderLock::heldByCurrentTask()) lock.emplace();
-  if (target == static_cast<uint32_t>(NetworkBootTarget::KOREADER_SYNC)) renderer.clearScreen();
-  GUI.drawPopup(renderer, tr(STR_LOADING));
-  delay(50);
+  // An automatic sync keeps the page on the panel with a small note over it:
+  // the network boot draws nothing until the sync needs an answer, and the
+  // reader repaints when it returns. Requested syncs get their own screen.
+  const bool quietSync = target == static_cast<uint32_t>(NetworkBootTarget::KOREADER_SYNC) &&
+                         KOReaderSyncActivity::isAutomatic(
+                             static_cast<KOReaderSyncActivity::AutoSyncMode>(decodeKOReaderSyncAutoMode(payload)));
+  const bool keepPanel = keepPanelOnRestart;
+  keepPanelOnRestart = false;
+  if (!keepPanel) {
+    if (target == static_cast<uint32_t>(NetworkBootTarget::KOREADER_SYNC) && !quietSync) renderer.clearScreen();
+    GUI.drawPopup(renderer, quietSync ? tr(STR_SYNCING_PROGRESS) : tr(STR_LOADING));
+    delay(50);
+  }
   // The last popup can read SD fonts. Flush after it, while rendering is
   // quiescent; a successfully detached USB volume must never be reopened here.
   if (!syncStorageBeforeTransition()) {
@@ -507,10 +529,12 @@ bool consumeSilentRestartReaderPageBuild(const std::string& bookPath, uint16_t& 
   return true;
 }
 
-bool silentRestartToReader(const bool cleanImageBaseOnEntry) {
-  LOG_DBG("MAIN", "Silent restart (target=reader cleanImageBase=%d)", cleanImageBaseOnEntry ? 1 : 0);
+bool silentRestartToReader(const bool cleanImageBaseOnEntry, const bool syncedNotice) {
+  LOG_DBG("MAIN", "Silent restart (target=reader cleanImageBase=%d synced=%d)", cleanImageBaseOnEntry ? 1 : 0,
+          syncedNotice ? 1 : 0);
   return restartWithSilentToken(SILENT_REBOOT_TARGET_READER,
-                                cleanImageBaseOnEntry ? SILENT_REBOOT_READER_CLEAN_IMAGE_BASE : 0);
+                                (cleanImageBaseOnEntry ? SILENT_REBOOT_READER_CLEAN_IMAGE_BASE : 0) |
+                                    (syncedNotice ? SILENT_REBOOT_READER_SYNCED_NOTICE : 0));
 }
 
 bool silentRestartToNetwork(const NetworkBootTarget target, const uint32_t payload) {
@@ -1465,6 +1489,8 @@ void setup() {
   const uint32_t snapshotPayload = (isSilentReboot && isValidSilentTarget) ? silentRebootPayload : 0;
   const bool cleanImageBaseOnEntry =
       snapshotTarget == SILENT_REBOOT_TARGET_READER && (snapshotPayload & SILENT_REBOOT_READER_CLEAN_IMAGE_BASE) != 0;
+  syncedNoticePending =
+      snapshotTarget == SILENT_REBOOT_TARGET_READER && (snapshotPayload & SILENT_REBOOT_READER_SYNCED_NOTICE) != 0;
   const bool isNetworkResume = snapshotTarget >= static_cast<uint32_t>(NetworkBootTarget::OTA);
   // Network screens need the reader-sized render stack on S3, including OTA
   // and KOReader Auth after their Wi-Fi child completes. C3 retains the smaller
