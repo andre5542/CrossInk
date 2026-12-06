@@ -24,6 +24,10 @@
 
 ### Fixed
 
+- Storyteller downloads in the background no longer share the network with cover and catalog requests. While a book downloads, a catalog page waits for it and covers wait their turn, so the reader never holds two connections and their buffers at once on an X3 or X4. A short cover request could also switch Wi-Fi power saving back on in the middle of a book download, which slows a transfer to a crawl; power saving now stays off until the last transfer ends.
+- Selecting a book that is waiting in the Storyteller download queue, or being saved, offers `Cancel download`. A waiting book is taken out of the queue; the book in flight stops and the queue moves on to the next one.
+- Selecting a Storyteller book that is already on the card opens it in the reader, also from its description screen (whose button now reads `Open`). A copy saved under another file name is found through the download record, and a file that is already on the card but was not recorded opens instead of being downloaded over itself.
+- A book downloaded on its own from the Storyteller library or an OPDS catalog shows in the Library's history right away, before it is opened. Books saved by `Download all` are not added, so a whole shelf does not bury the books you are reading.
 - Signing in, creating an account or linking with a code from `Settings > System > Sync Server` returns to the Sync Server screen instead of Home.
 - Applying a synced position from another edition of a book, or from Storyteller's read-aloud copy, no longer lands on the wrong page when that position is in a chapter this copy does not have. The reader now goes by the synced percentage instead of reusing the other edition's paragraph number.
 - Sync Books on an open Wi-Fi network, or one whose password you chose not to save, no longer stops at the network list for every book. The reader rejoins the network you picked until it restarts, and asks again if that network fails or you forget it.

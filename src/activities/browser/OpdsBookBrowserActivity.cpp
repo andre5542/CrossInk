@@ -27,6 +27,7 @@
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "MappedInputManager.h"
+#include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
@@ -218,14 +219,17 @@ void OpdsBookBrowserActivity::onExit() {
 void OpdsBookBrowserActivity::activateSelected() {
   if (!entries || entryCount == 0 || selectorIndex < 0 || selectorIndex >= static_cast<int>(entryCount)) return;
   auto& entry = entries[selectorIndex];
+  if (entry.type == OpdsEntryType::BOOK && storytellerLibrary && queued.test(selectorIndex)) {
+    // Waiting in (or being saved by) the background queue: offer to cancel it.
+    confirmCancelQueued(entry);
+    return;
+  }
   if (entry.type == OpdsEntryType::BOOK && downloaded.test(selectorIndex)) {
     // Like Storyteller's own apps: a book already on the card opens. Delete
     // the file to download it again.
     std::string path;
-    if ((bookPath(entry, path) && Storage.exists(path.c_str())) ||
-        (storytellerLibrary && legacyStorytellerPath(entry, path) && !nameTakenByAnotherBook(entry, path) &&
-         Storage.exists(path.c_str()))) {
-      offerToOpen(path, entry.title);
+    if (findDownloadedPath(entry, path)) {
+      openBook(path);
       return;
     }
     // Mapped but gone from the card (deleted or renamed): download it again.
@@ -285,7 +289,7 @@ void OpdsBookBrowserActivity::onDescriptionEvent(const fui::ActionEvent& event, 
   if (self->state != BrowserState::DESCRIPTION) return;
   self->app.clearTapFlash();
   if (event.value == 0)
-    self->requestDownload(self->entries[self->selectorIndex]);
+    self->activateFromDescription();
   else
     self->scrollDescription(event.value);
 }
@@ -311,7 +315,7 @@ void OpdsBookBrowserActivity::loop() {
       return;
     }
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-      requestDownload(entries[selectorIndex]);
+      activateFromDescription();
       return;
     }
     if (uiReady) {
@@ -609,7 +613,7 @@ void OpdsBookBrowserActivity::buildDescriptionScreen(UiApp::ScreenType& screen) 
                          descriptionLines[descriptionTop + row].c_str(), theme.bodyText);
   }
   const int16_t width = actions.width / 3;
-  const char* labels[] = {tr(STR_PREV_PAGE), tr(STR_DOWNLOAD), tr(STR_NEXT_PAGE)};
+  const char* labels[] = {tr(STR_PREV_PAGE), descriptionActionLabel(), tr(STR_NEXT_PAGE)};
   for (int i = 0; i < 3; ++i) {
     fui::ButtonProps button;
     button.label = labels[i];
@@ -691,10 +695,13 @@ void OpdsBookBrowserActivity::render(RenderLock&&) {
   switch (state) {
     case BrowserState::BROWSING: {
       const bool alreadyDownloaded = entryCount > 0 && downloaded.test(selectorIndex);
+      const bool waiting = entryCount > 0 && storytellerLibrary && queued.test(selectorIndex) &&
+                           entries[selectorIndex].type == OpdsEntryType::BOOK;
       const char* confirmLabel =
-          (entryCount > 0 && !alreadyDownloaded && entries[selectorIndex].type == OpdsEntryType::BOOK &&
-           !entries[selectorIndex].description[0] && entries[selectorIndex].selfHref.empty() &&
-           !entries[selectorIndex].indirect && !entries[selectorIndex].unsupportedAcquisition)
+          waiting ? tr(STR_CANCEL)
+          : (entryCount > 0 && !alreadyDownloaded && entries[selectorIndex].type == OpdsEntryType::BOOK &&
+             !entries[selectorIndex].description[0] && entries[selectorIndex].selfHref.empty() &&
+             !entries[selectorIndex].indirect && !entries[selectorIndex].unsupportedAcquisition)
               ? tr(STR_DOWNLOAD)
               : tr(STR_OPEN);
       const char* searchLabel = (!searchTemplate.empty() && selectorIndex == 0) ? tr(STR_SEARCH) : tr(STR_DIR_UP);
@@ -703,8 +710,8 @@ void OpdsBookBrowserActivity::render(RenderLock&&) {
       break;
     }
     case BrowserState::DESCRIPTION:
-      labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_DOWNLOAD), tr(STR_PREV_PAGE),
-                                     tr(STR_NEXT_PAGE));
+      labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), descriptionActionLabel(),
+                                     tr(STR_PREV_PAGE), tr(STR_NEXT_PAGE));
       break;
     case BrowserState::DOWNLOADING:
       labels = mappedInput.mapLabels(tr(STR_CANCEL), "", "", "");
@@ -1476,7 +1483,7 @@ void OpdsBookBrowserActivity::requestDownload(const OpdsEntry& selectedBook) {
     return;
   }
   const std::string feedUrl = UrlUtils::buildUrl(server.url, currentPath);
-  DownloadRequest request{UrlUtils::resolveReference(feedUrl, book.href), book.title, std::move(path)};
+  DownloadRequest request{UrlUtils::resolveReference(feedUrl, book.href), book.title, std::move(path), book.author};
   if (server.useServerFilename) {
     downloadBook(std::move(request));
     return;
@@ -1490,6 +1497,20 @@ void OpdsBookBrowserActivity::requestDownload(const OpdsEntry& selectedBook) {
   }
   if (!Storage.exists(request.filename.c_str())) {
     downloadBook(std::move(request));
+    return;
+  }
+  if (storytellerLibrary) {
+    // This book's file is already on the card (saved before the download map
+    // knew it, or the map was cleared): record it and open it rather than
+    // asking to download the same book over itself.
+    StorytellerSync::rememberDownload(request.url, request.filename);
+    {
+      RenderLock lock;
+      refreshMappedBooks();
+      markDownloadedEntries();
+      if (state == BrowserState::DESCRIPTION) state = BrowserState::BROWSING;
+    }
+    openBook(request.filename);
     return;
   }
   // Copy the destination before moving the request (argument evaluation order).
@@ -1645,6 +1666,9 @@ void OpdsBookBrowserActivity::finishDownload(DownloadRequest request, const Http
       requestUpdate();
       return;
     }
+    // A book picked on its own shows in the Library (its history) right away;
+    // Download all does not add its books, so a whole shelf does not bury it.
+    RECENT_BOOKS.addOrUpdateBook(resolvedPath, request.title, request.author, "");
     restoreCatalogAfterDownload();
     if (storytellerLibrary && state == BrowserState::BROWSING) offerToOpen(resolvedPath, request.title);
   } else if (result == HttpDownloader::FILE_EXISTS) {
@@ -2181,20 +2205,118 @@ void OpdsBookBrowserActivity::offerToOpen(const std::string& path, const std::st
       requestUpdate();
       return;
     }
-    // A restart skips onExit: stop the background downloads first, or the
-    // worker dies mid-write and can leave the queue unreadable (then deleted).
-    if (OpdsDownloadQueue::instance().running()) OpdsDownloadQueue::instance().stop(20000);
-#ifdef SIMULATOR
-    activityManager.goToReader(path, true);
-#else
-    // Leave the network boot straight into the reader, as File Transfer does.
-    APP_STATE.openEpubPath = path;
-    if (!APP_STATE.saveToFile() || !silentRestartToReader()) {
-      LOG_ERR("OPDS", "Cannot reopen into %s", path.c_str());
-      onGoHome();
-    }
-#endif
+    openBook(path);
   });
+}
+
+void OpdsBookBrowserActivity::openBook(const std::string& path) {
+  // A restart skips onExit: stop the background downloads first, or the
+  // worker dies mid-write and can leave the queue unreadable (then deleted).
+  if (OpdsDownloadQueue::instance().running()) OpdsDownloadQueue::instance().stop(20000);
+#ifdef SIMULATOR
+  activityManager.goToReader(path, true);
+#else
+  // Leave the network boot straight into the reader, as File Transfer does.
+  APP_STATE.openEpubPath = path;
+  if (!APP_STATE.saveToFile() || !silentRestartToReader()) {
+    LOG_ERR("OPDS", "Cannot reopen into %s", path.c_str());
+    onGoHome();
+  }
+#endif
+}
+
+bool OpdsBookBrowserActivity::findDownloadedPath(const OpdsEntry& book, std::string& path) const {
+  if (bookPath(book, path) && Storage.exists(path.c_str())) return true;
+  if (!storytellerLibrary) return false;
+  if (legacyStorytellerPath(book, path) && !nameTakenByAnotherBook(book, path) && Storage.exists(path.c_str())) {
+    return true;
+  }
+  // Saved under another name (an older name format, or "~<id>" for a second
+  // book with the same title): the download map has the name it was saved as.
+  struct Lookup {
+    const char* uuid;
+    const char* format;
+    std::string fileName;
+  } lookup{nullptr, nullptr, {}};
+  char uuid[40];
+  char format[StorytellerSync::DOWNLOAD_FORMAT_LEN];
+  if (!StorytellerSync::parseDownloadLink(book.href, uuid, format)) return false;
+  lookup.uuid = uuid;
+  lookup.format = format;
+  StorytellerSync::forEachMappedBook(
+      0,
+      [](const char* mappedUuid, const char* mappedFormat, const char* fileName, void* context) {
+        auto& l = *static_cast<Lookup*>(context);
+        if (*fileName && std::strcmp(mappedUuid, l.uuid) == 0 && std::strcmp(mappedFormat, l.format) == 0) {
+          l.fileName = fileName;  // the newest line wins
+        }
+      },
+      &lookup);
+  if (lookup.fileName.empty()) return false;
+  std::string folder;
+  if (!OpdsDownloadFolder::normalize(OpdsDownloadFolder::effective(server.downloadFolder, SETTINGS.opdsDownloadFolder),
+                                     folder)) {
+    return false;
+  }
+  if (folder.empty() || folder == "/") folder = STORYTELLER_FOLDER;
+  path = folder + '/' + storytellerShard(lookup.fileName) + '/' + lookup.fileName;
+  if (Storage.exists(path.c_str())) return true;
+  if (!legacyStorytellerPath(book, folder)) return false;
+  path = FsHelpers::extractFolderPath(folder);
+  if (path != "/") path += '/';
+  path += lookup.fileName;
+  return Storage.exists(path.c_str());
+}
+
+void OpdsBookBrowserActivity::confirmCancelQueued(const OpdsEntry& book) {
+  const std::string url = UrlUtils::resolveReference(UrlUtils::buildUrl(server.url, currentPath), book.href);
+  auto dialog = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_CANCEL_DOWNLOAD), book.title);
+  if (!dialog) {
+    LOG_ERR("OPDS", "Cannot allocate cancel-download dialog");
+    return;
+  }
+  dialog->setOptionLabels(StrId::STR_KEEP_DOWNLOADING, StrId::STR_CANCEL_DOWNLOAD_ACTION);
+  startActivityForResult(std::move(dialog), [this, url](const ActivityResult& result) {
+    if (!result.isCancelled && !OpdsDownloadQueue::instance().cancel(url)) {
+      LOG_INF("OPDS", "Nothing to cancel for %s", UrlUtils::forLog(url).c_str());
+    }
+    RenderLock lock;
+    if (currentPath.empty()) {
+      buildStorytellerMenu();
+    } else {
+      markDownloadedEntries();
+    }
+    requestUpdate();
+  });
+}
+
+void OpdsBookBrowserActivity::activateFromDescription() {
+  if (!entries || selectorIndex < 0 || selectorIndex >= static_cast<int>(entryCount)) return;
+  const auto& book = entries[selectorIndex];
+  std::string path;
+  if (downloaded.test(selectorIndex) && findDownloadedPath(book, path)) {
+    openBook(path);
+    return;
+  }
+  if (storytellerLibrary && queued.test(selectorIndex)) {
+    {
+      RenderLock lock;
+      state = BrowserState::BROWSING;
+      uiReady = false;
+      descriptionLines.clear();
+    }
+    confirmCancelQueued(book);
+    return;
+  }
+  requestDownload(book);
+}
+
+const char* OpdsBookBrowserActivity::descriptionActionLabel() const {
+  if (entryCount > 0 && selectorIndex >= 0 && selectorIndex < static_cast<int>(entryCount)) {
+    if (downloaded.test(selectorIndex)) return tr(STR_OPEN);
+    if (storytellerLibrary && queued.test(selectorIndex)) return tr(STR_CANCEL);
+  }
+  return tr(STR_DOWNLOAD);
 }
 
 void OpdsBookBrowserActivity::restoreCatalogAfterDownload() {

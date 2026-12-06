@@ -27,9 +27,14 @@
  *
  * Concurrency: one worker, one download at a time, and FilePublication
  * recovery must not run while it works (it would treat the in-flight staged
- * file as interrupted). wolfSSL is built SINGLE_THREADED, so for an https
- * server the worker holds networkLock() around each download, and catalog
- * requests take it too. Plain-HTTP servers browse and download in parallel.
+ * file as interrupted). The worker holds networkLock() around each download
+ * and catalog requests take it too, so only one transfer uses the network at
+ * a time. wolfSSL is built SINGLE_THREADED, which requires this for https; on
+ * the ESP32-C3 it also keeps a catalog page or cover from needing a second
+ * socket and its buffers while a book downloads (plain HTTP included).
+ *
+ * Cancelling a book overwrites the first byte of its line with '#', which
+ * every reader of the queue skips; the book in flight is aborted.
  */
 class OpdsDownloadQueue {
  public:
@@ -44,6 +49,9 @@ class OpdsDownloadQueue {
                                    void* context),
                      void* context);
   void discard();
+  // Removes the book with this download URL from the queue, aborting it when
+  // it is the book in flight. False when it is not waiting.
+  bool cancel(const std::string& url);
 
   // --- Worker ---
   // Copies the server's URL and credentials for the run. False when already
@@ -105,12 +113,18 @@ class OpdsDownloadQueue {
 
   OpdsServer server_;
   OpdsAuthHeaders authHeaders_;
-  bool tls_ = false;
   SemaphoreHandle_t netMutex_ = nullptr;
   TaskHandle_t task_ = nullptr;
   std::atomic<bool> running_{false};
   std::atomic<bool> stopRequested_{false};
   std::atomic<bool> authRejected_{false};
+  // FNV-1a of the URL in flight (0 when idle), and of a book to abort.
+  std::atomic<uint32_t> currentBook_{0};
+  std::atomic<uint32_t> skipBook_{0};
+  // Serializes queue-file access between the worker and the browser: on the
+  // card only one handle should have a file open at a time.
+  SemaphoreHandle_t fileMutex_ = nullptr;
+  class FileLock;
   std::atomic<uint16_t> done_{0};
   std::atomic<uint16_t> failed_{0};
   std::atomic<uint16_t> total_{0};
