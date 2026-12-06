@@ -12,6 +12,8 @@ HttpDownloader::DownloadError OpdsCatalogClient::get(const std::string& url, con
                                                      HttpRequestDiagnostics* diagnostics) {
   HttpRequestDiagnostics local;
   if (!diagnostics) diagnostics = &local;
+  if (!options.accept) options.accept = ACCEPT;
+  if (!options.cookies) options.cookies = &cookieJar;
   // Approximately 2.2 KiB of bounded SAX scratch, off the small network task
   // stack, only while probing. No body copy, token store, or additional feed array.
   auto challenge = !basic && !username.empty() ? makeUniqueNoThrow<OpdsAuthChallenge>() : nullptr;

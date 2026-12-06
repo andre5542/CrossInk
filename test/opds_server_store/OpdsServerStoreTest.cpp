@@ -28,7 +28,6 @@ TEST(OpdsServerStoreTest, FreshCardStartsWithKOReaderCatalogsOnce) {
   ASSERT_TRUE(store.loadFromFile());
   size_t seeded = 0;
   for (const auto& preset : OPDS_PRESETS) {
-    if (!preset.seed) continue;
     ASSERT_LT(seeded, store.getCount());
     EXPECT_EQ(store.getServer(seeded)->name, preset.name);
     EXPECT_EQ(store.getServer(seeded)->url, preset.url);
@@ -36,6 +35,7 @@ TEST(OpdsServerStoreTest, FreshCardStartsWithKOReaderCatalogsOnce) {
     ++seeded;
   }
   EXPECT_EQ(store.getCount(), seeded);
+  EXPECT_EQ(seeded, 7u);  // all of KOReader's defaults
   EXPECT_LT(OPDS_PRESET_COUNT, OpdsServerStore::MAX_SERVERS);
 
   // Removing every catalog is kept: the defaults are not added back.
@@ -45,14 +45,15 @@ TEST(OpdsServerStoreTest, FreshCardStartsWithKOReaderCatalogsOnce) {
   EXPECT_EQ(store.getCount(), 0u);
 }
 
-TEST(OpdsServerStoreTest, UnusableEarlierDefaultsAreRemovedOrMoved) {
+// A card seeded by an earlier build, then cut down to three catalogs by the
+// build after it, gets the removed KOReader catalogs back once.
+TEST(OpdsServerStoreTest, SeededCardGetsRemovedDefaultsBackOnce) {
   JsonDocument doc;
   auto arr = doc["servers"].to<JsonArray>();
   const char* old[][2] = {{"Project Gutenberg", "https://m.gutenberg.org/ebooks.opds/?format=opds"},
-                          {"Standard Ebooks", "https://standardebooks.org/feeds/opds"},
-                          {"ManyBooks", "http://manybooks.net/opds/index.php"},
-                          {"Gallica (French)", "https://gallica.bnf.fr/opds"},
-                          {"My Calibre", "http://calibre.local/opds"}};
+                          {"My Calibre", "http://calibre.local/opds"},
+                          {"Fireside Folio", "https://firesidefolio.com/opds/catalog/v2"},
+                          {"ManyBooks", "http://manybooks.net/opds/index.php"}};
   for (const auto& entry : old) {
     auto obj = arr.add<JsonObject>();
     obj["name"] = entry[0];
@@ -62,15 +63,39 @@ TEST(OpdsServerStoreTest, UnusableEarlierDefaultsAreRemovedOrMoved) {
   auto member = arr.add<JsonObject>();
   member["name"] = "Standard Ebooks";
   member["url"] = "https://standardebooks.org/feeds/opds";
-  member["username"] = "patron";
+  member["username"] = "patron@example.org";
 
   auto& store = OPDS_STORE;
   loadEmptyStore(store);
   ASSERT_TRUE(store.fromJson(doc));
-  ASSERT_EQ(store.getCount(), 3u);
+  ASSERT_EQ(store.getCount(), 8u);
   EXPECT_EQ(store.getServer(0)->url, "https://www.gutenberg.org/ebooks.opds/");
   EXPECT_EQ(store.getServer(1)->name, "My Calibre");
-  EXPECT_EQ(store.getServer(2)->username, "patron");
+  EXPECT_EQ(store.getServer(3)->url, "https://manybooks.net/opds/index.php");
+  EXPECT_EQ(store.getServer(4)->username, "patron@example.org");
+  EXPECT_EQ(store.getServer(5)->name, "Internet Archive");
+  EXPECT_EQ(store.getServer(6)->name, "textos.info (Spanish)");
+  EXPECT_EQ(store.getServer(7)->name, "Gallica (French)");
+
+  // Saved with the catalog version: removing one now is kept.
+  JsonDocument saved;
+  store.toJson(saved);
+  EXPECT_EQ(saved["catalogs"].as<int>(), 2);
+  saved["servers"].as<JsonArray>().remove(7);
+  ASSERT_TRUE(store.fromJson(saved));
+  EXPECT_EQ(store.getCount(), 7u);
+}
+
+// A list with only the user's own servers is not given the catalogs.
+TEST(OpdsServerStoreTest, OwnServersOnlyAreLeftAlone) {
+  JsonDocument doc;
+  auto obj = doc["servers"].to<JsonArray>().add<JsonObject>();
+  obj["name"] = "My Calibre";
+  obj["url"] = "http://calibre.local/opds";
+  auto& store = OPDS_STORE;
+  loadEmptyStore(store);
+  ASSERT_TRUE(store.fromJson(doc));
+  EXPECT_EQ(store.getCount(), 1u);
 }
 
 TEST(OpdsServerStoreTest, ExistingValuesAndUnknownDefaultsRemainCompatible) {

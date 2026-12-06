@@ -3,9 +3,11 @@
 #include <gtest/gtest.h>
 
 #include "DownloadFileSwap.h"
+#include "HttpCookieJar.h"
 #include "HttpDownloadFilename.h"
 #include "HttpDownloadResume.h"
 #include "HttpDownloader.h"
+#include "OpdsCatalogClient.h"
 #include "TestPlatform.h"
 #include "util/OpdsFeedError.h"
 
@@ -961,6 +963,7 @@ TEST_P(HttpDownloaderTest, FeedDiagnosticsResetAcrossRequestsAndKeep200FailuresG
     EXPECT_EQ(
         classifyFeedFailure(diagnostic, result == HttpDownloader::HTTP_ERROR || result == HttpDownloader::UNAUTHORIZED),
         status == 401                   ? OpdsFeedError::Unauthorized
+        : status == 403                 ? OpdsFeedError::Forbidden
         : status >= 500 && status < 600 ? OpdsFeedError::ServerError
         : status < 0                    ? OpdsFeedError::Unreachable
                                         : OpdsFeedError::Other);
@@ -1364,4 +1367,98 @@ TEST_P(HttpDownloaderTest, ScopedSessionNeverRetainsChunkedFraming) {
   EXPECT_EQ(secureLive, 1u);
   ASSERT_EQ(secureIds.size(), 2u);
   EXPECT_NE(secureIds[0], secureIds[1]);
+}
+
+// OpdsCatalogClient requests look like KOReader's: the OPDS Accept header on
+// every hop, and cookies kept across redirects and later pages of a visit.
+TEST_P(HttpDownloaderTest, OpdsCatalogClientSendsAcceptAndKeepsCookiesAcrossHops) {
+  if (GetParam() != HttpDownloader::Transport::WOLFSSL) GTEST_SKIP() << "accept/cookies are WOLFSSL options";
+  Reply redirect{301, "", 0, "", true, "https://www.example.org/opds"};
+  redirect.setCookies = {"__cf_bm=abc; Path=/; Domain=example.org; Secure; HttpOnly", "host=1; Path=/"};
+  Reply page{200, "<feed/>", 7};
+  page.setCookies = {"session=xyz; Path=/opds"};
+  replies = {redirect, page, {200, "<feed/>", 7}};
+  OpdsCatalogClient client;
+  HttpDownloader::DownloadOptions options;
+  options.transport = HttpDownloader::Transport::WOLFSSL;
+  const auto sink = [](const uint8_t*, size_t) { return true; };
+  ASSERT_EQ(client.get("https://example.org/", sink, "", "", options), HttpDownloader::OK);
+  ASSERT_EQ(requests.size(), 2u);
+  EXPECT_EQ(requests[0]["Accept"], OpdsCatalogClient::ACCEPT);
+  EXPECT_EQ(requests[0]["Accept-Encoding"], "identity");
+  EXPECT_EQ(requests[0].count("Cookie"), 0u);
+  // Redirected to another host of the same domain: only the domain cookie goes.
+  EXPECT_EQ(requests[1]["Accept"], OpdsCatalogClient::ACCEPT);
+  EXPECT_EQ(requests[1]["Cookie"], "__cf_bm=abc");
+  // The next page of the visit sends both cookies the site set.
+  ASSERT_EQ(client.get("https://www.example.org/opds/new", sink, "", "", options), HttpDownloader::OK);
+  EXPECT_EQ(requests[2]["Cookie"], "__cf_bm=abc; session=xyz");
+  // A new visit starts without them.
+  client.reset();
+  replies.push_back({200, "<feed/>", 7});
+  ASSERT_EQ(client.get("https://www.example.org/opds", sink, "", "", options), HttpDownloader::OK);
+  EXPECT_EQ(requests[3].count("Cookie"), 0u);
+}
+
+TEST(HttpCookieJarTest, MatchesHostDomainPathAndSecure) {
+  HttpCookieJar jar;
+  HttpRedirectPolicy::Url origin;
+  ASSERT_TRUE(HttpRedirectPolicy::parseUrl("https://a.example.org/catalog/root.xml?x=1", origin));
+  jar.store(origin, "default=1");                            // path /catalog, host only
+  jar.store(origin, "wide=2; Domain=.Example.org; Path=/");  // whole domain
+  jar.store(origin, "tls=3; Path=/; Secure");
+  jar.store(origin, "evil=4; Domain=other.org");  // not this server's domain: ignored
+  jar.store(origin, "tld=5; Domain=org");         // bare top-level domain: ignored
+  jar.store(origin, "  ; =novalue");              // malformed: ignored
+  EXPECT_EQ(jar.size(), 3u);
+
+  std::string header;
+  HttpRedirectPolicy::Url url;
+  ASSERT_TRUE(HttpRedirectPolicy::parseUrl("https://a.example.org/catalog/page2", url));
+  ASSERT_TRUE(jar.headerFor(url, header));
+  EXPECT_EQ(header, "default=1; wide=2; tls=3");
+  ASSERT_TRUE(HttpRedirectPolicy::parseUrl("https://b.example.org/catalogue", url));
+  ASSERT_TRUE(jar.headerFor(url, header));
+  EXPECT_EQ(header, "wide=2");
+  ASSERT_TRUE(HttpRedirectPolicy::parseUrl("http://a.example.org/", url));
+  ASSERT_TRUE(jar.headerFor(url, header));
+  EXPECT_EQ(header, "wide=2");
+  ASSERT_TRUE(HttpRedirectPolicy::parseUrl("https://notexample.org/", url));
+  EXPECT_FALSE(jar.headerFor(url, header));
+
+  // Replace, then delete with Max-Age=0.
+  jar.store(origin, "wide=9; Domain=example.org; Path=/");
+  ASSERT_TRUE(HttpRedirectPolicy::parseUrl("https://b.example.org/", url));
+  ASSERT_TRUE(jar.headerFor(url, header));
+  EXPECT_EQ(header, "wide=9");
+  jar.store(origin, "wide=; Domain=example.org; Path=/; Max-Age=0");
+  EXPECT_FALSE(jar.headerFor(url, header));
+}
+
+TEST(HttpCookieJarTest, StaysBounded) {
+  HttpCookieJar jar;
+  HttpRedirectPolicy::Url origin;
+  ASSERT_TRUE(HttpRedirectPolicy::parseUrl("https://example.org/", origin));
+  for (int i = 0; i < 40; ++i) jar.store(origin, "c" + std::to_string(i) + "=" + std::string(100, 'v'));
+  EXPECT_EQ(jar.size(), HttpCookieJar::MAX_COOKIES);
+  std::string header;
+  ASSERT_TRUE(jar.headerFor(origin, header));
+  EXPECT_NE(header.find("c39="), std::string::npos);  // the newest is kept
+  EXPECT_EQ(header.find("c0="), std::string::npos);
+  jar.store(origin, "huge=" + std::string(HttpCookieJar::MAX_BYTES, 'x'));
+  ASSERT_TRUE(jar.headerFor(origin, header));
+  EXPECT_EQ(header.find("huge="), std::string::npos);
+}
+
+// Standard Ebooks: Patrons Circle email as the username, empty password.
+TEST_P(HttpDownloaderTest, UsernameWithEmptyPasswordIsSentAsBasicLogin) {
+  replies = {{200, "abc", 3}};
+  HttpDownloader::DownloadOptions options;
+  options.transport = GetParam();
+  ASSERT_EQ(HttpDownloader::streamUrl(
+                "https://example.org/feed", [](const uint8_t*, size_t) { return true; }, nullptr, "me@example.org", "",
+                options),
+            HttpDownloader::OK);
+  ASSERT_EQ(requests.size(), 1u);
+  EXPECT_EQ(requests[0]["Authorization"], "Basic " + std::string(base64::encode("me@example.org:").c_str()));
 }

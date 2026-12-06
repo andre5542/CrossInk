@@ -21,6 +21,7 @@
 #include <utility>
 
 #include "AppVersion.h"
+#include "network/HttpCookieJar.h"
 #include "network/HttpDownloadFilename.h"
 #include "network/HttpDownloadResume.h"
 #include "network/HttpRedirectPolicy.h"
@@ -347,6 +348,17 @@ std::string responseValidator(const freeink::SecureHttpClient& http) {
 #endif
 
 #if defined(FREEINK_NET_WOLFSSL) || defined(FREEINK_NET_EXTERNAL_TLS)
+void storeCookies(const freeink::SecureHttpClient& http, const HttpRedirectPolicy::Url& origin, HttpCookieJar& jar) {
+  if (const auto* single = http.getUniqueHeader("set-cookie")) {
+    jar.store(origin, *single);
+    return;
+  }
+  // Absent or repeated. Only a repeated Set-Cookie pays for the header copy.
+  if (http.getHeader("set-cookie").empty()) return;
+  for (const auto& header : http.getHeaders())
+    if (header.first == "set-cookie") jar.store(origin, header.second);
+}
+
 HttpDownloader::DownloadError runGetWolfSsl(const std::string& url, const std::string& username,
                                             const std::string& password,
                                             const HttpRedirectPolicy::Url& credentialOrigin, const bool hasCredentials,
@@ -384,6 +396,15 @@ HttpDownloader::DownloadError runGetWolfSsl(const std::string& url, const std::s
     if (sink.headers && currentParsed &&
         HttpRedirectPolicy::shouldSendAuthorization(currentOrigin, credentialOrigin, true)) {
       for (const auto& h : *sink.headers) http.addHeader(h.first, h.second);
+    }
+    if (sink.options->accept) {
+      http.addHeader("Accept", sink.options->accept);
+      // Ask for the body as stored: the transport does not decompress.
+      http.addHeader("Accept-Encoding", "identity");
+    }
+    if (sink.options->cookies && currentParsed) {
+      std::string cookieHeader;
+      if (sink.options->cookies->headerFor(currentOrigin, cookieHeader)) http.addHeader("Cookie", cookieHeader);
     }
     if (sink.resumeOffset > 0) {
       char rangeHeader[40];
@@ -464,6 +485,7 @@ HttpDownloader::DownloadError runGetWolfSsl(const std::string& url, const std::s
       }
       sink.diagnostics->challengeComplete = status == 401 && !challengeRejected && http.responseComplete();
     }
+    if (sink.options->cookies && currentParsed) storeCookies(http, currentOrigin, *sink.options->cookies);
     if (http.aborted()) return HttpDownloader::ABORTED;
     if (status == 401 || status == 403) return HttpDownloader::UNAUTHORIZED;
     if (sink.rangeIgnored) {
@@ -761,7 +783,9 @@ HttpDownloader::DownloadError runGet(const std::string& url, const std::string& 
   HttpRedirectPolicy::Url credentialOrigin;
   const std::string_view credentialUrl = authorizationOrigin.empty() ? std::string_view(url) : authorizationOrigin;
   const bool originValid = HttpRedirectPolicy::parseUrl(credentialUrl, credentialOrigin);
-  const bool hasCredentials = !username.empty() && !password.empty() && originValid;
+  // A username alone is a valid Basic login ("user:"): Standard Ebooks asks
+  // Patrons Circle members for their email with an empty password.
+  const bool hasCredentials = !username.empty() && originValid;
 #if defined(FREEINK_NET_WOLFSSL) || defined(FREEINK_NET_EXTERNAL_TLS)
   if (transport == HttpDownloader::Transport::WOLFSSL) {
     return runGetWolfSsl(url, username, password, credentialOrigin, hasCredentials, sink, bufferSize);

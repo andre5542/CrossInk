@@ -796,7 +796,12 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
     switch (classifyFeedFailure(diagnostics,
                                 result == HttpDownloader::HTTP_ERROR || result == HttpDownloader::UNAUTHORIZED)) {
       case OpdsFeedError::Unauthorized:
-        errorMessage = linkedAccount() ? tr(STR_STORYTELLER_LINK_EXPIRED) : tr(STR_FEED_UNAUTHORIZED);
+        errorMessage = linkedAccount()           ? tr(STR_STORYTELLER_LINK_EXPIRED)
+                       : server.username.empty() ? tr(STR_FEED_LOGIN_REQUIRED)
+                                                 : tr(STR_FEED_UNAUTHORIZED);
+        break;
+      case OpdsFeedError::Forbidden:
+        errorMessage = tr(STR_FEED_FORBIDDEN);
         break;
       case OpdsFeedError::Redirected:
         errorMessage = tr(STR_FEED_REDIRECTED);
@@ -1303,6 +1308,7 @@ void OpdsBookBrowserActivity::downloadBook(DownloadRequest request, const std::s
   downloadOptions.transport = HttpDownloader::Transport::WOLFSSL;
   downloadOptions.authorizationOrigin = authorizationOrigin;
   downloadOptions.headers = authHeaders.get();
+  downloadOptions.cookies = catalogClient.cookies();
   downloadOptions.stageAsPart = true;
   std::string resolvedPath;
   downloadOptions.useServerFilename = server.useServerFilename;
