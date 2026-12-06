@@ -29,25 +29,25 @@ struct OpdsServer {
   std::string bearerToken;
 };
 
-// Public OPDS catalogs from KOReader's defaults (plugins/opds.koplugin/main.lua)
-// that a reader can open without a browser. ManyBooks and Gallica are left
-// out: both answer with a Cloudflare browser challenge. Catalogs with `seed`
-// are in a fresh card's list; "Add Server" offers any that are missing.
-// Names are the catalogs' own and are not translated.
+// KOReader's default OPDS catalogs (plugins/opds.koplugin/main.lua), in its
+// order. A fresh card starts with all of them; "Add Server" offers any that
+// are missing. Names are the catalogs' own and are not translated.
 struct OpdsPreset {
   const char* name;
   const char* url;
-  bool seed;
 };
 inline constexpr OpdsPreset OPDS_PRESETS[] = {
-    // www directly: m.gutenberg.org redirects every request to www.
-    {"Project Gutenberg", "https://www.gutenberg.org/ebooks.opds/", true},
-    {"Fireside Folio", "https://firesidefolio.com/opds/catalog/v2", true},
-    {"textos.info (Spanish)", "https://www.textos.info/catalogo.atom", true},
-    // Answered 503 after 15 s when tested; offered, not added by default.
-    {"Internet Archive", "https://bookserver.archive.org/", false},
-    // Patrons Circle members only: needs a username and password.
-    {"Standard Ebooks", "https://standardebooks.org/feeds/opds", false},
+    // KOReader lists m.gutenberg.org, which redirects every request to www.
+    {"Project Gutenberg", "https://www.gutenberg.org/ebooks.opds/"},
+    // Serves readers on its user-agent allowlist (KOReader is on it) and
+    // Patrons Circle members, who sign in with their email as the username.
+    {"Standard Ebooks", "https://standardebooks.org/feeds/opds"},
+    // KOReader's http:// address redirects to https.
+    {"ManyBooks", "https://manybooks.net/opds/index.php"},
+    {"Internet Archive", "https://bookserver.archive.org/"},
+    {"Fireside Folio", "https://firesidefolio.com/opds/catalog/v2"},
+    {"textos.info (Spanish)", "https://www.textos.info/catalogo.atom"},
+    {"Gallica (French)", "https://gallica.bnf.fr/opds"},
 };
 inline constexpr size_t OPDS_PRESET_COUNT = sizeof(OPDS_PRESETS) / sizeof(OPDS_PRESETS[0]);
 
@@ -67,6 +67,7 @@ class OpdsServerStore : public PersistableStore<OpdsServerStore> {
   OpdsServerStore() = default;
   bool migrateFromSettings();
   bool seedDefaults();
+  void restoreDefaults(bool& changed);
 
   friend class PersistableStore<OpdsServerStore>;
 

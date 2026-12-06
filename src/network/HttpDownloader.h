@@ -15,6 +15,7 @@
 namespace freeink {
 class SecureHttpClient;
 }
+class HttpCookieJar;
 
 /**
  * HTTP client utility for fetching content and downloading files.
@@ -79,6 +80,12 @@ class HttpDownloader {
     uint8_t maxAttempts = 20;         // File reconnect budget, clamped to [1, 20].
     // Borrowed for the synchronous call; never forwarded to a different origin.
     const std::vector<Header>* headers = nullptr;
+    // WOLFSSL only. Sent on every hop, including redirects to another host,
+    // so it must not carry credentials (for example an OPDS Accept header).
+    const char* accept = nullptr;
+    // WOLFSSL only. Borrowed: receives Set-Cookie from every hop (redirects
+    // included) and supplies matching cookies to each request.
+    HttpCookieJar* cookies = nullptr;
     // Opt-in, bounded 401 body sink. Never feeds an error body to a file/parser.
     // A captured challenge is still UNAUTHORIZED; callers decide whether to retry.
     DataCallback authChallenge;

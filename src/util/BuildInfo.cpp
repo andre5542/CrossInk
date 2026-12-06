@@ -23,7 +23,10 @@
 namespace AppVersion {
 const char* version() { return CROSSINK_VERSION; }
 const char* versionLabel() { return "CrossInk " CROSSINK_VERSION; }
-const char* userAgent() { return "CrossInk-ESP32-" CROSSINK_VERSION; }
+// Product/version first, then platform and a project URL, like KOReader's
+// "KOReader/<version> (<device>; ...; https://github.com/koreader/koreader)".
+// Servers that log or name clients (Storyteller, OPDS catalogs) read "CrossInk".
+const char* userAgent() { return "CrossInk/" CROSSINK_VERSION " (ESP32; https://github.com/andre5542/CrossInk)"; }
 const char* supportVersion() { return CROSSINK_SUPPORT_VERSION; }
 const char* sdkSha() { return CROSSINK_SDK_SHA; }
 const char* gitSha() { return CROSSINK_GIT_SHA; }
