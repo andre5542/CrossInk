@@ -24,6 +24,9 @@
 
 ### Fixed
 
+- Large Storyteller books (such as a 16 MB EPUB with images) download reliably on the X3 and X4. The download used to sync the SD card after every 1 KB network buffer, tens of thousands of small card writes for one book, which made downloads slow, kept the screen waiting for the shared SPI bus, and ended in write failures after a few MB. It now syncs every 64 KB, and if a card write still fails, the download continues from the last saved byte instead of starting over. The background download also gives the screen time to answer buttons.
+- The reader only downloads Storyteller's plain ebook. A link that names no format (which Storyteller answers with the read-aloud copy) asks for the ebook, and a book that only has a read-aloud or audio copy says there is no plain ebook instead of downloading it.
+- `Stop downloads` clears the Storyteller download queue, and the queue is cleared each time the Storyteller library opens, so books from an earlier visit are no longer retried or shown as queued.
 - The OPDS catalogs added to new cards by the previous build are cleaned up: Standard Ebooks (members only), ManyBooks and Gallica are removed while they have no login, and Project Gutenberg moves to `www.gutenberg.org`, which skips a redirect on every page.
 - Storyteller downloads in the background no longer share the network with cover and catalog requests. While a book downloads, a catalog page waits for it and covers wait their turn, so the reader never holds two connections and their buffers at once on an X3 or X4. A short cover request could also switch Wi-Fi power saving back on in the middle of a book download, which slows a transfer to a crawl; power saving now stays off until the last transfer ends.
 - Selecting a book that is waiting in the Storyteller download queue, or being saved, offers `Cancel download`. A waiting book is taken out of the queue; the book in flight stops and the queue moves on to the next one.

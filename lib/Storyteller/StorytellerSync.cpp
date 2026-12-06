@@ -767,6 +767,19 @@ bool parseDownloadLink(const std::string_view url, char* uuid, char* format) {
   return true;
 }
 
+bool keepEbookOnly(std::string& url) {
+  char uuid[UUID_LEN + 1];
+  char format[DOWNLOAD_FORMAT_LEN];
+  if (!parseDownloadLink(url, uuid, format)) return true;
+  if (std::strcmp(format, "ebook") != 0) return false;
+  if (url.find("format=") == std::string::npos) {
+    const size_t hash = url.find('#');
+    const std::string add = std::string(url.find('?') == std::string::npos ? "?" : "&") + "format=ebook";
+    url.insert(hash == std::string::npos ? url.size() : hash, add);
+  }
+  return true;
+}
+
 void rememberDownload(const std::string& url, const std::string& path) {
   BookRef ref;
   if (!parseDownloadLink(url, ref.uuid, ref.format)) return;
