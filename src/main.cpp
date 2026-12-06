@@ -371,6 +371,8 @@ static SlideSwitchToggle piccoSlideSwitch;
 constexpr uint32_t SILENT_REBOOT_MAGIC = 0xC1EAB007;
 constexpr uint32_t SILENT_REBOOT_TARGET_HOME = 0;
 constexpr uint32_t SILENT_REBOOT_TARGET_READER = 1;
+// Home-target payload: land on Settings > Sync Server instead of Home.
+constexpr uint32_t SILENT_REBOOT_HOME_SYNC_SETTINGS = 1;
 // Common restart flags share the target word so destination payloads stay intact.
 constexpr uint32_t SILENT_REBOOT_FRONTLIGHT_VALID = 1U << 31;
 constexpr uint32_t SILENT_REBOOT_FRONTLIGHT_ON = 1U << 30;
@@ -473,6 +475,10 @@ static bool silentRestartToHome(const uint32_t payload, const char* const descri
 
 bool silentRestart() { return silentRestartToHome(0, "target=home"); }
 
+bool silentRestartToSyncSettings() {
+  return silentRestartToHome(SILENT_REBOOT_HOME_SYNC_SETTINGS, "target=home/sync settings");
+}
+
 bool restartToHomeAfterStorageHandoff() { return silentRestartToHome(0, "target=home after storage handoff", true); }
 
 void armSilentRestartReaderPageBuild(const std::string& bookPath, const uint16_t spineIndex, const uint16_t targetPage,
@@ -527,7 +533,9 @@ static uint8_t decodeKOReaderSyncOrientation(uint32_t payload) {
                                                                          : CrossPointSettings::ORIENTATION_COUNT;
 }
 
-static uint8_t decodeKOReaderSyncAutoMode(const uint32_t payload) { return static_cast<uint8_t>((payload >> 8) & 0x3); }
+static uint8_t decodeKOReaderSyncAutoMode(const uint32_t payload) {
+  return static_cast<uint8_t>((payload >> 8) & KOReaderSyncActivity::AUTO_SYNC_MODE_MASK);
+}
 
 bool isGlobalPowerButtonAction(const CrossPointSettings::SHORT_PWRBTN action) {
   return isPowerButtonActionAvailableOutsideReader(action);
@@ -1242,6 +1250,15 @@ void enterDeepSleep(bool fromTimeout) {
 #ifndef SIMULATOR
   gpio.stopButtonCapture();
 #endif
+  // Sync on Sleep: an open book sends its position first, then the sync asks
+  // the main loop to sleep (its activity is no longer the reader, so this
+  // does not repeat). Quick Lock keeps its instant sleep.
+  if (!APP_STATE.quickLockResumePending && activityManager.startSyncBeforeSleep(fromTimeout)) {
+#ifndef SIMULATOR
+    gpio.startButtonCapture();
+#endif
+    return;
+  }
   HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
   APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
 
@@ -1868,6 +1885,9 @@ void setup() {
       silentRestart();
     }
   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_HOME &&
+             snapshotPayload == SILENT_REBOOT_HOME_SYNC_SETTINGS) {
+    activityManager.goToSettings(false, false, false, true);
+  } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_HOME &&
              APP_STATE.pendingOverlayResume.returnsToBookList()) {
     if (APP_STATE.pendingOverlayResume.origin == PendingOverlayOrigin::Library) {
       activityManager.goToLibrary();
@@ -1901,6 +1921,7 @@ void setup() {
     APP_STATE.openEpubPath = "";
     APP_STATE.readerActivityLoadCount++;
     APP_STATE.saveToFile();
+    APP_STATE.autoSyncWakePending = true;  // Sync on Wake checks this book once it is laid out
     activityManager.goToReader(path, false, allowFastInitialReaderRefresh, false, quickResumeFrameVisible);
   }
 
@@ -2281,6 +2302,11 @@ void loop() {
   }
   const unsigned long activityStartTime = millis();
   activityManager.loop();
+  if (const uint8_t sleepRequest = activityManager.consumeDeepSleepRequest()) {
+    enterDeepSleep(sleepRequest == 2);
+    lastActivityTime = millis();
+    return;
+  }
 #if CROSSINK_APP_CAP_TOUCH
   // A delayed Home event is valid for this activity dispatch only. If an
   // unrelated gesture took priority, do not carry it into the next activity.

@@ -50,6 +50,8 @@ class CrossPointState : public PersistableStore<CrossPointState> {
   std::string autoSyncBookPath;
   int16_t autoSyncSpine = -1;
   int16_t autoSyncPage = -1;
+  // Not saved: this boot powered on into the open book (Sync on Wake).
+  bool autoSyncWakePending = false;
 
   void setPendingOverlayResume(PendingOverlayResume value);
   bool consumePendingOverlayResume(PendingOverlayResume& value);

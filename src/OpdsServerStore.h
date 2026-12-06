@@ -29,6 +29,24 @@ struct OpdsServer {
   std::string bearerToken;
 };
 
+// KOReader's default OPDS catalogs (plugins/opds.koplugin/main.lua). A fresh
+// device starts with them, and "Add Server" offers any the user removed.
+// Names are the catalogs' own and are not translated.
+struct OpdsPreset {
+  const char* name;
+  const char* url;
+};
+inline constexpr OpdsPreset OPDS_PRESETS[] = {
+    {"Project Gutenberg", "https://m.gutenberg.org/ebooks.opds/?format=opds"},
+    {"Standard Ebooks", "https://standardebooks.org/feeds/opds"},
+    {"ManyBooks", "http://manybooks.net/opds/index.php"},
+    {"Internet Archive", "https://bookserver.archive.org/"},
+    {"Fireside Folio", "https://firesidefolio.com/opds/catalog/v2"},
+    {"textos.info (Spanish)", "https://www.textos.info/catalogo.atom"},
+    {"Gallica (French)", "https://gallica.bnf.fr/opds"},
+};
+inline constexpr size_t OPDS_PRESET_COUNT = sizeof(OPDS_PRESETS) / sizeof(OPDS_PRESETS[0]);
+
 // Missing fields preserve current values; legacy server_filename enables the toggle.
 bool applyOpdsFilenameSettings(JsonVariantConst object, OpdsServer& server);
 
@@ -44,11 +62,12 @@ class OpdsServerStore : public PersistableStore<OpdsServerStore> {
 
   OpdsServerStore() = default;
   bool migrateFromSettings();
+  bool seedDefaults();
 
   friend class PersistableStore<OpdsServerStore>;
 
  public:
-  static constexpr size_t MAX_SERVERS = 8;
+  static constexpr size_t MAX_SERVERS = 12;
 
   static const char* getFilePath() { return "/.crosspoint/opds.json"; }
   void toJson(JsonDocument& doc) const;

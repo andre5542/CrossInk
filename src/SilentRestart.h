@@ -46,6 +46,7 @@ static_assert(isNetworkBootTargetValue(static_cast<uint32_t>(NetworkBootTarget::
               "Every network boot target must pass RTC target validation");
 
 bool silentRestart();                                            // home screen
+bool silentRestartToSyncSettings();                              // Settings > Sync Server
 bool silentRestartToReader(bool cleanImageBaseOnEntry = false);  // currently-open EPUB (APP_STATE.openEpubPath)
 // Reboots immediately after an activity releases exclusive raw storage.
 bool restartToHomeAfterStorageHandoff();

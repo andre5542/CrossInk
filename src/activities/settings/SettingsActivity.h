@@ -302,6 +302,8 @@ class SettingsActivity final : public Activity {
   bool languageRestartRequired = false;
   bool pendingLanguageDownloads = false;
   bool openLanguageDownloadsPending = false;
+  bool openSyncServerPending = false;  // onEnter: land on System > Sync Server
+  bool pendingSyncServer = false;      // loop(): open Sync Server once Settings is current
   bool pendingLanguageDownloadConnect = false;
   bool pendingLanguageDownloadAction = false;
   uint8_t languageDownloadRow = 0;  // Index into LANGUAGE_CODES of the tapped download row.
@@ -372,6 +374,8 @@ class SettingsActivity final : public Activity {
   bool handleHomeGesture() override;
   // Opens System > Device with the Download Languages popup once the activity enters.
   void openLanguageDownloadsOnEnter() { openLanguageDownloadsPending = true; }
+  // Back from a sync sign-in restart: reopen Sync Server instead of Home.
+  void openSyncServerOnEnter() { openSyncServerPending = true; }
   void enableTouchscreenRecovery() { touchscreenRecovery = true; }
 #ifdef SIMULATOR
   void simulatorOpenFrontButtons();

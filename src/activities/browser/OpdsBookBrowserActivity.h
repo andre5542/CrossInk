@@ -16,7 +16,7 @@
 #include "activities/Activity.h"
 #include "activities/ScreenTransitionRefresh.h"
 #include "network/HttpDownloader.h"
-#include "network/OpdsAuthHeaders.h"
+#include "storyteller/OpdsAuthHeaders.h"
 #include "network/OpdsCatalogClient.h"
 #include "util/ButtonNavigator.h"
 
@@ -59,6 +59,7 @@ class OpdsBookBrowserActivity final : public Activity {
     std::string url;
     std::string title;
     std::string filename;
+    std::string author;  // for the Library's history after a single download
   };
 
   // FreeInkUI app runtime for the browsing screen: owns the interaction table,
@@ -248,6 +249,15 @@ class OpdsBookBrowserActivity final : public Activity {
   void pollQueue();
   const char* headerText();
   void offerToOpen(const std::string& path, const std::string& title);
+  void openBook(const std::string& path);
+  // Where a downloaded book is on the card: its usual path, the top folder,
+  // or the file name the download map recorded for it. False when gone.
+  bool findDownloadedPath(const OpdsEntry& book, std::string& path) const;
+  // Asks, then removes a waiting (or in-flight) book from the download queue.
+  void confirmCancelQueued(const OpdsEntry& book);
+  // The description screen's main button: Open, Cancel (queued) or Download.
+  void activateFromDescription();
+  const char* descriptionActionLabel() const;
   void requestDownload(const OpdsEntry& book);
   void confirmDownload(DownloadRequest request, const std::string& destination);
   void downloadBook(DownloadRequest request, const std::string& approvedPath = "");

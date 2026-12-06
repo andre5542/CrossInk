@@ -11,6 +11,35 @@ uint8_t CrossPointSettings::defaultIndexingMethod() { return INDEXING_FULL_SECTI
 uint8_t CrossPointSettings::defaultUiScale() { return 1; }
 bool CrossPointSettings::saveToFile() const { return true; }
 
+namespace {
+// A fresh card starts with KOReader's catalogs; most tests want an empty list.
+void loadEmptyStore(OpdsServerStore& store) {
+  Storage.reset();
+  store.release();
+  store.loadFromFile();
+  while (store.getCount() > 0) ASSERT_TRUE(store.removeServer(0));
+}
+}  // namespace
+
+TEST(OpdsServerStoreTest, FreshCardStartsWithKOReaderCatalogsOnce) {
+  Storage.reset();
+  auto& store = OPDS_STORE;
+  store.release();
+  ASSERT_TRUE(store.loadFromFile());
+  ASSERT_EQ(store.getCount(), OPDS_PRESET_COUNT);
+  for (size_t i = 0; i < OPDS_PRESET_COUNT; ++i) {
+    EXPECT_EQ(store.getServer(i)->name, OPDS_PRESETS[i].name);
+    EXPECT_EQ(store.getServer(i)->url, OPDS_PRESETS[i].url);
+  }
+  EXPECT_LT(OPDS_PRESET_COUNT, OpdsServerStore::MAX_SERVERS);
+
+  // Removing every catalog is kept: the defaults are not added back.
+  while (store.getCount() > 0) ASSERT_TRUE(store.removeServer(0));
+  store.release();
+  ASSERT_TRUE(store.loadFromFile());
+  EXPECT_EQ(store.getCount(), 0u);
+}
+
 TEST(OpdsServerStoreTest, ExistingValuesAndUnknownDefaultsRemainCompatible) {
   EXPECT_EQ(static_cast<unsigned>(OpdsFilenameFormat::AUTHOR_TITLE), 0u);
   EXPECT_EQ(static_cast<unsigned>(OpdsFilenameFormat::TITLE_AUTHOR), 1u);
@@ -21,10 +50,8 @@ TEST(OpdsServerStoreTest, ExistingValuesAndUnknownDefaultsRemainCompatible) {
 }
 
 TEST(OpdsServerStoreTest, SavesAndReloadsFilenameOptionsWithoutChangingCredentials) {
-  Storage.reset();
   auto& store = OPDS_STORE;
-  store.release();
-  store.loadFromFile();
+  loadEmptyStore(store);
   const OpdsFilenameFormat formats[] = {OpdsFilenameFormat::AUTHOR_TITLE, OpdsFilenameFormat::TITLE_AUTHOR,
                                         OpdsFilenameFormat::TITLE_AUTHOR};
   for (size_t i = 0; i < 3; ++i) {
@@ -139,10 +166,8 @@ TEST(OpdsServerStoreTest, PartialJsonUpdatesPreserveOrExplicitlyClearOverride) {
 }
 
 TEST(OpdsServerStoreTest, InvalidFoldersAndFailedSavesLeaveServerUnchanged) {
-  Storage.reset();
   auto& store = OPDS_STORE;
-  store.release();
-  store.loadFromFile();
+  loadEmptyStore(store);
   OpdsServer server;
   server.name = "Calibre";
   server.downloadFolder = "/Books/Calibre";

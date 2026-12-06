@@ -132,6 +132,25 @@ bool OpdsServerStore::loadFromFile() {
     return true;
   }
 
+  // First run: start with KOReader's catalogs, as KOReader does. Once
+  // opds.json exists (even with every server removed) this never runs again.
+  return seedDefaults();
+}
+
+bool OpdsServerStore::seedDefaults() {
+  servers.reserve(OPDS_PRESET_COUNT);
+  for (const auto& preset : OPDS_PRESETS) {
+    OpdsServer server;
+    server.name = preset.name;
+    server.url = preset.url;
+    servers.push_back(std::move(server));
+  }
+  if (saveToFile()) {
+    LOG_INF("OPS", "Added %zu default OPDS catalogs", servers.size());
+    return true;
+  }
+  LOG_ERR("OPS", "Cannot save default OPDS catalogs");
+  servers.clear();
   return false;
 }
 
