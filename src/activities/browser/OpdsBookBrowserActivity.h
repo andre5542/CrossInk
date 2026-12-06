@@ -16,8 +16,8 @@
 #include "activities/Activity.h"
 #include "activities/ScreenTransitionRefresh.h"
 #include "network/HttpDownloader.h"
-#include "storyteller/OpdsAuthHeaders.h"
 #include "network/OpdsCatalogClient.h"
+#include "storyteller/OpdsAuthHeaders.h"
 #include "util/ButtonNavigator.h"
 
 /**
