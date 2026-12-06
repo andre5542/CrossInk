@@ -1238,8 +1238,9 @@ void WifiSelectionActivity::render(RenderLock&&) {
   if (state == WifiSelectionState::PASSWORD_ENTRY || state == WifiSelectionState::HIDDEN_SSID_ENTRY) {
     return;
   }
-  // The next loop() gives up; never flash the list it would offer.
-  if (savedOnlyGaveUp()) return;
+  // Automatic sync joins a saved network behind the reader's page, and the
+  // next loop() gives up rather than offer the list: nothing to draw.
+  if (savedOnly) return;
 
   renderer.clearScreen();
 

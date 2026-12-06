@@ -1086,10 +1086,16 @@ void KOReaderSyncActivity::onExit() {
 
   if (wifiActivated && !folderSync) {
     wifiOff();
+    // Nothing covered the reader's page and its "Syncing" note: leave them up
+    // until the reader (or Home) repaints after the restart.
+    const bool quiet = isAutomatic(autoMode) && !panelDrawn;
+    if (quiet) keepPanelOnNextRestart();
     if (autoMode == AutoSyncMode::CLOSE || APP_STATE.pendingOverlayResume.returnsToBookList()) {
       silentRestart();
     } else {
-      silentRestartToReader(true);
+      // A quiet sync had no result screen: the reader says it worked. (A
+      // failure drew its own screen, so it is not quiet.)
+      silentRestartToReader(true, quiet && progressSucceeded);
     }
   }
 }
@@ -1097,7 +1103,8 @@ void KOReaderSyncActivity::onExit() {
 void KOReaderSyncActivity::render(RenderLock&&) {
   // The bulk sync's progress screen stays up; touching the framebuffer here
   // would only cost a refresh.
-  if (background) return;
+  if (background || quietOnPanel()) return;
+  panelDrawn = true;
   renderer.clearScreen();
 
   auto metrics = UITheme::getInstance().getMetrics();
@@ -1302,7 +1309,12 @@ void KOReaderSyncActivity::loop() {
   }
 
   if (state == NO_CREDENTIALS || state == SYNC_FAILED || state == UPLOAD_COMPLETE || state == SYNC_COMPLETE) {
-    // An automatic sync never waits on its result or failure screen.
+    // An automatic sync never waits on its result or failure screen, and a
+    // quiet success has no screen to leave up.
+    if (quietOnPanel()) {
+      returnToSource();
+      return;
+    }
     if (isAutomatic(autoMode) && autoReturnAt == 0) markAutoReturn();
     if (autoReturnAt != 0 && millis() >= autoReturnAt) {
       returnToSource();
