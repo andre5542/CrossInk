@@ -1,4 +1,4 @@
-#include "OpdsDownloadQueue.h"
+#include "storyteller/OpdsDownloadQueue.h"
 
 #include <Arduino.h>
 #include <FsHelpers.h>
