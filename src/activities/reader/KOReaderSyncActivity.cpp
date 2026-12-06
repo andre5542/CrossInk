@@ -1088,11 +1088,14 @@ void KOReaderSyncActivity::onExit() {
     wifiOff();
     // Nothing covered the reader's page and its "Syncing" note: leave them up
     // until the reader (or Home) repaints after the restart.
-    if (isAutomatic(autoMode) && !panelDrawn) keepPanelOnNextRestart();
+    const bool quiet = isAutomatic(autoMode) && !panelDrawn;
+    if (quiet) keepPanelOnNextRestart();
     if (autoMode == AutoSyncMode::CLOSE || APP_STATE.pendingOverlayResume.returnsToBookList()) {
       silentRestart();
     } else {
-      silentRestartToReader(true);
+      // A quiet sync had no result screen: the reader says it worked. (A
+      // failure drew its own screen, so it is not quiet.)
+      silentRestartToReader(true, quiet && progressSucceeded);
     }
   }
 }

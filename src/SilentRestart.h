@@ -48,9 +48,13 @@ static_assert(isNetworkBootTargetValue(static_cast<uint32_t>(NetworkBootTarget::
 // The next silent restart draws no "Loading" popup: the screen still shows
 // what was on it before a quiet network step (an automatic sync).
 void keepPanelOnNextRestart();
-bool silentRestart();                                            // home screen
-bool silentRestartToSyncSettings();                              // Settings > Sync Server
-bool silentRestartToReader(bool cleanImageBaseOnEntry = false);  // currently-open EPUB (APP_STATE.openEpubPath)
+bool silentRestart();                // home screen
+bool silentRestartToSyncSettings();  // Settings > Sync Server
+// `syncedNotice`: the reader shows "Progress synced" over its first page.
+bool silentRestartToReader(bool cleanImageBaseOnEntry = false,
+                           bool syncedNotice = false);  // currently-open EPUB (APP_STATE.openEpubPath)
+// True once after a restart that asked for the "Progress synced" notice.
+bool consumeSyncedNotice();
 // Reboots immediately after an activity releases exclusive raw storage.
 bool restartToHomeAfterStorageHandoff();
 bool silentRestartToNetwork(NetworkBootTarget target, uint32_t payload = 0);
