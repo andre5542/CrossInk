@@ -69,6 +69,13 @@ constexpr size_t DOWNLOAD_FORMAT_LEN = 12;
 // format (DOWNLOAD_FORMAT_LEN bytes, "ebook" when the link names none).
 bool parseDownloadLink(std::string_view url, char* uuid, char* format);
 
+// The reader only ever downloads Storyteller's plain ebook: read-aloud copies
+// carry the narration and audiobooks are not readable. False when `url` is a
+// Storyteller download link for another format; a link that names no format
+// (the server would then send the read-aloud copy) gets "format=ebook" added.
+// Other URLs are left alone and pass.
+bool keepEbookOnly(std::string& url);
+
 // Calls `visit` with the uuid, format and file name of every book in the
 // download map from byte `offset` on, and returns the offset after the last
 // full line. The map only grows, so callers can read just what was added since.
