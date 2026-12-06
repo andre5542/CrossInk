@@ -243,8 +243,9 @@ void KOReaderAuthActivity::onExit() {
     delay(30);
   }
   // Authentication launches from minimal network boot, so restore the full
-  // app state even if setup failed before WiFi was started.
-  silentRestart();
+  // app state even if setup failed before WiFi was started. Come back to the
+  // Sync Server screen it was started from, not Home.
+  silentRestartToSyncSettings();
 }
 
 void KOReaderAuthActivity::render(RenderLock&&) {

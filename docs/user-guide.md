@@ -376,7 +376,7 @@ Which entries you see depends on your device. Button devices show **Front Button
 
 - **WiFi Networks**: Save the Wi-Fi networks the device uses for file transfers and firmware updates.
 
-- **Sync Server**: Account and options for syncing book progress with CrossPoint Sync or a KOReader-compatible server, plus reading stats and clippings on CrossPoint Sync. The sync actions themselves are in [File Transfer](#35-file-transfer-screen). See [Reading Stats Sync](reading-stats-sync.md). **Server is ahead** and **Server is behind** choose **Silently**, **Prompt** or **Never** for each direction, and **Sync on Open and Close** syncs a book automatically over a saved Wi-Fi network.
+- **Sync Server**: Account and options for syncing book progress with CrossPoint Sync or a KOReader-compatible server, plus reading stats and clippings on CrossPoint Sync. The sync actions themselves are in [File Transfer](#35-file-transfer-screen). See [Reading Stats Sync](reading-stats-sync.md). **Server is ahead** and **Server is behind** choose **Silently**, **Prompt** or **Never** for each direction, **Auto Sync** (Off, Book Open, Book Close, Open and Close) and **Sync on Wake and Sleep** sync the open book automatically over a saved Wi-Fi network.
 
 - **OPDS Servers**: Manage one or more OPDS [(Open Publication Distribution System)](https://en.wikipedia.org/wiki/Open_Publication_Distribution_System) libraries (online book catalogs) for browsing and downloading books. See [OPDS Servers (Multiple Libraries)](#365-opds-servers-multiple-libraries) below.
 
@@ -500,10 +500,10 @@ browsing and downloading your library. See [Storyteller](storyteller.md).
 
 ##### Syncing While Reading
 
-Once any of the options above is set up, press **Confirm** while reading to open the Reader Menu and select **Sync Book** (on button devices it is in the **Bookmarks** tab). You can also set **Settings > Controls > Front Buttons > Long-press Menu** to **Sync Book** (or assign **Sync Book** to a Power button action) and hold **Confirm** to start a sync directly.
+Once any of the options above is set up, press **Confirm** while reading to open the Reader Menu and select **Fetch Progress** to take the server's position or **Push Progress** to send yours (on button devices they are in the **Bookmarks** tab). Fetch moves to the server's position when it is further and asks when it is behind; Push sends without asking. You can also set **Settings > Controls > Front Buttons > Long-press Menu** to **Sync Book** (or assign **Sync Book** to a Power button action) and hold **Confirm** to start a sync directly.
 
 - When the positions differ and the setting for that direction is **Prompt**, CrossInk shows both positions and offers **Use server** (jump to the server's position), **Keep local and sync** (keep and send this position) or **Keep local** (keep this position, leave the server's). **Silently** takes the server's position without asking; **Never** keeps this one and, when the server is behind, sends it. With no remote position it uploads without asking, and matching positions show **Already synced**.
-- With **Sync on Open and Close** on, opening a book syncs it, and leaving it for Home sends your position if you turned a page. It only uses a Wi-Fi network the reader already knows and never asks for one. See [Reading Stats Sync](reading-stats-sync.md#progress-and-stats-together).
+- **Auto Sync** syncs a book when you open it, when you leave it for Home (if you turned a page), or both. **Sync on Wake and Sleep** does the same when the reader powers on into a book and before it goes to sleep. It only uses a Wi-Fi network the reader already knows and never asks for one. See [Reading Stats Sync](reading-stats-sync.md#progress-and-stats-together).
 
 ### 3.7 Sleep Screen
 
@@ -759,7 +759,7 @@ EPUB books use the same five icon tabs on touch and button devices:
 | **Font** (letters)       | Reader Font (family, size, character spacing), Dictionary Font, Line/Word Spacing, Text Anti-Aliasing, Focus Reading, Guide Dots                                |
 | **Layout** (text lines)  | Margins, Orientation, Alignment, Images, Hyphenation, Publisher Page Numbers, paragraph spacing and publisher styling                                           |
 | **More** (three dots)    | Word lookup, Select Chapter, Go to %, Go to Stable Page when available, Auto Page Turn, Footnotes; Reading Stats on button devices when tracking is enabled     |
-| **Bookmarks** (bookmark) | Add/remove and view bookmarks, create/view clippings, screenshot, position QR; Sync Book, Nearby Position Sync, and Send Nearby Book on button devices          |
+| **Bookmarks** (bookmark) | Add/remove and view bookmarks, create/view clippings, screenshot, position QR; Fetch Progress, Push Progress, Nearby Position Sync, and Send Nearby Book on button devices |
 | **Settings** (gear)      | Status Bars, Controls, Book Dictionary, EPUB Render Mode, Indexing Method, finished status, Track Reading Stats, cache/stats resets, Reset Book Reader Settings |
 
 Some actions appear only when the book or device supports them. On touch

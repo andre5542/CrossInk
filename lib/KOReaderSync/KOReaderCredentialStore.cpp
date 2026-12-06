@@ -51,7 +51,9 @@ void KOReaderCredentialStore::toJson(JsonDocument& doc) const {
   doc["syncBehavior"] = static_cast<uint8_t>(getSyncBehavior());
   doc["syncNewer"] = static_cast<uint8_t>(syncNewer);
   doc["syncOlder"] = static_cast<uint8_t>(syncOlder);
-  doc["autoSync"] = autoSync;
+  doc["autoSyncTriggers"] = autoSyncTriggers;
+  // Older firmware reads only autoSync (open and close together).
+  doc["autoSync"] = (autoSyncTriggers & AUTO_SYNC_OPEN_CLOSE) != 0;
 }
 
 bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
@@ -142,7 +144,13 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
     setSyncBehavior(static_cast<KOReaderSyncBehavior>(behavior));
     needsResave = true;
   }
-  autoSync = doc["autoSync"] | false;
+  // A file from before the triggers: autoSync meant open and close.
+  const JsonVariantConst triggers = doc["autoSyncTriggers"];
+  if (triggers.is<uint8_t>()) {
+    autoSyncTriggers = triggers.as<uint8_t>() & (AUTO_SYNC_OPEN_CLOSE | AUTO_SYNC_WAKE_SLEEP);
+  } else {
+    autoSyncTriggers = (doc["autoSync"] | false) ? AUTO_SYNC_OPEN_CLOSE : 0;
+  }
 
   // After the URL and type: their setters clear the token.
   storytellerToken = obfuscation::deobfuscateFromBase64(doc["token_obf"] | "");
@@ -324,9 +332,9 @@ KOReaderSyncDecision KOReaderCredentialStore::decide(const float local, const fl
   return KOReaderSyncDecision::ASK;
 }
 
-void KOReaderCredentialStore::setAutoSync(const bool enabled) {
+void KOReaderCredentialStore::setAutoSyncTriggers(const uint8_t triggers) {
   ensureLoaded();
-  autoSync = enabled;
+  autoSyncTriggers = triggers & (AUTO_SYNC_OPEN_CLOSE | AUTO_SYNC_WAKE_SLEEP);
 }
 
 void KOReaderCredentialStore::setServerType(KOReaderServerType type) {

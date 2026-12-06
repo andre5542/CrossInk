@@ -75,9 +75,9 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   // KOReader's defaults: ask before moving forward, never move back.
   KOReaderSyncStrategy syncNewer = KOReaderSyncStrategy::PROMPT;
   KOReaderSyncStrategy syncOlder = KOReaderSyncStrategy::NEVER;
-  // Check the server when a book is opened and send the position when it is
-  // closed. Off by default: each check restarts into the network mode.
-  bool autoSync = false;
+  // When to sync on its own (AUTO_SYNC_* bits). Off by default: each sync
+  // restarts into the network mode.
+  uint8_t autoSyncTriggers = 0;
 
   // Private constructor for singleton
   KOReaderCredentialStore() = default;
@@ -193,10 +193,29 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   // Positions within 0.1 percentage points count as the same and never reach
   // this; `local` and `remote` are 0..1.
   KOReaderSyncDecision decide(float local, float remote) const;
-  void setAutoSync(bool enabled);
-  bool getAutoSync() const {
+  // Automatic sync triggers. OPEN checks the server as a book opens, CLOSE
+  // sends the position as it closes, WAKE checks the open book after power on,
+  // SLEEP sends the open book's position before sleeping.
+  static constexpr uint8_t AUTO_SYNC_OPEN = 1;
+  static constexpr uint8_t AUTO_SYNC_CLOSE = 2;
+  static constexpr uint8_t AUTO_SYNC_WAKE = 4;
+  static constexpr uint8_t AUTO_SYNC_SLEEP = 8;
+  static constexpr uint8_t AUTO_SYNC_OPEN_CLOSE = AUTO_SYNC_OPEN | AUTO_SYNC_CLOSE;
+  static constexpr uint8_t AUTO_SYNC_WAKE_SLEEP = AUTO_SYNC_WAKE | AUTO_SYNC_SLEEP;
+  void setAutoSyncTriggers(uint8_t triggers);
+  uint8_t getAutoSyncTriggers() const {
     ensureLoaded();
-    return autoSync;
+    return autoSyncTriggers;
+  }
+  bool hasAutoSyncTrigger(const uint8_t trigger) const { return (getAutoSyncTriggers() & trigger) != 0; }
+  // Settings rows: 0 Off, 1 On Open, 2 On Close, 3 Open and Close.
+  uint8_t getOpenCloseSync() const { return getAutoSyncTriggers() & AUTO_SYNC_OPEN_CLOSE; }
+  void setOpenCloseSync(const uint8_t value) {
+    setAutoSyncTriggers((getAutoSyncTriggers() & ~AUTO_SYNC_OPEN_CLOSE) | (value & AUTO_SYNC_OPEN_CLOSE));
+  }
+  bool getWakeSleepSync() const { return hasAutoSyncTrigger(AUTO_SYNC_WAKE_SLEEP); }
+  void setWakeSleepSync(const bool enabled) {
+    setAutoSyncTriggers((getAutoSyncTriggers() & ~AUTO_SYNC_WAKE_SLEEP) | (enabled ? AUTO_SYNC_WAKE_SLEEP : 0));
   }
 };
 

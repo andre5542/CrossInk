@@ -2952,7 +2952,8 @@ void EpubReaderActivity::openReaderMenu() {
       }
       const auto action = static_cast<EpubReaderMenuAction>(menu->action);
       const bool returnToReaderMenu = menu->reopenDrawer;
-      if (action == EpubReaderMenuAction::SYNC || action == EpubReaderMenuAction::NEARBY_POSITION_SYNC ||
+      if (action == EpubReaderMenuAction::SYNC || action == EpubReaderMenuAction::SYNC_FETCH ||
+          action == EpubReaderMenuAction::SYNC_PUSH || action == EpubReaderMenuAction::NEARBY_POSITION_SYNC ||
           action == EpubReaderMenuAction::SEND_NEARBY_BOOK) {
         PendingOverlayResume resume;
         resume.origin = PendingOverlayOrigin::Reader;
@@ -4668,7 +4669,9 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuAction action, const 
       requestUpdate();
       break;
     }
-    case EpubReaderMenuAction::SYNC: {
+    case EpubReaderMenuAction::SYNC:
+    case EpubReaderMenuAction::SYNC_FETCH:
+    case EpubReaderMenuAction::SYNC_PUSH: {
       if (!KOREADER_STORE.hasCredentials()) {
         pauseReadingPaceTimer("koreader_settings");
         if (!saveProgressBeforeRestart()) {
@@ -4686,7 +4689,10 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuAction action, const 
                                    requestUpdate();
                                });
       } else {
-        startSyncHandoff(static_cast<uint8_t>(KOReaderSyncActivity::AutoSyncMode::NONE), replacementResume);
+        const auto mode = action == EpubReaderMenuAction::SYNC_FETCH  ? KOReaderSyncActivity::AutoSyncMode::FETCH
+                          : action == EpubReaderMenuAction::SYNC_PUSH ? KOReaderSyncActivity::AutoSyncMode::PUSH
+                                                                      : KOReaderSyncActivity::AutoSyncMode::NONE;
+        startSyncHandoff(static_cast<uint8_t>(mode), replacementResume);
       }
       break;
     }
@@ -5070,23 +5076,41 @@ bool EpubReaderActivity::startSyncHandoff(const uint8_t autoMode, const PendingO
   return true;
 }
 
-bool EpubReaderActivity::autoSyncAvailable() const {
+bool EpubReaderActivity::autoSyncAvailable(const uint8_t trigger) const {
   // Only a network the device already knows: no Wi-Fi picker, no scan of
   // unknown networks, so a sync costs one short connection.
-  return epub && KOREADER_STORE.getAutoSync() && KOREADER_STORE.hasCredentials() && WIFI_STORE.getCredentialCount() > 0;
+  return epub && KOREADER_STORE.hasAutoSyncTrigger(trigger) && KOREADER_STORE.hasCredentials() &&
+         WIFI_STORE.getCredentialCount() > 0;
 }
 
 bool EpubReaderActivity::startAutoSyncOnOpen() {
-  if (!autoSyncAvailable()) return false;
+  // Powered on into this book: Sync on Wake checks it even if it was synced before sleeping.
+  const bool wake = APP_STATE.autoSyncWakePending && autoSyncAvailable(KOReaderCredentialStore::AUTO_SYNC_WAKE);
+  APP_STATE.autoSyncWakePending = false;
+  if (!wake && !autoSyncAvailable(KOReaderCredentialStore::AUTO_SYNC_OPEN)) return false;
   const std::string& path = epub->getPath();
   // Once per opening: the sync restarts back into this same book.
-  if (APP_STATE.autoSyncBookPath == path) return false;
+  if (!wake && APP_STATE.autoSyncBookPath == path) return false;
   APP_STATE.autoSyncBookPath = path;
   APP_STATE.autoSyncSpine = -1;
   APP_STATE.autoSyncPage = -1;
   APP_STATE.saveToFile();
   autoSyncOpenPending = true;
   return true;
+}
+
+bool EpubReaderActivity::startSyncOnSleep(const bool fromTimeout) {
+  if (!autoSyncAvailable(KOReaderCredentialStore::AUTO_SYNC_SLEEP)) return false;
+  const std::string& path = epub->getPath();
+  const int spine = currentSpineIndex;
+  const int page = section ? section->currentPage : nextPageNumber;
+  if (APP_STATE.autoSyncBookPath == path && APP_STATE.autoSyncSpine == spine && APP_STATE.autoSyncPage == page) {
+    LOG_DBG("KOSync", "Sync on sleep skipped: position unchanged since last sync");
+    return false;
+  }
+  LOG_INF("KOSync", "Sync on sleep: %s", path.c_str());
+  return startSyncHandoff(static_cast<uint8_t>(fromTimeout ? KOReaderSyncActivity::AutoSyncMode::SLEEP_TIMEOUT
+                                                           : KOReaderSyncActivity::AutoSyncMode::SLEEP));
 }
 
 void EpubReaderActivity::runPendingAutoSyncOnOpen() {
@@ -5101,7 +5125,12 @@ void EpubReaderActivity::runPendingAutoSyncOnOpen() {
 }
 
 void EpubReaderActivity::goHomeAfterReading() {
-  if (autoSyncAvailable()) {
+  if (epub && !APP_STATE.autoSyncBookPath.empty() && !autoSyncAvailable(KOReaderCredentialStore::AUTO_SYNC_CLOSE)) {
+    // Leaving the book: the next opening is a new one.
+    APP_STATE.autoSyncBookPath.clear();
+    APP_STATE.saveToFile();
+  }
+  if (autoSyncAvailable(KOReaderCredentialStore::AUTO_SYNC_CLOSE)) {
     const std::string& path = epub->getPath();
     const int spine = currentSpineIndex;
     const int page = section ? section->currentPage : nextPageNumber;
