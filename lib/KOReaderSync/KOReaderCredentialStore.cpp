@@ -12,6 +12,10 @@ namespace {
 // still works via the custom server URL setting.
 constexpr char DEFAULT_SERVER_URL[] = "https://sync.crosspointreader.com";
 
+// Storyteller's KOSync-compatible server on the local network (its default
+// port), used when the server type is Storyteller and no URL is set.
+constexpr char STORYTELLER_DEFAULT_SERVER_URL[] = "http://storyteller.local:8001";
+
 // Default before config version 2. Configs saved without a version stamp and an
 // empty serverUrl were implicitly syncing here — they get pinned on upgrade.
 constexpr char LEGACY_DEFAULT_SERVER_URL[] = "https://sync.koreader.rocks:443";
@@ -204,7 +208,7 @@ std::string KOReaderCredentialStore::getBaseUrl() const {
   ensureLoaded();
   std::string url;
   if (serverUrl.empty()) {
-    url = DEFAULT_SERVER_URL;
+    url = serverType == KOReaderServerType::STORYTELLER ? STORYTELLER_DEFAULT_SERVER_URL : DEFAULT_SERVER_URL;
   } else if (serverUrl.find("://") == std::string::npos) {
     // Normalize URL: add http:// if no protocol specified (local servers typically don't have SSL)
     url = "http://" + serverUrl;
