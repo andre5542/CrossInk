@@ -68,6 +68,12 @@ struct FsFile {
   size_t fileSize() const { return files[path].size(); }
   uint64_t fileSize64() const { return files[path].size(); }
   size_t position() const { return files[path].size(); }
+  // Writes always append here, so seeking back drops the bytes after it.
+  bool seekSet(size_t offset) {
+    if (offset > files[path].size()) return false;
+    files[path].resize(offset);
+    return true;
+  }
   size_t write(const uint8_t* data, size_t n) {
     if (failWrite) return 0;
     files[path].append((const char*)data, n);
@@ -183,6 +189,7 @@ struct Reply {
   std::string authenticate;
   std::vector<std::string> extraAuthenticate;
   std::string transferEncoding;
+  std::vector<std::string> setCookies;
 };
 inline std::vector<Reply> replies;
 inline size_t nextReply = 0;
@@ -310,21 +317,24 @@ class SecureHttpClient {
   bool hasContentLength() { return reply.length > 0; }
   size_t getContentLength() { return reply.length; }
   std::string getHeader(const char* key) const {
-    return std::string(key) == "transfer-encoding"     ? reply.transferEncoding
-           : std::string(key) == "www-authenticate"    ? reply.authenticate
-           : std::string(key) == "content-range"       ? reply.range
-           : std::string(key) == "etag"                ? reply.etag
-           : std::string(key) == "location"            ? reply.location
-           : std::string(key) == "content-disposition" ? reply.disposition
-                                                       : std::string{};
+    return std::string(key) == "transfer-encoding"                         ? reply.transferEncoding
+           : std::string(key) == "www-authenticate"                        ? reply.authenticate
+           : std::string(key) == "content-range"                           ? reply.range
+           : std::string(key) == "etag"                                    ? reply.etag
+           : std::string(key) == "location"                                ? reply.location
+           : std::string(key) == "content-disposition"                     ? reply.disposition
+           : std::string(key) == "set-cookie" && !reply.setCookies.empty() ? reply.setCookies.front()
+                                                                           : std::string{};
   }
   std::vector<std::pair<std::string, std::string>> getHeaders() const {
     std::vector<std::pair<std::string, std::string>> out;
     out.emplace_back("www-authenticate", reply.authenticate);
     for (const auto& h : reply.extraAuthenticate) out.emplace_back("www-authenticate", h);
+    for (const auto& c : reply.setCookies) out.emplace_back("set-cookie", c);
     return out;
   }
   const std::string* getUniqueHeader(const char* key) const {
+    if (!std::strcmp(key, "set-cookie")) return reply.setCookies.size() == 1 ? &reply.setCookies.front() : nullptr;
     if (!std::strcmp(key, "www-authenticate") && reply.extraAuthenticate.empty() && !reply.authenticate.empty())
       return &reply.authenticate;
     if (std::strcmp(key, "content-disposition") != 0 || !reply.extraDispositions.empty() || reply.disposition.empty())
