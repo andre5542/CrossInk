@@ -12,6 +12,10 @@ namespace {
 // still works via the custom server URL setting.
 constexpr char DEFAULT_SERVER_URL[] = "https://sync.crosspointreader.com";
 
+// Storyteller's KOSync-compatible server on the local network (its default
+// port), used when the server type is Storyteller and no URL is set.
+constexpr char STORYTELLER_DEFAULT_SERVER_URL[] = "http://storyteller.local:8001";
+
 // Default before config version 2. Configs saved without a version stamp and an
 // empty serverUrl were implicitly syncing here — they get pinned on upgrade.
 constexpr char LEGACY_DEFAULT_SERVER_URL[] = "https://sync.koreader.rocks:443";
@@ -47,7 +51,9 @@ void KOReaderCredentialStore::toJson(JsonDocument& doc) const {
   doc["syncBehavior"] = static_cast<uint8_t>(getSyncBehavior());
   doc["syncNewer"] = static_cast<uint8_t>(syncNewer);
   doc["syncOlder"] = static_cast<uint8_t>(syncOlder);
-  doc["autoSync"] = autoSync;
+  doc["autoSyncTriggers"] = autoSyncTriggers;
+  // Older firmware reads only autoSync (open and close together).
+  doc["autoSync"] = (autoSyncTriggers & AUTO_SYNC_OPEN_CLOSE) != 0;
 }
 
 bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
@@ -138,7 +144,13 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
     setSyncBehavior(static_cast<KOReaderSyncBehavior>(behavior));
     needsResave = true;
   }
-  autoSync = doc["autoSync"] | false;
+  // A file from before the triggers: autoSync meant open and close.
+  const JsonVariantConst triggers = doc["autoSyncTriggers"];
+  if (triggers.is<uint8_t>()) {
+    autoSyncTriggers = triggers.as<uint8_t>() & (AUTO_SYNC_OPEN_CLOSE | AUTO_SYNC_WAKE_SLEEP);
+  } else {
+    autoSyncTriggers = (doc["autoSync"] | false) ? AUTO_SYNC_OPEN_CLOSE : 0;
+  }
 
   // After the URL and type: their setters clear the token.
   storytellerToken = obfuscation::deobfuscateFromBase64(doc["token_obf"] | "");
@@ -204,7 +216,7 @@ std::string KOReaderCredentialStore::getBaseUrl() const {
   ensureLoaded();
   std::string url;
   if (serverUrl.empty()) {
-    url = DEFAULT_SERVER_URL;
+    url = serverType == KOReaderServerType::STORYTELLER ? STORYTELLER_DEFAULT_SERVER_URL : DEFAULT_SERVER_URL;
   } else if (serverUrl.find("://") == std::string::npos) {
     // Normalize URL: add http:// if no protocol specified (local servers typically don't have SSL)
     url = "http://" + serverUrl;
@@ -320,9 +332,9 @@ KOReaderSyncDecision KOReaderCredentialStore::decide(const float local, const fl
   return KOReaderSyncDecision::ASK;
 }
 
-void KOReaderCredentialStore::setAutoSync(const bool enabled) {
+void KOReaderCredentialStore::setAutoSyncTriggers(const uint8_t triggers) {
   ensureLoaded();
-  autoSync = enabled;
+  autoSyncTriggers = triggers & (AUTO_SYNC_OPEN_CLOSE | AUTO_SYNC_WAKE_SLEEP);
 }
 
 void KOReaderCredentialStore::setServerType(KOReaderServerType type) {

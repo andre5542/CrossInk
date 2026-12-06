@@ -30,7 +30,6 @@
 #include "CrossPointState.h"
 #include "FilenameFontSystem.h"
 #include "GlobalActions.h"
-#include "KOReaderCredentialStore.h"
 #include "OpdsServerStore.h"
 #include "RecentBooksStore.h"
 #include "ReleaseNotes.h"
@@ -59,6 +58,7 @@
 #include "settings/OpdsServerListActivity.h"
 #include "settings/ReleaseNotesActivity.h"
 #include "settings/SettingsActivity.h"
+#include "storyteller/StorytellerLibrary.h"
 #include "util/FrontlightPanelActivity.h"
 #include "util/FullScreenMessageActivity.h"
 #include "util/PluginEvents.h"
@@ -765,8 +765,11 @@ void ActivityManager::processPendingActivities() {
       if (pendingAction == PendingAction::None && currentActivity->isEpubReaderActivity() &&
           !APP_STATE.pendingOverlayResume.valid()) {
         currentActivity->startAutoSyncOnOpen();
-      } else if (pendingAction == PendingAction::None && currentActivity->isHomeActivity() &&
-                 !APP_STATE.autoSyncBookPath.empty()) {
+      } else if (pendingAction == PendingAction::None && currentActivity->isHomeActivity()) {
+        APP_STATE.autoSyncWakePending = false;
+      }
+      if (pendingAction == PendingAction::None && currentActivity->isHomeActivity() &&
+          !APP_STATE.autoSyncBookPath.empty()) {
         // Back at Home: the next opening of that book syncs again.
         APP_STATE.autoSyncBookPath.clear();
         APP_STATE.saveToFile();
@@ -1073,7 +1076,7 @@ void ActivityManager::goToNearbyStatsSync() {
 }
 
 void ActivityManager::goToSettings(const bool dismissOnUpSwipe, const bool openLanguageDownloads,
-                                   const bool touchscreenRecovery) {
+                                   const bool touchscreenRecovery, const bool openSyncServer) {
   preferredHomeBookPath.clear();
   returningHomeThroughSettings = false;
   if (currentActivity && currentActivity->isHomeActivity()) {
@@ -1086,6 +1089,7 @@ void ActivityManager::goToSettings(const bool dismissOnUpSwipe, const bool openL
   auto settings = std::make_unique<SettingsActivity>(renderer, mappedInput, dismissOnUpSwipe);
   if (openLanguageDownloads) settings->openLanguageDownloadsOnEnter();
   if (touchscreenRecovery) settings->enableTouchscreenRecovery();
+  if (openSyncServer) settings->openSyncServerOnEnter();
   replaceActivity(std::move(settings));
 }
 
@@ -1145,21 +1149,7 @@ bool ActivityManager::goToOpdsServer(const uint32_t serverIndex, const bool netw
   OpdsServer server;
   const bool storyteller = serverIndex == OPDS_STORYTELLER_LIBRARY;
   if (storyteller) {
-    // Storyteller serves its OPDS catalog beside the sync API with the same
-    // account (a linked token or Basic auth), so the sync settings are the
-    // only configuration.
-    if (!KOREADER_STORE.isStoryteller() || !KOREADER_STORE.hasCredentials()) {
-      LOG_ERR("ACT", "Storyteller library needs a Storyteller sync account");
-      return false;
-    }
-    server.name = tr(STR_STORYTELLER);
-    server.url = KOREADER_STORE.getBaseUrl() + "/opds/v1";
-    if (KOREADER_STORE.hasStorytellerToken()) {
-      server.bearerToken = KOREADER_STORE.getStorytellerToken();
-    } else {
-      server.username = KOREADER_STORE.getUsername();
-      server.password = KOREADER_STORE.getPassword();
-    }
+    if (!StorytellerLibrary::makeServer(server)) return false;
   } else {
     OPDS_STORE.loadFromFile();
     const auto* storedServer = OPDS_STORE.getServer(serverIndex);
@@ -1192,6 +1182,11 @@ void ActivityManager::goToReader(std::string path, const bool suppressBackReleas
 void ActivityManager::goToReaderAndRunMenuAction(std::string path, const uint8_t action) {
   pendingReaderMenuAction = action;
   goToReader(std::move(path));
+}
+
+bool ActivityManager::startSyncBeforeSleep(const bool fromTimeout) {
+  if (pendingAction != PendingAction::None || !currentActivity) return false;
+  return currentActivity->startSyncOnSleep(fromTimeout);
 }
 
 bool ActivityManager::goToSleep(bool fromTimeout) {

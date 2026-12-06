@@ -486,7 +486,7 @@ class EpubReaderActivity final : public Activity {
   // Saves progress and replaces the reader with the sync handoff. autoMode is a
   // KOReaderSyncActivity::AutoSyncMode. Returns false when nothing started.
   bool startSyncHandoff(uint8_t autoMode, const PendingOverlayResume* replacementResume = nullptr);
-  bool autoSyncAvailable() const;
+  bool autoSyncAvailable(uint8_t trigger) const;
   // Leaves the book for Home, sending its position first when Sync on Open and
   // Close is on and the position moved since the last sync.
   void goHomeAfterReading();
@@ -681,6 +681,7 @@ class EpubReaderActivity final : public Activity {
   bool handleFrontlightPanelResult(const FrontlightPanelResult& result) override;
   bool handleExternalReaderMenuAction(uint8_t action) override;
   bool startAutoSyncOnOpen() override;
+  bool startSyncOnSleep(bool fromTimeout) override;
   bool restorePendingOverlay(const PendingOverlayResume& resume) override;
   void setAutoPageTurnIntervalSeconds(uint16_t seconds);
   uint16_t getAutoPageTurnIntervalSeconds() const;

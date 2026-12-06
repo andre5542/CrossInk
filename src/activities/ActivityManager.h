@@ -90,6 +90,7 @@ class ActivityManager {
   std::unique_ptr<Activity> pendingActivity;
   enum class PendingAction { None, Push, Pop, Replace };
   PendingAction pendingAction = PendingAction::None;
+  uint8_t deepSleepRequest = 0;
   // Set once What's New has entered this boot, so a dismissal whose save failed doesn't re-show it.
   bool releaseNotesShown = false;
   // Set when an overlay is closed specifically to hand control back to the
@@ -169,8 +170,8 @@ class ActivityManager {
   void goToNearbyStatsSync();
   bool goToNearbyBookSend(std::string path, bool returnToReader);
   void goToNearbyBookReceive();
-  void goToSettings(bool dismissOnUpSwipe = false, bool openLanguageDownloads = false,
-                    bool touchscreenRecovery = false);
+  void goToSettings(bool dismissOnUpSwipe = false, bool openLanguageDownloads = false, bool touchscreenRecovery = false,
+                    bool openSyncServer = false);
   void markReleaseNotesShown() { releaseNotesShown = true; }
   void goToFileBrowser(std::string path = {});
   void goToLibrary();
@@ -186,6 +187,16 @@ class ActivityManager {
   void goToReaderAndRunMenuAction(std::string path, uint8_t action);
   // Returns true only when sleep rendered a known complete B/W frame.
   bool goToSleep(bool fromTimeout = false);
+  // Sync on Sleep: asks the current activity to send its book's position
+  // first. True when a sync started; it calls requestDeepSleep() when done.
+  bool startSyncBeforeSleep(bool fromTimeout);
+  void requestDeepSleep(const bool fromTimeout) { deepSleepRequest = fromTimeout ? 2 : 1; }
+  // 0 none, 1 sleep, 2 sleep as after the inactivity timeout. Main loop only.
+  uint8_t consumeDeepSleepRequest() {
+    const uint8_t request = deepSleepRequest;
+    deepSleepRequest = 0;
+    return request;
+  }
   void goToBoot();
   void goToFullScreenMessage(StrId title, StrId message);
   void goToCrashReport();

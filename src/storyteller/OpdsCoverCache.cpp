@@ -1,4 +1,4 @@
-#include "OpdsCoverCache.h"
+#include "storyteller/OpdsCoverCache.h"
 
 #if CROSSINK_OPDS_COVERS
 
