@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -62,22 +63,22 @@ class HttpCookieJar {
       }
     }
 
-    for (auto it = cookies_.begin(); it != cookies_.end(); ++it) {
-      if (it->name == cookie.name && it->domain == cookie.domain && it->path == cookie.path) {
-        bytes_ -= it->name.size() + it->value.size();
-        cookies_.erase(it);
-        break;
-      }
+    const auto same = std::find_if(cookies_.begin(), cookies_.end(), [&cookie](const Cookie& c) {
+      return c.name == cookie.name && c.domain == cookie.domain && c.path == cookie.path;
+    });
+    if (same != cookies_.end()) {
+      bytes_ -= same->name.size() + same->value.size();
+      cookies_.erase(same);
     }
     if (remove) return;
-    const size_t size = cookie.name.size() + cookie.value.size();
-    if (size > MAX_BYTES) return;
+    const size_t cookieBytes = cookie.name.size() + cookie.value.size();
+    if (cookieBytes > MAX_BYTES) return;
     // Oldest first out, so the newest login or CDN cookie always fits.
-    while (!cookies_.empty() && (cookies_.size() >= MAX_COOKIES || bytes_ + size > MAX_BYTES)) {
+    while (!cookies_.empty() && (cookies_.size() >= MAX_COOKIES || bytes_ + cookieBytes > MAX_BYTES)) {
       bytes_ -= cookies_.front().name.size() + cookies_.front().value.size();
       cookies_.erase(cookies_.begin());
     }
-    bytes_ += size;
+    bytes_ += cookieBytes;
     cookies_.push_back(std::move(cookie));
   }
 
@@ -120,8 +121,8 @@ class HttpCookieJar {
   }
   static std::string lower(std::string_view s) {
     std::string out(s);
-    for (char& c : out)
-      if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    std::transform(out.begin(), out.end(), out.begin(),
+                   [](char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; });
     return out;
   }
   static std::string_view pathOnly(std::string_view path) {
