@@ -41,15 +41,19 @@ enum Row : uint8_t {
   ROW_SYNC_NEWER,
   ROW_SYNC_OLDER,
   ROW_AUTO_SYNC,
+  ROW_WAKE_SLEEP_SYNC,
   ROW_DOCUMENT_MATCHING,
   ROW_SEND_METADATA,
   ROW_COUNT
 };
 constexpr StrId ROW_LABELS[ROW_COUNT] = {
-    StrId::STR_USERNAME,        StrId::STR_PASSWORD,          StrId::STR_SYNC_SERVER_URL, StrId::STR_SERVER_TYPE,
-    StrId::STR_CUSTOM_HEADER_1, StrId::STR_CUSTOM_HEADER_2,   StrId::STR_SIGN_UP,         StrId::STR_AUTHENTICATE,
-    StrId::STR_READING_STATS,   StrId::STR_CLIPPINGS,         StrId::STR_SYNC_NEWER,      StrId::STR_SYNC_OLDER,
-    StrId::STR_AUTO_SYNC,       StrId::STR_DOCUMENT_MATCHING, StrId::STR_SEND_METADATA};
+    StrId::STR_USERNAME,        StrId::STR_PASSWORD,        StrId::STR_SYNC_SERVER_URL,   StrId::STR_SERVER_TYPE,
+    StrId::STR_CUSTOM_HEADER_1, StrId::STR_CUSTOM_HEADER_2, StrId::STR_SIGN_UP,           StrId::STR_AUTHENTICATE,
+    StrId::STR_READING_STATS,   StrId::STR_CLIPPINGS,       StrId::STR_SYNC_NEWER,        StrId::STR_SYNC_OLDER,
+    StrId::STR_AUTO_SYNC,       StrId::STR_SYNC_WAKE_SLEEP, StrId::STR_DOCUMENT_MATCHING, StrId::STR_SEND_METADATA};
+// getOpenCloseSync() order.
+constexpr StrId OPEN_CLOSE_CHOICES[] = {StrId::STR_OFF, StrId::STR_SYNC_ON_OPEN, StrId::STR_SYNC_ON_CLOSE,
+                                        StrId::STR_SYNC_ON_BOTH};
 // KOReaderSyncStrategy order.
 constexpr StrId SYNC_STRATEGIES[] = {StrId::STR_SYNC_SILENTLY, StrId::STR_SYNC_PROMPT, StrId::STR_SYNC_NEVER};
 static_assert(sizeof(SYNC_STRATEGIES) / sizeof(SYNC_STRATEGIES[0]) == KOREADER_SYNC_STRATEGY_COUNT);
@@ -298,7 +302,15 @@ void KOReaderSettingsActivity::handleSelection() {
       break;
     }
     case ROW_AUTO_SYNC:
-      KOREADER_STORE.setAutoSync(!KOREADER_STORE.getAutoSync());
+      optionPopup.show(StrId::STR_AUTO_SYNC, OPEN_CLOSE_CHOICES, 4, KOREADER_STORE.getOpenCloseSync(),
+                       [](const int selected) {
+                         KOREADER_STORE.setOpenCloseSync(static_cast<uint8_t>(selected));
+                         KOREADER_STORE.saveToFile();
+                       });
+      requestUpdate();
+      break;
+    case ROW_WAKE_SLEEP_SYNC:
+      KOREADER_STORE.setWakeSleepSync(!KOREADER_STORE.getWakeSleepSync());
       KOREADER_STORE.saveToFile();
       requestUpdate();
       break;
@@ -402,8 +414,11 @@ void KOReaderSettingsActivity::fillRow(const uint16_t row, fui::ListItem& item) 
       rowValue = I18N.get(SYNC_STRATEGIES[static_cast<int>(KOREADER_STORE.getSyncOlder())]);
       break;
     case ROW_AUTO_SYNC:
+      rowValue = I18N.get(OPEN_CLOSE_CHOICES[KOREADER_STORE.getOpenCloseSync()]);
+      break;
+    case ROW_WAKE_SLEEP_SYNC:
       item.toggle = true;
-      item.toggleChecked = KOREADER_STORE.getAutoSync();
+      item.toggleChecked = KOREADER_STORE.getWakeSleepSync();
       break;
     case ROW_DOCUMENT_MATCHING:
       rowValue = KOREADER_STORE.getMatchMethod() == DocumentMatchMethod::FILENAME ? tr(STR_FILENAME) : tr(STR_BINARY);

@@ -1066,6 +1066,16 @@ void SettingsActivity::onEnter() {
     enterCategory(categoryCount - 1);
     openSubmenu(SettingAction::SystemDevice);
     pendingLanguageDownloads = true;
+  } else if (openSyncServerPending && !isFileBrowserView()) {
+    openSyncServerPending = false;
+    enterCategory(categoryCount - 1);
+    for (int index = 0; index < settingsCount; ++index) {
+      if ((*currentSettings)[index].action == SettingAction::KOReaderSync) {
+        selectedSettingIndex = index + 1;
+        pendingSyncServer = true;
+        break;
+      }
+    }
   }
 
   // Trigger first update
@@ -1180,6 +1190,12 @@ void SettingsActivity::loop() {
   if (pendingLanguageDownloads) {
     pendingLanguageDownloads = false;
     openLanguageDownloads();
+    return;
+  }
+  if (pendingSyncServer) {
+    pendingSyncServer = false;
+    startActivityForResult(std::make_unique<KOReaderSettingsActivity>(renderer, mappedInput),
+                           [](const ActivityResult&) { SETTINGS.saveToFile(); });
     return;
   }
   if (pendingLanguageDownloadAction) {

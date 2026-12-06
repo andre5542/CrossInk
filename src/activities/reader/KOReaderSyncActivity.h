@@ -28,10 +28,30 @@ class KOReaderSyncActivity final : public Activity {
  public:
   static constexpr const char* NAME = "KOReaderSync";
 
-  // Automatic sync (Settings > Sync Server > Auto Sync). OPEN checks the server
-  // as a book opens; CLOSE sends the position as it closes and then goes Home.
-  // Neither shows the Wi-Fi list: without a saved network they return quietly.
-  enum class AutoSyncMode : uint8_t { NONE = 0, OPEN = 1, CLOSE = 2 };
+  // How this sync was started. NONE is Sync Book (compare and choose).
+  // Automatic (Settings > Sync Server): OPEN checks the server as a book opens
+  // (also after power on); CLOSE sends the position as it closes and then goes
+  // Home; SLEEP / SLEEP_TIMEOUT send it and then put the device to sleep. They
+  // never show the Wi-Fi list: without a saved network they return quietly.
+  // Manual, like KOReader's: FETCH takes the server's position, PUSH sends this
+  // one without asking.
+  enum class AutoSyncMode : uint8_t {
+    NONE = 0,
+    OPEN = 1,
+    CLOSE = 2,
+    FETCH = 3,
+    PUSH = 4,
+    SLEEP = 5,
+    SLEEP_TIMEOUT = 6
+  };
+  static constexpr uint8_t AUTO_SYNC_MODE_MASK = 0x7;  // bits the network-boot payload keeps
+  static constexpr bool isAutomatic(const AutoSyncMode mode) {
+    return mode == AutoSyncMode::OPEN || mode == AutoSyncMode::CLOSE || leavesBook(mode);
+  }
+  // The book is being left: never jump to the server's position.
+  static constexpr bool leavesBook(const AutoSyncMode mode) {
+    return mode == AutoSyncMode::CLOSE || mode == AutoSyncMode::SLEEP || mode == AutoSyncMode::SLEEP_TIMEOUT;
+  }
 
   explicit KOReaderSyncActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const uint8_t readerOrientation,
                                 const AutoSyncMode autoMode = AutoSyncMode::NONE)
@@ -92,6 +112,8 @@ class KOReaderSyncActivity final : public Activity {
   void render(RenderLock&&) override;
   bool preventAutoSleep() override { return state == CONNECTING || state == SYNCING || state == UPLOADING; }
   bool isReaderActivity() const override { return true; }
+  // A sync before sleep keeps the book's sleep cover.
+  std::string getCurrentBookPath() const override;
   bool allowPowerAsConfirmInReaderMode() const override { return true; }
 
  private:
@@ -164,6 +186,7 @@ class KOReaderSyncActivity final : public Activity {
   // on screen, so the result screen returns by itself.
   bool decidedSilently = false;
   bool keptLocal = false;
+  bool noRemote = false;  // Fetch found no position on the server
 
   // Timed return for successful smart-sync terminal states.
   unsigned long autoReturnAt = 0;

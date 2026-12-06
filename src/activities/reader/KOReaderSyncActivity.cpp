@@ -183,6 +183,11 @@ void KOReaderSyncActivity::saveProgressAndReturn(const CrossPointPosition& posit
   returnToSource();
 }
 
+std::string KOReaderSyncActivity::getCurrentBookPath() const {
+  if (autoMode != AutoSyncMode::SLEEP && autoMode != AutoSyncMode::SLEEP_TIMEOUT) return {};
+  return epubPath.empty() ? APP_STATE.openEpubPath : epubPath;
+}
+
 void KOReaderSyncActivity::returnToSource() {
   if (folderSync) {
     if (syncSucceeded) {
@@ -198,6 +203,11 @@ void KOReaderSyncActivity::returnToSource() {
   if (autoMode == AutoSyncMode::CLOSE) {
     // The book was being closed when its position was sent.
     activityManager.goHome();
+    return;
+  }
+  if (autoMode == AutoSyncMode::SLEEP || autoMode == AutoSyncMode::SLEEP_TIMEOUT) {
+    // Power off was held back for this sync; the main loop sleeps now.
+    activityManager.requestDeepSleep(autoMode == AutoSyncMode::SLEEP_TIMEOUT);
     return;
   }
   const PendingOverlayResume& resume = APP_STATE.pendingOverlayResume;
@@ -292,7 +302,13 @@ bool KOReaderSyncActivity::consumeInitialConfirmRelease() {
 }
 
 KOReaderSyncDecision KOReaderSyncActivity::decide() const {
-  if (autoMode == AutoSyncMode::CLOSE) {
+  if (autoMode == AutoSyncMode::PUSH) return KOReaderSyncDecision::KEEP_LOCAL_AND_SYNC;
+  if (autoMode == AutoSyncMode::FETCH) {
+    // Asked for the server's position: take it when it is further, ask when it is behind.
+    return remoteProgress.percentage > localProgress.percentage ? KOReaderSyncDecision::USE_SERVER
+                                                                : KOReaderSyncDecision::ASK;
+  }
+  if (leavesBook(autoMode)) {
     // Leaving the book: never jump and never ask. Send this position unless
     // the server already holds a further one from another device.
     return remoteProgress.percentage > localProgress.percentage ? KOReaderSyncDecision::KEEP_LOCAL
@@ -640,6 +656,13 @@ void KOReaderSyncActivity::finishComparison(const KOReaderSyncClient::Error resu
     return;
   }
   if (result == KOReaderSyncClient::NOT_FOUND) {
+    if (autoMode == AutoSyncMode::FETCH) {
+      // Nothing to fetch; Fetch never sends this position.
+      noRemote = true;
+      decidedSilently = true;
+      keepLocal();
+      return;
+    }
     performUpload();
     return;
   }
@@ -679,7 +702,8 @@ void KOReaderSyncActivity::finishComparison(const KOReaderSyncClient::Error resu
 
     // Default to the option that corresponds to the furthest progress
     if (localProgress.percentage > remoteProgress.percentage) {
-      selectedOption = 1;  // Keep local and sync
+      // Keep local and sync; Fetch never sends unless that is chosen.
+      selectedOption = autoMode == AutoSyncMode::FETCH ? 2 : 1;
     } else {
       selectedOption = 0;  // Use server
     }
@@ -974,7 +998,7 @@ void KOReaderSyncActivity::onEnter() {
 
   // Check for credentials first
   if (!KOREADER_STORE.hasCredentials()) {
-    if (autoMode != AutoSyncMode::NONE) {
+    if (isAutomatic(autoMode)) {
       returnToSource();
       return;
     }
@@ -983,13 +1007,12 @@ void KOReaderSyncActivity::onEnter() {
     return;
   }
   // Automatic sync never asks for a network: without a saved one, go on reading.
-  if (autoMode != AutoSyncMode::NONE && !hasActiveStationWifiConnection() && WIFI_STORE.getCredentialCount() == 0) {
+  if (isAutomatic(autoMode) && !hasActiveStationWifiConnection() && WIFI_STORE.getCredentialCount() == 0) {
     LOG_INF("KOSync", "Auto sync skipped: no saved Wi-Fi network");
     returnToSource();
     return;
   }
-  if (autoMode != AutoSyncMode::NONE)
-    LOG_INF("KOSync", "Auto sync on %s", autoMode == AutoSyncMode::OPEN ? "open" : "close");
+  if (autoMode != AutoSyncMode::NONE) LOG_INF("KOSync", "Sync mode %u", static_cast<unsigned>(autoMode));
 
   sdFontSystem.releaseForNetwork(renderer);
 
@@ -1042,7 +1065,7 @@ void KOReaderSyncActivity::onEnter() {
   LOG_INF("KOSync", "launch WiFi selection free=%u maxAlloc=%u stack=%u", ESP.getFreeHeap(), ESP.getMaxAllocHeap(),
           static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
   startActivityForResult(
-      std::make_unique<WifiSelectionActivity>(renderer, mappedInput, true, true, autoMode != AutoSyncMode::NONE),
+      std::make_unique<WifiSelectionActivity>(renderer, mappedInput, true, true, isAutomatic(autoMode)),
       [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });
 }
 
@@ -1083,7 +1106,10 @@ void KOReaderSyncActivity::render(RenderLock&&) {
   Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, !mappedInput.hasTouchHardware(), false);
 
   const Rect header = TouchHeaderBackButton::headerRect(renderer, mappedInput, screen);
-  const std::string heading = folderSync ? epubPath.substr(epubPath.find_last_of('/') + 1) : tr(STR_SYNC_BOOK);
+  const std::string heading = folderSync                        ? epubPath.substr(epubPath.find_last_of('/') + 1)
+                              : autoMode == AutoSyncMode::FETCH ? tr(STR_FETCH_PROGRESS_ACTION)
+                              : autoMode == AutoSyncMode::PUSH  ? tr(STR_PUSH_PROGRESS_ACTION)
+                                                                : tr(STR_SYNC_BOOK);
   if (mappedInput.hasTouchHardware()) {
     TouchHeaderBackButton::draw(renderer, header, heading.c_str(), true);
   } else {
@@ -1174,6 +1200,7 @@ void KOReaderSyncActivity::render(RenderLock&&) {
               : screen.y + screen.height / 3;
     top += UITheme::drawCenteredWrappedText(renderer, textArea, UI_10_FONT_ID, top,
                                             state == UPLOAD_COMPLETE ? tr(STR_UPLOAD_SUCCESS)
+                                            : noRemote               ? tr(STR_NO_REMOTE_MSG)
                                             : keptLocal              ? tr(STR_SYNC_KEPT_LOCAL)
                                                                      : tr(STR_ALREADY_SYNCED),
                                             2, true, EpdFontFamily::BOLD, 4) +
@@ -1278,7 +1305,7 @@ void KOReaderSyncActivity::loop() {
 
   if (state == NO_CREDENTIALS || state == SYNC_FAILED || state == UPLOAD_COMPLETE || state == SYNC_COMPLETE) {
     // An automatic sync never waits on its result or failure screen.
-    if (autoMode != AutoSyncMode::NONE && autoReturnAt == 0) markAutoReturn();
+    if (isAutomatic(autoMode) && autoReturnAt == 0) markAutoReturn();
     if (autoReturnAt != 0 && millis() >= autoReturnAt) {
       returnToSource();
       return;
