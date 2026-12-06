@@ -3392,6 +3392,7 @@ void EpubReaderActivity::loop() {
     runPendingAutoSyncOnOpen();
     if (!autoSyncOpenPending) return;
   }
+  if (syncedNoticeCheckPending) showSyncedNoticeOnce();
 
 #if CROSSINK_APP_CAP_TOUCH
   if (handlePinchFontResize()) {
@@ -5114,6 +5115,14 @@ bool EpubReaderActivity::startSyncOnSleep(const bool fromTimeout) {
   LOG_INF("KOSync", "Sync on sleep: %s", path.c_str());
   return startSyncHandoff(static_cast<uint8_t>(fromTimeout ? KOReaderSyncActivity::AutoSyncMode::SLEEP_TIMEOUT
                                                            : KOReaderSyncActivity::AutoSyncMode::SLEEP));
+}
+
+void EpubReaderActivity::showSyncedNoticeOnce() {
+  if (RenderLock::peek()) return;
+  RenderLock lock(*this);
+  if (!section || section->isBuilding()) return;
+  syncedNoticeCheckPending = false;
+  if (consumeSyncedNotice()) drawToast(renderer, tr(STR_PROGRESS_SYNCED));
 }
 
 void EpubReaderActivity::runPendingAutoSyncOnOpen() {

@@ -308,10 +308,10 @@ bool OpdsDownloadQueue::cancel(const std::string& url) {
   // Find a waiting line that starts with "<url>\t"; compare as it streams.
   bool found = false;
   size_t lineStart = offset;
-  size_t matched = 0;  // bytes of "<url>\t" matched on this line, or SIZE_MAX
-  constexpr size_t MISMATCH = static_cast<size_t>(-1);
-  size_t position = offset;
   if (file.seekSet(offset)) {
+    size_t matched = 0;  // bytes of "<url>\t" matched on this line, or SIZE_MAX
+    constexpr size_t MISMATCH = static_cast<size_t>(-1);
+    size_t position = offset;
     char chunk[64];
     int read;
     while (!found && (read = file.read(chunk, sizeof(chunk))) > 0) {

@@ -659,6 +659,7 @@ const char* OpdsBookBrowserActivity::headerText() {
   return headerTitle.data();
 }
 
+#if CROSSINK_OPDS_COVERS
 void OpdsBookBrowserActivity::resetCovers() {
   coverEntry.fill(-1);
   coverFailed.reset();
@@ -760,6 +761,7 @@ void OpdsBookBrowserActivity::pumpCovers() {
     requestUpdate();
   }
 }
+#endif  // CROSSINK_OPDS_COVERS
 
 void OpdsBookBrowserActivity::offerToOpen(const std::string& path, const std::string& title) {
   auto dialog = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_OPEN_DOWNLOADED_BOOK), title);
@@ -856,6 +858,27 @@ void OpdsBookBrowserActivity::confirmCancelQueued(const OpdsEntry& book) {
     }
     requestUpdate();
   });
+}
+
+bool OpdsBookBrowserActivity::confirmLeaveWhileDownloading() {
+  if (!storytellerLibrary || !OpdsDownloadQueue::instance().running()) return false;
+  auto dialog = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_STOP_DOWNLOADS),
+                                                        tr(STR_LEAVE_STOPS_DOWNLOADS));
+  // Without the dialog, leave as before rather than trap the reader here.
+  if (!dialog) {
+    LOG_ERR("OPDS", "Cannot allocate leave-downloads dialog");
+    return false;
+  }
+  dialog->setOptionLabels(StrId::STR_KEEP_DOWNLOADING, StrId::STR_STOP_AND_LEAVE);
+  startActivityForResult(std::move(dialog), [this](const ActivityResult& result) {
+    // onExit stops the worker; the next visit clears what is left.
+    if (!result.isCancelled) {
+      onGoHome();
+      return;
+    }
+    requestUpdate();
+  });
+  return true;
 }
 
 void OpdsBookBrowserActivity::activateFromDescription() {
