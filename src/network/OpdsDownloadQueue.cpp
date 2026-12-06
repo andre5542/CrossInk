@@ -49,6 +49,12 @@ bool appendLine(const char* path, const std::string& a, const std::string& b, co
   return ok && closed;
 }
 
+uint32_t urlKey(const char* url) {
+  uint32_t hash = 2166136261u;  // FNV-1a
+  for (; *url; ++url) hash = (hash ^ static_cast<uint8_t>(*url)) * 16777619u;
+  return hash ? hash : 1;  // 0 means "nothing in flight"
+}
+
 bool isEpubArchive(const std::string& path) {
   ZipFile zip(path);
   size_t size = 0;
@@ -56,13 +62,33 @@ bool isEpubArchive(const std::string& path) {
 }
 }  // namespace
 
+class OpdsDownloadQueue::FileLock {
+ public:
+  explicit FileLock(const OpdsDownloadQueue& queue) : mutex_(queue.fileMutex_) {
+    if (mutex_) xSemaphoreTake(mutex_, portMAX_DELAY);
+  }
+  ~FileLock() {
+    if (mutex_) xSemaphoreGive(mutex_);
+  }
+  FileLock(const FileLock&) = delete;
+  FileLock& operator=(const FileLock&) = delete;
+
+ private:
+  SemaphoreHandle_t mutex_;
+};
+
 OpdsDownloadQueue& OpdsDownloadQueue::instance() {
   static OpdsDownloadQueue queue;
+  // First called from the main task, before any worker exists.
+  if (!queue.fileMutex_) queue.fileMutex_ = xSemaphoreCreateMutex();
   return queue;
 }
 
 bool OpdsDownloadQueue::append(const std::string& url, const std::string& path, const std::string& title) {
-  if (!appendLine(QUEUE_PATH, url, path, title)) return false;
+  {
+    FileLock lock(*this);
+    if (!appendLine(QUEUE_PATH, url, path, title)) return false;
+  }
   int32_t known = remaining_.load();
   while (known >= 0 && !remaining_.compare_exchange_weak(known, known + 1)) {
   }
@@ -97,6 +123,7 @@ bool OpdsDownloadQueue::writePosition(const size_t offset, const uint16_t doneCo
 
 bool OpdsDownloadQueue::readLine(size_t& offset, char* line, const size_t capacity, size_t& length) {
   length = 0;
+  FileLock lock(*this);
   HalFile file;
   if (!Storage.exists(QUEUE_PATH) || !Storage.openFileForRead(TAG, QUEUE_PATH, file)) return false;
   if (!file.seekSet(offset)) {
@@ -135,6 +162,7 @@ size_t OpdsDownloadQueue::remaining() {
   if (known >= 0) return static_cast<size_t>(known);
   size_t offset;
   uint16_t doneCount, failedCount;
+  FileLock lock(*this);
   if (!Storage.exists(QUEUE_PATH) || !readPosition(offset, doneCount, failedCount)) return 0;
   HalFile file;
   if (!Storage.openFileForRead(TAG, QUEUE_PATH, file)) return 0;
@@ -142,18 +170,17 @@ size_t OpdsDownloadQueue::remaining() {
   if (file.seekSet(offset)) {
     char chunk[64];
     int read;
-    bool pending = false;
+    bool lineStart = true;  // a cancelled book's line starts with '#'
     while ((read = file.read(chunk, sizeof(chunk))) > 0) {
       for (int i = 0; i < read; ++i) {
         if (chunk[i] == '\n') {
-          ++lines;
-          pending = false;
-        } else {
-          pending = true;
+          lineStart = true;
+          continue;
         }
+        if (lineStart && chunk[i] != '#') ++lines;
+        lineStart = false;
       }
     }
-    if (pending) ++lines;
   }
   file.close();
   remaining_.store(static_cast<int32_t>(lines));
@@ -165,6 +192,7 @@ void OpdsDownloadQueue::forEachQueued(void (*visit)(const char* url, size_t urlL
                                       void* context) {
   size_t offset;
   uint16_t doneCount, failedCount;
+  FileLock lock(*this);
   if (!Storage.exists(QUEUE_PATH) || !readPosition(offset, doneCount, failedCount)) return;
   const auto line = makeUniqueNoThrow<char[]>(LINE_CAP);
   if (!line) {
@@ -186,7 +214,7 @@ void OpdsDownloadQueue::forEachQueued(void (*visit)(const char* url, size_t urlL
     line[length] = '\0';
     const char* first = std::strchr(line.get(), '\t');
     const char* second = first ? std::strchr(first + 1, '\t') : nullptr;
-    if (second) {
+    if (second && line[0] != '#') {
       visit(line.get(), static_cast<size_t>(first - line.get()), first + 1, static_cast<size_t>(second - first - 1),
             context);
     }
@@ -207,6 +235,7 @@ void OpdsDownloadQueue::forEachQueued(void (*visit)(const char* url, size_t urlL
 
 void OpdsDownloadQueue::discard() {
   if (running_.load()) return;
+  FileLock lock(*this);
   remaining_.store(0);
   Storage.remove(QUEUE_PATH);
   Storage.remove(POSITION_PATH);
@@ -222,13 +251,13 @@ bool OpdsDownloadQueue::start(const OpdsServer& server) {
   }
   server_ = server;
   authHeaders_.set(server_);
-  tls_ = UrlUtils::ensureProtocol(server.url).rfind("https://", 0) == 0;
   if (!netMutex_) netMutex_ = xSemaphoreCreateMutex();
-  if (tls_ && !netMutex_) {
+  if (!netMutex_) {
     LOG_ERR(TAG, "Cannot create the network lock");
     return false;
   }
   stopRequested_.store(false);
+  skipBook_.store(0);
   authRejected_.store(false);
   running_.store(true);
   // The stack is heap-allocated only for the run, so readers pay nothing.
@@ -254,15 +283,77 @@ bool OpdsDownloadQueue::stop(const uint32_t timeoutMs) {
   return true;
 }
 
+bool OpdsDownloadQueue::cancel(const std::string& url) {
+  if (url.empty()) return false;
+  if (running_.load() && currentBook_.load() == urlKey(url.c_str())) {
+    // In flight: the worker aborts between chunks and drops it. Keyed by book,
+    // so a request that arrives just after it finished skips nothing else.
+    skipBook_.store(urlKey(url.c_str()));
+    return true;
+  }
+  size_t offset;
+  uint16_t doneCount, failedCount;
+  FileLock lock(*this);
+  if (!Storage.exists(QUEUE_PATH) || !readPosition(offset, doneCount, failedCount)) return false;
+  HalFile file = Storage.open(QUEUE_PATH, O_RDWR);
+  if (!file) {
+    LOG_ERR(TAG, "Cannot open %s", QUEUE_PATH);
+    return false;
+  }
+  // Find a waiting line that starts with "<url>\t"; compare as it streams.
+  bool found = false;
+  size_t lineStart = offset;
+  size_t matched = 0;  // bytes of "<url>\t" matched on this line, or SIZE_MAX
+  constexpr size_t MISMATCH = static_cast<size_t>(-1);
+  size_t position = offset;
+  if (file.seekSet(offset)) {
+    char chunk[64];
+    int read;
+    while (!found && (read = file.read(chunk, sizeof(chunk))) > 0) {
+      for (int i = 0; i < read; ++i, ++position) {
+        const char c = chunk[i];
+        if (c == '\n') {
+          lineStart = position + 1;
+          matched = 0;
+          continue;
+        }
+        if (matched == MISMATCH) continue;
+        if (matched < url.size() ? c == url[matched] : c == '\t') {
+          if (++matched == url.size() + 1) {
+            found = true;
+            break;
+          }
+        } else {
+          matched = MISMATCH;
+        }
+      }
+    }
+  }
+  bool ok = false;
+  if (found) ok = file.seekSet(lineStart) && file.write("#", 1) == 1;
+  const bool closed = file.close();
+  if (!found) return false;
+  if (!ok || !closed) {
+    LOG_ERR(TAG, "Cannot cancel a queued download");
+    return false;
+  }
+  int32_t known = remaining_.load();
+  while (known > 0 && !remaining_.compare_exchange_weak(known, known - 1)) {
+  }
+  if (running_.load() && total_.load() > 0) total_.fetch_sub(1);
+  generation_.fetch_add(1);
+  return true;
+}
+
 bool OpdsDownloadQueue::lockNetwork() {
-  if (!tls_ || !running_.load() || !netMutex_) return false;
+  if (!running_.load() || !netMutex_) return false;
   xSemaphoreTake(netMutex_, portMAX_DELAY);
   return true;
 }
 
 bool OpdsDownloadQueue::tryLockNetwork(bool& busy) {
   busy = false;
-  if (!tls_ || !running_.load() || !netMutex_) return false;
+  if (!running_.load() || !netMutex_) return false;
   if (xSemaphoreTake(netMutex_, 0) == pdTRUE) return true;
   busy = true;
   return false;
@@ -279,6 +370,7 @@ void OpdsDownloadQueue::taskEntry(void* context) {
 }
 
 void OpdsDownloadQueue::finishRun() {
+  FileLock lock(*this);
   remaining_.store(-1);  // the failed books, if any, become the queue
   Storage.remove(QUEUE_PATH);
   Storage.remove(POSITION_PATH);
@@ -318,8 +410,8 @@ void OpdsDownloadQueue::run() {
     char* url = line.get();
     char* path = std::strchr(url, '\t');
     char* title = path ? std::strchr(path + 1, '\t') : nullptr;
-    if (!path || !title) {
-      offset = next;  // malformed or overlong line
+    if (!path || !title || url[0] == '#') {
+      offset = next;  // cancelled, malformed or overlong line
       if (remaining_.load() > 0) remaining_.fetch_sub(1);
       continue;
     }
@@ -332,8 +424,10 @@ void OpdsDownloadQueue::run() {
     }
     bytesDone_.store(0);
     bytesTotal_.store(0);
+    const uint32_t book = urlKey(url);
+    currentBook_.store(book);
     HttpDownloader::DownloadOptions options;
-    options.shouldCancel = [this] { return stopRequested_.load(); };
+    options.shouldCancel = [this, book] { return stopRequested_.load() || skipBook_.load() == book; };
     options.bufferSize = DOWNLOAD_BUFFER_SIZE;
     options.reserveFullRecord = true;
     options.transport = HttpDownloader::Transport::WOLFSSL;
@@ -348,8 +442,8 @@ void OpdsDownloadQueue::run() {
     LOG_DBG(TAG, "Downloading %s -> %s", UrlUtils::forLog(url).c_str(), path);
     HttpDownloader::DownloadError result;
     {
-      // The worker always locks for TLS: it is running by definition here.
-      const bool locked = tls_ && netMutex_ && xSemaphoreTake(netMutex_, portMAX_DELAY) == pdTRUE;
+      // One transfer at a time (see the class comment); running by definition here.
+      const bool locked = netMutex_ && xSemaphoreTake(netMutex_, portMAX_DELAY) == pdTRUE;
       result = HttpDownloader::downloadToFile(
           url, path,
           [this](const size_t downloaded, const size_t total) {
@@ -360,7 +454,10 @@ void OpdsDownloadQueue::run() {
       if (locked) xSemaphoreGive(netMutex_);
     }
 
-    if (result == HttpDownloader::ABORTED) break;  // stays queued
+    currentBook_.store(0);
+    uint32_t wanted = book;
+    const bool skipped = skipBook_.compare_exchange_strong(wanted, 0);
+    if (result == HttpDownloader::ABORTED && !(skipped && !stopRequested_.load())) break;  // stays queued
     if (result == HttpDownloader::UNAUTHORIZED && !server_.bearerToken.empty()) {
       // The linked token expired (or was revoked): every other book would
       // fail the same way. Keep them all queued until the reader is linked again.
@@ -368,7 +465,11 @@ void OpdsDownloadQueue::run() {
       authRejected_.store(true);
       break;
     }
-    if (result == HttpDownloader::OK) {
+    if (result == HttpDownloader::ABORTED) {
+      // Cancelled by the reader: drop it from the queue, neither done nor failed.
+      LOG_INF(TAG, "Download cancelled: %s", title);
+      if (total_.load() > 0) total_.fetch_sub(1);
+    } else if (result == HttpDownloader::OK) {
       StorytellerSync::rememberDownload(url, resolvedPath);
       if (!clearBookCachePreservingUserState(resolvedPath, true)) {
         LOG_ERR(TAG, "Saved %s, but its cache could not be refreshed", resolvedPath.c_str());
@@ -389,7 +490,12 @@ void OpdsDownloadQueue::run() {
     }
     offset = next;
     if (remaining_.load() > 0) remaining_.fetch_sub(1);
-    if (!writePosition(offset, doneCount, failedCount)) LOG_ERR(TAG, "Cannot save the queue position");
+    bool saved;
+    {
+      FileLock lock(*this);
+      saved = writePosition(offset, doneCount, failedCount);
+    }
+    if (!saved) LOG_ERR(TAG, "Cannot save the queue position");
     done_.store(doneCount);
     failed_.store(failedCount);
     generation_.fetch_add(1);
