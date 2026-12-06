@@ -45,6 +45,9 @@ static_assert(isNetworkBootTargetValue(static_cast<uint32_t>(NetworkBootTarget::
                   isNetworkBootTargetValue(static_cast<uint32_t>(NetworkBootTarget::PLUGINS)),
               "Every network boot target must pass RTC target validation");
 
+// The next silent restart draws no "Loading" popup: the screen still shows
+// what was on it before a quiet network step (an automatic sync).
+void keepPanelOnNextRestart();
 bool silentRestart();                                            // home screen
 bool silentRestartToSyncSettings();                              // Settings > Sync Server
 bool silentRestartToReader(bool cleanImageBaseOnEntry = false);  // currently-open EPUB (APP_STATE.openEpubPath)

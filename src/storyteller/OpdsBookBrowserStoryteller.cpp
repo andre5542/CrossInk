@@ -858,6 +858,27 @@ void OpdsBookBrowserActivity::confirmCancelQueued(const OpdsEntry& book) {
   });
 }
 
+bool OpdsBookBrowserActivity::confirmLeaveWhileDownloading() {
+  if (!storytellerLibrary || !OpdsDownloadQueue::instance().running()) return false;
+  auto dialog = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_STOP_DOWNLOADS),
+                                                        tr(STR_LEAVE_STOPS_DOWNLOADS));
+  // Without the dialog, leave as before rather than trap the reader here.
+  if (!dialog) {
+    LOG_ERR("OPDS", "Cannot allocate leave-downloads dialog");
+    return false;
+  }
+  dialog->setOptionLabels(StrId::STR_KEEP_DOWNLOADING, StrId::STR_STOP_AND_LEAVE);
+  startActivityForResult(std::move(dialog), [this](const ActivityResult& result) {
+    // onExit stops the worker; the next visit clears what is left.
+    if (!result.isCancelled) {
+      onGoHome();
+      return;
+    }
+    requestUpdate();
+  });
+  return true;
+}
+
 void OpdsBookBrowserActivity::activateFromDescription() {
   if (!entries || selectorIndex < 0 || selectorIndex >= static_cast<int>(entryCount)) return;
   const auto& book = entries[selectorIndex];

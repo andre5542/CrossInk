@@ -22,7 +22,11 @@
 - The sleep screen defaults to the book cover. Without an open book, or when the book has no cover, it shows the dark screen as before. Settings you already saved are kept.
 - Cards with many books in the top folder start up and open File Transfer faster. Looking for the boot-screen, sleep, font and dictionary folders (in any letter case) used to read the whole top folder once per folder name that was missing: twice at every start, and twice more each time the font list was checked. Each check now reads it at most once.
 
+- Automatic syncs (Auto Sync on open or close, and `Also on Power On/Off`) leave the page on the screen with a small `Syncing progress...` note, instead of clearing it for the sync screen and Wi-Fi screen. The page stays until the reader repaints it, or Home or the sleep screen replaces it. The full sync screen still appears when the sync needs an answer (the server is ahead and set to `Prompt`) or fails. Syncs you start from the menu show the sync screen as before. The X3 and X4 do not have the memory to keep a book open while Wi-Fi runs, so the reader still restarts into a network mode for the sync; this only changes what the screen shows.
+
 ### Fixed
+
+- Pressing Back out of the Storyteller library while downloads are running asks first (`Keep` or `Stop and leave`). It used to stop them without a word.
 
 - Large Storyteller books (such as a 16 MB EPUB with images) download reliably on the X3 and X4. The download used to sync the SD card after every 1 KB network buffer, tens of thousands of small card writes for one book, which made downloads slow, kept the screen waiting for the shared SPI bus, and ended in write failures after a few MB. It now syncs every 64 KB, and if a card write still fails, the download continues from the last saved byte instead of starting over. The background download also gives the screen time to answer buttons.
 - The reader only downloads Storyteller's plain ebook. A link that names no format (which Storyteller answers with the read-aloud copy) asks for the ebook, and a book that only has a read-aloud or audio copy says there is no plain ebook instead of downloading it.

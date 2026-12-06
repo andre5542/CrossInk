@@ -1009,6 +1009,7 @@ void OpdsBookBrowserActivity::pushHistory() { navigationHistory.push_back({curre
 void OpdsBookBrowserActivity::navigateBack() {
   catalogReleasedForDownload = false;
   if (navigationHistory.empty()) {
+    if (confirmLeaveWhileDownloading()) return;
     onGoHome();
   } else {
     HistoryEntry parent = std::move(navigationHistory.back());

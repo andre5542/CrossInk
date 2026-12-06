@@ -422,13 +422,28 @@ static bool syncStorageBeforeTransition() {
 #endif
 }
 
+static uint8_t decodeKOReaderSyncAutoMode(uint32_t payload);
+
+static bool keepPanelOnRestart = false;
+void keepPanelOnNextRestart() { keepPanelOnRestart = true; }
+
 static bool restartWithSilentToken(const uint32_t target, const uint32_t payload, const bool restoreUsbSerial = false) {
   if (deepSleepInProgress) return false;
   std::optional<RenderLock> lock;
   if (!RenderLock::heldByCurrentTask()) lock.emplace();
-  if (target == static_cast<uint32_t>(NetworkBootTarget::KOREADER_SYNC)) renderer.clearScreen();
-  GUI.drawPopup(renderer, tr(STR_LOADING));
-  delay(50);
+  // An automatic sync keeps the page on the panel with a small note over it:
+  // the network boot draws nothing until the sync needs an answer, and the
+  // reader repaints when it returns. Requested syncs get their own screen.
+  const bool quietSync = target == static_cast<uint32_t>(NetworkBootTarget::KOREADER_SYNC) &&
+                         KOReaderSyncActivity::isAutomatic(
+                             static_cast<KOReaderSyncActivity::AutoSyncMode>(decodeKOReaderSyncAutoMode(payload)));
+  const bool keepPanel = keepPanelOnRestart;
+  keepPanelOnRestart = false;
+  if (!keepPanel) {
+    if (target == static_cast<uint32_t>(NetworkBootTarget::KOREADER_SYNC) && !quietSync) renderer.clearScreen();
+    GUI.drawPopup(renderer, quietSync ? tr(STR_SYNCING_PROGRESS) : tr(STR_LOADING));
+    delay(50);
+  }
   // The last popup can read SD fonts. Flush after it, while rendering is
   // quiescent; a successfully detached USB volume must never be reopened here.
   if (!syncStorageBeforeTransition()) {
