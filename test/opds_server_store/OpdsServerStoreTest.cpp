@@ -26,11 +26,16 @@ TEST(OpdsServerStoreTest, FreshCardStartsWithKOReaderCatalogsOnce) {
   auto& store = OPDS_STORE;
   store.release();
   ASSERT_TRUE(store.loadFromFile());
-  ASSERT_EQ(store.getCount(), OPDS_PRESET_COUNT);
-  for (size_t i = 0; i < OPDS_PRESET_COUNT; ++i) {
-    EXPECT_EQ(store.getServer(i)->name, OPDS_PRESETS[i].name);
-    EXPECT_EQ(store.getServer(i)->url, OPDS_PRESETS[i].url);
+  size_t seeded = 0;
+  for (const auto& preset : OPDS_PRESETS) {
+    if (!preset.seed) continue;
+    ASSERT_LT(seeded, store.getCount());
+    EXPECT_EQ(store.getServer(seeded)->name, preset.name);
+    EXPECT_EQ(store.getServer(seeded)->url, preset.url);
+    EXPECT_TRUE(store.getServer(seeded)->username.empty());
+    ++seeded;
   }
+  EXPECT_EQ(store.getCount(), seeded);
   EXPECT_LT(OPDS_PRESET_COUNT, OpdsServerStore::MAX_SERVERS);
 
   // Removing every catalog is kept: the defaults are not added back.
@@ -38,6 +43,34 @@ TEST(OpdsServerStoreTest, FreshCardStartsWithKOReaderCatalogsOnce) {
   store.release();
   ASSERT_TRUE(store.loadFromFile());
   EXPECT_EQ(store.getCount(), 0u);
+}
+
+TEST(OpdsServerStoreTest, UnusableEarlierDefaultsAreRemovedOrMoved) {
+  JsonDocument doc;
+  auto arr = doc["servers"].to<JsonArray>();
+  const char* old[][2] = {{"Project Gutenberg", "https://m.gutenberg.org/ebooks.opds/?format=opds"},
+                          {"Standard Ebooks", "https://standardebooks.org/feeds/opds"},
+                          {"ManyBooks", "http://manybooks.net/opds/index.php"},
+                          {"Gallica (French)", "https://gallica.bnf.fr/opds"},
+                          {"My Calibre", "http://calibre.local/opds"}};
+  for (const auto& entry : old) {
+    auto obj = arr.add<JsonObject>();
+    obj["name"] = entry[0];
+    obj["url"] = entry[1];
+  }
+  // A Standard Ebooks entry with a membership login is the user's own: kept.
+  auto member = arr.add<JsonObject>();
+  member["name"] = "Standard Ebooks";
+  member["url"] = "https://standardebooks.org/feeds/opds";
+  member["username"] = "patron";
+
+  auto& store = OPDS_STORE;
+  loadEmptyStore(store);
+  ASSERT_TRUE(store.fromJson(doc));
+  ASSERT_EQ(store.getCount(), 3u);
+  EXPECT_EQ(store.getServer(0)->url, "https://www.gutenberg.org/ebooks.opds/");
+  EXPECT_EQ(store.getServer(1)->name, "My Calibre");
+  EXPECT_EQ(store.getServer(2)->username, "patron");
 }
 
 TEST(OpdsServerStoreTest, ExistingValuesAndUnknownDefaultsRemainCompatible) {
