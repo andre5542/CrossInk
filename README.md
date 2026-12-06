@@ -8,7 +8,7 @@
 > - **Sync on Open and Close**: syncs when a book opens and when you leave it, over Wi-Fi the reader already knows.
 > - **Online updates off by default**, so an official CrossInk release never replaces this build by accident. Turn them on in `Settings > System > Advanced`.
 >
-> Tested in the simulator against a Storyteller server, not yet on a real reader. GitHub Actions builds `main` into the [Storyteller latest build](../../releases/tag/storyteller-latest) pre-release.
+> Tested in the simulator against a Storyteller server, not yet on a real reader. GitHub Actions builds `main` into a [release](../../releases/latest) (v<version>.<build>); with Settings > System > Advanced > Online Updates on, Check for Updates installs it over Wi-Fi.
 >
 > ---
 >
