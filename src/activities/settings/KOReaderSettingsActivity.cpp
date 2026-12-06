@@ -192,9 +192,11 @@ void KOReaderSettingsActivity::handleSelection() {
                              });
       break;
     case ROW_SERVER_URL: {
-      // Prefill with https:// if empty to save typing
+      // Prefill to save typing: Storyteller's default server, else https://
       const std::string currentUrl = KOREADER_STORE.getServerUrl();
-      const std::string prefillUrl = currentUrl.empty() ? "https://" : currentUrl;
+      const std::string prefillUrl = !currentUrl.empty()              ? currentUrl
+                                     : KOREADER_STORE.isStoryteller() ? KOREADER_STORE.getBaseUrl()
+                                                                      : "https://";
       startActivityForResult(std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_SYNC_SERVER_URL),
                                                                      prefillUrl, 128, InputType::Url),
                              [this](const ActivityResult& result) {

@@ -31,22 +31,6 @@ namespace fui = freeink::ui;
 namespace {
 constexpr fui::ActionId ACTION_ROW = 1;
 
-// KOReader's default OPDS catalogs (plugins/opds.koplugin/main.lua), offered
-// under "Add Server". Names are the catalogs' own and are not translated.
-struct OpdsPreset {
-  const char* name;
-  const char* url;
-};
-constexpr OpdsPreset OPDS_PRESETS[] = {
-    {"Project Gutenberg", "https://m.gutenberg.org/ebooks.opds/?format=opds"},
-    {"Standard Ebooks", "https://standardebooks.org/feeds/opds"},
-    {"ManyBooks", "http://manybooks.net/opds/index.php"},
-    {"Internet Archive", "https://bookserver.archive.org/"},
-    {"Fireside Folio", "https://firesidefolio.com/opds/catalog/v2"},
-    {"textos.info", "https://www.textos.info/catalogo.atom"},
-    {"Gallica", "https://gallica.bnf.fr/opds"},
-};
-
 // "https://host/path/" and "host/path" name the same catalog.
 std::string_view urlKey(std::string_view url) {
   const size_t scheme = url.find("://");
@@ -243,7 +227,7 @@ void OpdsServerListActivity::startAddServer() {
   std::vector<std::string> labels;
   std::vector<uint8_t> presetForRow;
   if (OPDS_STORE.getCount() < OpdsServerStore::MAX_SERVERS) {
-    constexpr size_t PRESET_COUNT = sizeof(OPDS_PRESETS) / sizeof(OPDS_PRESETS[0]);
+    constexpr size_t PRESET_COUNT = OPDS_PRESET_COUNT;
     labels.reserve(PRESET_COUNT + 1);
     presetForRow.reserve(PRESET_COUNT + 1);
     labels.emplace_back(tr(STR_CUSTOM_SERVER));
