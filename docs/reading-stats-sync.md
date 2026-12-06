@@ -103,11 +103,18 @@ position), **Keep local and sync** (keep this position and send it), and
 positions are left alone. During a folder or whole-card sync, conflicts are
 collected for you to review at the end.
 
-**Sync on Open and Close** syncs a book when you open it and again when you
-leave it for Home, if you turned a page since. It only joins a Wi-Fi network
-the reader already knows, never shows the network list, and gives up quietly
-when that network is out of range. Closing a book never moves you to another
+**Auto Sync** (Book Open, Book Close, or Open and Close) syncs a book when you
+open it, when you leave it for Home if you turned a page since, or both.
+**Sync on Wake and Sleep** does the same when the reader powers on into a book
+and before it goes to sleep (the sleep sync is skipped when the page has not
+changed since the last sync). Both only join a Wi-Fi network the reader already
+knows, never show the network list, and give up quietly when that network is
+out of range. Closing a book or going to sleep never moves you to another
 position: it sends yours unless the server already has a further one.
+
+In the reader menu, **Fetch Progress** takes the server's position when it is
+further and asks when it is behind; **Push Progress** sends this reader's
+position without asking.
 
 Position, stats, and clippings can succeed or fail separately. Check each result
 on the final screen. If one fails, retry the sync. Missing stats are skipped

@@ -765,8 +765,11 @@ void ActivityManager::processPendingActivities() {
       if (pendingAction == PendingAction::None && currentActivity->isEpubReaderActivity() &&
           !APP_STATE.pendingOverlayResume.valid()) {
         currentActivity->startAutoSyncOnOpen();
-      } else if (pendingAction == PendingAction::None && currentActivity->isHomeActivity() &&
-                 !APP_STATE.autoSyncBookPath.empty()) {
+      } else if (pendingAction == PendingAction::None && currentActivity->isHomeActivity()) {
+        APP_STATE.autoSyncWakePending = false;
+      }
+      if (pendingAction == PendingAction::None && currentActivity->isHomeActivity() &&
+          !APP_STATE.autoSyncBookPath.empty()) {
         // Back at Home: the next opening of that book syncs again.
         APP_STATE.autoSyncBookPath.clear();
         APP_STATE.saveToFile();
@@ -1073,7 +1076,7 @@ void ActivityManager::goToNearbyStatsSync() {
 }
 
 void ActivityManager::goToSettings(const bool dismissOnUpSwipe, const bool openLanguageDownloads,
-                                   const bool touchscreenRecovery) {
+                                   const bool touchscreenRecovery, const bool openSyncServer) {
   preferredHomeBookPath.clear();
   returningHomeThroughSettings = false;
   if (currentActivity && currentActivity->isHomeActivity()) {
@@ -1086,6 +1089,7 @@ void ActivityManager::goToSettings(const bool dismissOnUpSwipe, const bool openL
   auto settings = std::make_unique<SettingsActivity>(renderer, mappedInput, dismissOnUpSwipe);
   if (openLanguageDownloads) settings->openLanguageDownloadsOnEnter();
   if (touchscreenRecovery) settings->enableTouchscreenRecovery();
+  if (openSyncServer) settings->openSyncServerOnEnter();
   replaceActivity(std::move(settings));
 }
 
@@ -1192,6 +1196,11 @@ void ActivityManager::goToReader(std::string path, const bool suppressBackReleas
 void ActivityManager::goToReaderAndRunMenuAction(std::string path, const uint8_t action) {
   pendingReaderMenuAction = action;
   goToReader(std::move(path));
+}
+
+bool ActivityManager::startSyncBeforeSleep(const bool fromTimeout) {
+  if (pendingAction != PendingAction::None || !currentActivity) return false;
+  return currentActivity->startSyncOnSleep(fromTimeout);
 }
 
 bool ActivityManager::goToSleep(bool fromTimeout) {

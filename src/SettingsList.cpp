@@ -430,13 +430,22 @@ void forEachBaseSetting(SettingVisitor visitor, void* context) {
       },
       "koSyncOlder", StrId::STR_SYNC_SERVER));
   add(SettingInfo::DynamicEnum(
-      StrId::STR_AUTO_SYNC, {StrId::STR_OFF, StrId::STR_ON},
-      [] { return static_cast<uint8_t>(KOREADER_STORE.getAutoSync()); },
+      StrId::STR_AUTO_SYNC,
+      {StrId::STR_OFF, StrId::STR_SYNC_ON_OPEN, StrId::STR_SYNC_ON_CLOSE, StrId::STR_SYNC_ON_BOTH},
+      [] { return KOREADER_STORE.getOpenCloseSync(); },
       [](uint8_t v) {
-        KOREADER_STORE.setAutoSync(v != 0);
+        KOREADER_STORE.setOpenCloseSync(v);
         KOREADER_STORE.saveToFile();
       },
       "koAutoSync", StrId::STR_SYNC_SERVER));
+  add(SettingInfo::DynamicEnum(
+      StrId::STR_SYNC_WAKE_SLEEP, {StrId::STR_OFF, StrId::STR_ON},
+      [] { return static_cast<uint8_t>(KOREADER_STORE.getWakeSleepSync()); },
+      [](uint8_t v) {
+        KOREADER_STORE.setWakeSleepSync(v != 0);
+        KOREADER_STORE.saveToFile();
+      },
+      "koWakeSleepSync", StrId::STR_SYNC_SERVER));
 
   // Legacy fields stay in JSON for one-time status bar migration; the web
   // editor uses /api/status-bars instead of exposing these controls.
