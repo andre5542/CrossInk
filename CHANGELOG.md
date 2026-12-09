@@ -32,6 +32,7 @@
 
 - `Settings > System > Device > Download Languages` no longer says `Downloads unavailable`. Language packs must match the English text the firmware was built with, and this fork adds its own text, so official CrossInk's download host has no packs for it. This fork now publishes its own language and hyphenation packs, built from its own text, to the `language-assets` branch of github.com/andre5542/CrossInk, and its firmware builds download from there.
 - Closing a popup in `Download Languages` (Cancel, OK or Back, for example after a failed download) returns to the `Download Languages` list instead of Home.
+- `Download all` in the Storyteller library no longer leaves the X3/X4 stuck on the loading screen (Power not answering) when it queues many books. The list on screen used to be reloaded after the downloads had started, and the reload waited for the network, which the download queue held from one book to the next until the last one. The list now reloads before the downloads start, and the queue lets a waiting page load go first between books.
 
 - Pressing Back out of the Storyteller library while downloads are running asks first (`Keep` or `Stop and leave`). It used to stop them without a word.
 
