@@ -560,9 +560,11 @@ void OpdsBookBrowserActivity::startDownloadAll() {
   std::vector<NameOwner>().swap(queuedPaths);
   std::vector<uint32_t>().swap(topFolderNames);
   LOG_INF("OPDS", "Download all queued %u books", static_cast<unsigned>(added));
-  if (OpdsDownloadQueue::instance().remaining() > 0) startQueue();
+  // Reload the page on screen before the queue starts: once the worker runs,
+  // this request would wait for the network until its first book is done.
   showLoadingBeforeFetch();
   fetchFeed(currentPath);
+  if (OpdsDownloadQueue::instance().remaining() > 0) startQueue();
   if (failure == HttpDownloader::OK && !queueFull) return;
   RenderLock lock;
   if (failure == HttpDownloader::UNAUTHORIZED && linkedAccount()) {

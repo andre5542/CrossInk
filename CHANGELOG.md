@@ -26,8 +26,13 @@
 - Cards with many books in the top folder start up and open File Transfer faster. Looking for the boot-screen, sleep, font and dictionary folders (in any letter case) used to read the whole top folder once per folder name that was missing: twice at every start, and twice more each time the font list was checked. Each check now reads it at most once.
 
 - Automatic syncs (Auto Sync on open or close, and `Also on Power On/Off`) leave the page on the screen with a small `Syncing progress...` note, instead of clearing it for the sync screen and Wi-Fi screen. The page stays until the reader repaints it, or Home or the sleep screen replaces it. When a sync on opening worked, the page comes back with a `Progress synced` note that the next page turn clears. The full sync screen still appears when the sync needs an answer (the server is ahead and set to `Prompt`) or fails. Syncs you start from the menu show the sync screen as before. The X3 and X4 do not have the memory to keep a book open while Wi-Fi runs, so the reader still restarts into a network mode for the sync; this only changes what the screen shows.
+- Auto Sync on opening or closing a book now waits 2 seconds with a `Syncing in 2 s. Back to skip` note before it starts. Press Back (or tap, on touch readers) in that time to skip the sync: closing goes straight Home, opening keeps you on the page. Other buttons wait until the sync starts. Syncs on power off are not delayed.
 
 ### Fixed
+
+- `Settings > System > Device > Download Languages` no longer says `Downloads unavailable`. Language packs must match the English text the firmware was built with, and this fork adds its own text, so official CrossInk's download host has no packs for it. This fork now publishes its own language and hyphenation packs, built from its own text, to the `language-assets` branch of github.com/andre5542/CrossInk, and its firmware builds download from there.
+- Closing a popup in `Download Languages` (Cancel, OK or Back, for example after a failed download) returns to the `Download Languages` list instead of Home.
+- `Download all` in the Storyteller library no longer leaves the X3/X4 stuck on the loading screen (Power not answering) when it queues many books. The list on screen used to be reloaded after the downloads had started, and the reload waited for the network, which the download queue held from one book to the next until the last one. The list now reloads before the downloads start, and the queue lets a waiting page load go first between books.
 
 - Pressing Back out of the Storyteller library while downloads are running asks first (`Keep` or `Stop and leave`). It used to stop them without a word.
 
