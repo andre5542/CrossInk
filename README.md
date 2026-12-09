@@ -4,9 +4,10 @@
 >
 > - **Position sync with Storyteller**, shared with its phone app and read-aloud player. Link the account by code (with a QR code) instead of typing a password.
 > - **Storyteller library** under `File Transfer > Storyteller`: search, collections, series and authors, with covers, and `Download all` that keeps downloading in the background while you browse.
-> - **Kindle-style sync choices**: `Server is ahead` and `Server is behind`, each `Silently`, `Prompt` or `Never`, and a conflict screen with `Use server`, `Keep local and sync` and `Keep local`.
-> - **Sync on Open and Close**: syncs when a book opens and when you leave it, over Wi-Fi the reader already knows.
-> - **Online updates off by default**, so an official CrossInk release never replaces this build by accident. Turn them on in `Settings > System > Advanced`.
+> - **KOReader-style sync settings** in `Settings > System > Sync Server`: `Server is ahead` and `Server is behind`, each `Silently`, `Prompt` or `Never`. A conflict screen offers `Use server`, `Keep local and sync` and `Keep local`, and the reader menu has separate `Fetch Progress` and `Push Progress`.
+> - **Auto Sync** when a book opens, when you leave it, or both (`Book Open`, `Book Close`, `Open and Close`; off by default), over Wi-Fi the reader already knows. It waits 2 seconds with `Syncing in 2 s. Back to skip` first, then syncs quietly with the page left on screen, and only shows the full sync screen when it needs an answer or fails. `Also on Power On/Off` extends it to the power button and sleep.
+> - **Online updates from this fork's own [releases](../../releases/latest)**, not official CrossInk, so `Check for Updates` installs the newest Storyteller build. Still off by default: turn on `Settings > System > Advanced > Online Updates`, which adds `Check for Updates` to `Settings > System`.
+> - **Language packs from this fork**: `Download Languages` fetches packs built from this fork's own text.
 >
 > **Hardware testing: this fork has only been tested on an Xteink X3.** It builds for every device below, but the X4, X4 Pro, X4 Classic, Sticky, EEGO A4 and Picco have only been run in the simulator. Use them at your own risk. GitHub Actions builds `main` into a [release](../../releases/latest) (v<version>.<build>); with Settings > System > Advanced > Online Updates on, Check for Updates installs it over Wi-Fi.
 >
@@ -130,6 +131,8 @@ CrossInk runs on a small, low-power chip with limited memory (especially on the 
 The fastest way to install CrossInk is with Inky, CrossInk's web companion app: https://inky.crossink.dev/#flash-tools. Connect your reader to your computer with a USB cable and follow the steps on the page.
 
 You can also download a `firmware-*.bin` file from the [releases page](https://github.com/uxjulia/CrossInk/releases) and flash it with the web installer or the command line.
+
+_For this fork's Storyteller build, take the `firmware-*.bin` from [this fork's releases](../../releases/latest) instead: official CrossInk firmware and Inky install stock CrossInk without Storyteller support._
 
 See [Installation](./docs/installation.md) for step-by-step flashing and revert instructions.
 
