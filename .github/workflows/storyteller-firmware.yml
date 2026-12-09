@@ -64,6 +64,9 @@ jobs:
           echo "Version ${base}.${GITHUB_RUN_NUMBER}"
 
       - name: Build
+        env:
+          # Settings > Download Languages; filled by storyteller-language-assets.yml.
+          CROSSINK_ASSET_BASE_URL: https://raw.githubusercontent.com/${{ github.repository }}/language-assets/
         run: pio run -j1 -e ${{ matrix.environment }}
 
       - name: Package app and full-flash images

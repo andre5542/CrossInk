@@ -373,6 +373,8 @@ constexpr uint32_t SILENT_REBOOT_TARGET_HOME = 0;
 constexpr uint32_t SILENT_REBOOT_TARGET_READER = 1;
 // Home-target payload: land on Settings > Sync Server instead of Home.
 constexpr uint32_t SILENT_REBOOT_HOME_SYNC_SETTINGS = 1;
+// Home-target payload: land on Settings > Download Languages instead of Home.
+constexpr uint32_t SILENT_REBOOT_HOME_LANGUAGE_DOWNLOADS = 2;
 // Common restart flags share the target word so destination payloads stay intact.
 constexpr uint32_t SILENT_REBOOT_FRONTLIGHT_VALID = 1U << 31;
 constexpr uint32_t SILENT_REBOOT_FRONTLIGHT_ON = 1U << 30;
@@ -499,6 +501,10 @@ bool silentRestart() { return silentRestartToHome(0, "target=home"); }
 
 bool silentRestartToSyncSettings() {
   return silentRestartToHome(SILENT_REBOOT_HOME_SYNC_SETTINGS, "target=home/sync settings");
+}
+
+bool silentRestartToLanguageDownloads() {
+  return silentRestartToHome(SILENT_REBOOT_HOME_LANGUAGE_DOWNLOADS, "target=home/language downloads");
 }
 
 bool restartToHomeAfterStorageHandoff() { return silentRestartToHome(0, "target=home after storage handoff", true); }
@@ -1913,6 +1919,9 @@ void setup() {
   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_HOME &&
              snapshotPayload == SILENT_REBOOT_HOME_SYNC_SETTINGS) {
     activityManager.goToSettings(false, false, false, true);
+  } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_HOME &&
+             snapshotPayload == SILENT_REBOOT_HOME_LANGUAGE_DOWNLOADS) {
+    activityManager.goToSettings(false, true);
   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_HOME &&
              APP_STATE.pendingOverlayResume.returnsToBookList()) {
     if (APP_STATE.pendingOverlayResume.origin == PendingOverlayOrigin::Library) {

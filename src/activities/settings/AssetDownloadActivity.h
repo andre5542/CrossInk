@@ -60,6 +60,7 @@ class AssetDownloadActivity final : public Activity {
   void verifying();
   void installSelected();  // discover -> (confirm overwrite) -> download -> activate.
   void showError(StrId error, Pending next = Pending::Exit);
+  void leave();
   void confirmOverwrite();
   void fetch();
   void download();

@@ -30,6 +30,9 @@
 
 ### Fixed
 
+- `Settings > System > Device > Download Languages` no longer says `Downloads unavailable`. Language packs must match the English text the firmware was built with, and this fork adds its own text, so official CrossInk's download host has no packs for it. This fork now publishes its own language and hyphenation packs, built from its own text, to the `language-assets` branch of github.com/andre5542/CrossInk, and its firmware builds download from there.
+- Closing a popup in `Download Languages` (Cancel, OK or Back, for example after a failed download) returns to the `Download Languages` list instead of Home.
+
 - Pressing Back out of the Storyteller library while downloads are running asks first (`Keep` or `Stop and leave`). It used to stop them without a word.
 
 - Large Storyteller books (such as a 16 MB EPUB with images) download reliably on the X3 and X4. The download used to sync the SD card after every 1 KB network buffer, tens of thousands of small card writes for one book, which made downloads slow, kept the screen waiting for the shared SPI bus, and ended in write failures after a few MB. It now syncs every 64 KB, and if a card write still fails, the download continues from the last saved byte instead of starting over. The background download also gives the screen time to answer buttons.
