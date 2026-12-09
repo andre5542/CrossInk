@@ -467,6 +467,12 @@ void OpdsDownloadQueue::run() {
           nullptr, server_.username, server_.password, options);
       if (locked) xSemaphoreGive(netMutex_);
     }
+    // Hand the network to a catalog request waiting for it (the browser's
+    // page fetch). Giving a FreeRTOS mutex wakes the waiter but doesn't
+    // switch to it at equal priority, so without a pause this task takes the
+    // mutex back for the next book, and the waiting screen (with Power) stays
+    // stuck until the whole queue is done.
+    vTaskDelay(20 / portTICK_PERIOD_MS);
 
     currentBook_.store(0);
     uint32_t wanted = book;
