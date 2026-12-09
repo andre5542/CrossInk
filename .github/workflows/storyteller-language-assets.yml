@@ -1,0 +1,72 @@
+name: Storyteller language downloads
+
+# Settings > Download Languages and hyphenation downloads fetch a catalog from
+# ASSET_DOWNLOAD_BASE_URL (CROSSINK_ASSET_BASE_URL at build time). Upstream's
+# host only lists packs for upstream's English strings, and this fork adds its
+# own strings, so the reader looks for a catalog upstream doesn't have. This
+# workflow builds the packs for this fork's strings and adds them to the
+# `language-assets` branch, served as
+#   https://raw.githubusercontent.com/<owner>/<repo>/language-assets/
+# Files are only ever added or updated, never removed: each catalog path is
+# keyed by the strings' hashes and each snapshot by its content, so readers on
+# older builds keep finding theirs.
+on:
+  push:
+    branches: [main, feat/storyteller-sync]
+    paths:
+      - lib/I18n/**
+      - lib/Epub/Epub/hyphenation/**
+      - scripts/gen_i18n.py
+      - scripts/generate_language_template.py
+      - scripts/publish_language_assets.py
+      - scripts/package_hyphenation*.py
+      - scripts/generate_hyphenation_trie.py
+      - .github/workflows/storyteller-language-assets.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: storyteller-language-assets
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Build language and hyphenation packs
+        run: python3 scripts/publish_language_assets.py
+
+      - name: Add them to the language-assets branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if git fetch --depth 1 origin language-assets 2>/dev/null; then
+            git worktree add ../assets FETCH_HEAD
+            git -C ../assets checkout -B language-assets
+          else
+            git worktree add --detach ../assets
+            git -C ../assets checkout --orphan language-assets
+            git -C ../assets rm -rfq .
+          fi
+          cp -R .local-language-publish/stable/. ../assets/
+          cd ../assets
+          git add -A .
+          if git diff --cached --quiet; then
+            echo 'Language downloads are already current'
+            exit 0
+          fi
+          git commit -q -m "Language downloads for ${GITHUB_REF_NAME} @ ${GITHUB_SHA::8}"
+          git push origin language-assets

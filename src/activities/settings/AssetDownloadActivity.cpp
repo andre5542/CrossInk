@@ -427,7 +427,7 @@ void AssetDownloadActivity::loop() {
       return;
     }
     case Pending::Exit:
-      onGoHome();
+      leave();
       return;
     case Pending::None:
       break;
@@ -436,6 +436,16 @@ void AssetDownloadActivity::loop() {
     RenderLock lock(*this);
     popup_.handleInput(mappedInput, [this] { requestUpdate(); });
   }
+}
+void AssetDownloadActivity::leave() {
+  // Back, Cancel or OK on a language download popup returns to the Download
+  // Languages list it was opened from, not Home. The restart also leaves the
+  // minimal network boot, as onExit() would.
+  if (kind_ == AssetCatalog::Kind::Translation) {
+    RenderLock lock(*this);
+    if (silentRestartToLanguageDownloads()) return;
+  }
+  onGoHome();
 }
 void AssetDownloadActivity::render(RenderLock&&) {
   renderer.clearScreen();
