@@ -411,6 +411,15 @@ class EpubReaderActivity final : public Activity {
   bool syncedNoticeCheckPending = true;
   void showSyncedNoticeOnce();
   void runPendingAutoSyncOnOpen();
+  // Sync on Open/Close waits this long with a "Back to skip" note before the
+  // network restart, which leaves the device unresponsive until it finishes.
+  static constexpr unsigned long AUTO_SYNC_CANCEL_WINDOW_MS = 2000;
+  // A KOReaderSyncActivity::AutoSyncMode waiting out the cancel window (0 = none).
+  uint8_t autoSyncCountdownMode = 0;
+  unsigned long autoSyncCountdownEnd = 0;
+  void beginAutoSyncCountdown(uint8_t autoMode);
+  // True while the countdown owns input; starts the sync or cancels it.
+  bool handleAutoSyncCountdown();
   void flushPendingSyncMark();
   bool progressSaveRequiredAfterRelayout = false;
   // Adapted from Sichroteph/YACP commit 3f3c5fc42e794c021edb9832856ef98c2d2065b9

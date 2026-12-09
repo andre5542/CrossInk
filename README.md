@@ -8,13 +8,15 @@
 > - **Sync on Open and Close**: syncs when a book opens and when you leave it, over Wi-Fi the reader already knows.
 > - **Online updates off by default**, so an official CrossInk release never replaces this build by accident. Turn them on in `Settings > System > Advanced`.
 >
-> Tested in the simulator against a Storyteller server, not yet on a real reader. GitHub Actions builds `main` into a [release](../../releases/latest) (v<version>.<build>); with Settings > System > Advanced > Online Updates on, Check for Updates installs it over Wi-Fi.
+> **Hardware testing: this fork has only been tested on an Xteink X3.** It builds for every device below, but the X4, X4 Pro, X4 Classic, Sticky, EEGO A4 and Picco have only been run in the simulator. Use them at your own risk. GitHub Actions builds `main` into a [release](../../releases/latest) (v<version>.<build>); with Settings > System > Advanced > Online Updates on, Check for Updates installs it over Wi-Fi.
 >
 > ---
 >
 > _CrossInk's README:_ CrossInk is a personal fork of [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader) with a focus on improved fonts and minimal reading stats.
 
 ### Supported Devices
+
+_This fork (Storyteller build) has only been tested on Xteink X3 hardware; the other devices are supported by CrossInk but untested with this fork._
 
 - Xteink X3
 - Xteink X4

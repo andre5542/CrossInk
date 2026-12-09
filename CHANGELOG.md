@@ -26,6 +26,7 @@
 - Cards with many books in the top folder start up and open File Transfer faster. Looking for the boot-screen, sleep, font and dictionary folders (in any letter case) used to read the whole top folder once per folder name that was missing: twice at every start, and twice more each time the font list was checked. Each check now reads it at most once.
 
 - Automatic syncs (Auto Sync on open or close, and `Also on Power On/Off`) leave the page on the screen with a small `Syncing progress...` note, instead of clearing it for the sync screen and Wi-Fi screen. The page stays until the reader repaints it, or Home or the sleep screen replaces it. When a sync on opening worked, the page comes back with a `Progress synced` note that the next page turn clears. The full sync screen still appears when the sync needs an answer (the server is ahead and set to `Prompt`) or fails. Syncs you start from the menu show the sync screen as before. The X3 and X4 do not have the memory to keep a book open while Wi-Fi runs, so the reader still restarts into a network mode for the sync; this only changes what the screen shows.
+- Auto Sync on opening or closing a book now waits 2 seconds with a `Syncing in 2 s. Back to skip` note before it starts. Press Back (or tap, on touch readers) in that time to skip the sync: closing goes straight Home, opening keeps you on the page. Other buttons wait until the sync starts. Syncs on power off are not delayed.
 
 ### Fixed
 

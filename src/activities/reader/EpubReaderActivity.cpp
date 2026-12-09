@@ -3388,6 +3388,7 @@ void EpubReaderActivity::loop() {
     finish();
     return;
   }
+  if (handleAutoSyncCountdown()) return;
   if (autoSyncOpenPending) {
     runPendingAutoSyncOnOpen();
     if (!autoSyncOpenPending) return;
@@ -5133,7 +5134,38 @@ void EpubReaderActivity::runPendingAutoSyncOnOpen() {
   }
   autoSyncOpenPending = false;
   LOG_INF("KOSync", "Sync on open: %s", epub->getPath().c_str());
-  startSyncHandoff(static_cast<uint8_t>(KOReaderSyncActivity::AutoSyncMode::OPEN));
+  beginAutoSyncCountdown(static_cast<uint8_t>(KOReaderSyncActivity::AutoSyncMode::OPEN));
+}
+
+void EpubReaderActivity::beginAutoSyncCountdown(const uint8_t autoMode) {
+  {
+    RenderLock lock(*this);
+    drawToast(renderer, tr(STR_AUTO_SYNC_SKIP_HINT));
+  }
+  autoSyncCountdownMode = autoMode;
+  autoSyncCountdownEnd = millis() + AUTO_SYNC_CANCEL_WINDOW_MS;
+  LOG_INF("KOSync", "Auto sync in %lu ms unless Back is pressed", AUTO_SYNC_CANCEL_WINDOW_MS);
+}
+
+bool EpubReaderActivity::handleAutoSyncCountdown() {
+  if (autoSyncCountdownMode == 0) return false;
+  const auto mode = static_cast<KOReaderSyncActivity::AutoSyncMode>(autoSyncCountdownMode);
+  int tapX = 0, tapY = 0;
+  const bool cancelled =
+      mappedInput.wasReleased(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(tapX, tapY);
+  if (!cancelled && static_cast<long>(millis() - autoSyncCountdownEnd) < 0) return true;  // other input waits
+  autoSyncCountdownMode = 0;
+  if (cancelled) {
+    LOG_INF("KOSync", "Auto sync cancelled");
+    if (mode == KOReaderSyncActivity::AutoSyncMode::CLOSE) {
+      onGoHome();
+    } else {
+      requestUpdate();  // repaint the page over the note
+    }
+    return true;
+  }
+  if (!startSyncHandoff(static_cast<uint8_t>(mode)) && mode == KOReaderSyncActivity::AutoSyncMode::CLOSE) onGoHome();
+  return true;
 }
 
 void EpubReaderActivity::goHomeAfterReading() {
@@ -5154,7 +5186,8 @@ void EpubReaderActivity::goHomeAfterReading() {
       LOG_DBG("KOSync", "Sync on close skipped: position unchanged since last sync");
     } else {
       LOG_INF("KOSync", "Sync on close: %s", path.c_str());
-      if (startSyncHandoff(static_cast<uint8_t>(KOReaderSyncActivity::AutoSyncMode::CLOSE))) return;
+      beginAutoSyncCountdown(static_cast<uint8_t>(KOReaderSyncActivity::AutoSyncMode::CLOSE));
+      return;
     }
   }
   onGoHome();
