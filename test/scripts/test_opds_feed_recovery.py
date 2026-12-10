@@ -38,6 +38,9 @@ prefix = r'''
 #include <utility>
 
 #define LOG_DBG(...) ((void)0)
+#define LOG_INF(...) ((void)0)
+#include <bitset>
+#include <strings.h>
 #define LOG_ERR(...) ((void)0)
 struct RenderLock {};
 struct I18n { static I18n& getInstance() { static I18n value; return value; } const char* getCode() const { return "en"; } };
@@ -47,13 +50,16 @@ constexpr const char *STR_MEMORY_ERROR = "memory", *STR_NO_SERVER_URL = "no serv
   *STR_FEED_UNAUTHORIZED = "unauthorized", *STR_FEED_REDIRECTED = "redirected",
   *STR_FEED_SERVER_ERROR = "server error", *STR_FEED_UNREACHABLE = "unreachable",
   *STR_FETCH_FEED_FAILED = "fetch", *STR_PREV_PAGE = "previous", *STR_NEXT_PAGE = "next",
-  *STR_NO_ENTRIES = "empty";
+  *STR_NO_ENTRIES = "empty", *STR_STORYTELLER_LINK_EXPIRED = "link expired",
+  *STR_FEED_LOGIN_REQUIRED = "login required", *STR_FEED_FORBIDDEN = "forbidden";
+struct OpdsDownloadQueue { struct NetworkGuard {}; };
+constexpr const char* STORYTELLER_READING_STATUS = "reading";
 const char* tr(const char* text) { return text; }
 struct HttpDownloader {
   enum DownloadError { OK, HTTP_ERROR, UNAUTHORIZED, FILE_ERROR };
   enum class Transport { WOLFSSL };
   struct Session { void reset() {} };
-  struct DownloadOptions { Transport transport; std::string_view authorizationOrigin; Session* session = nullptr;
+  struct DownloadOptions { Transport transport; std::string_view authorizationOrigin; const void* headers = nullptr; Session* session = nullptr;
     std::string* finalUrl = nullptr; size_t maxBytes = 0; };
   static inline std::map<std::string, std::pair<std::string,std::string>> documents;
   static inline std::vector<std::string> urls;
@@ -93,7 +99,20 @@ struct CatalogDouble {
     return HttpDownloader::streamUrl(url, body, nullptr, user, password, options, diagnostics);
   }
 };
+// Storyteller-only members the plain catalog path never takes.
+inline bool preferStorytellerEbook(const OpdsEntry&, const OpdsEntry&) { return false; }
 struct OpdsBookBrowserActivity {
+  const bool storytellerLibrary = false;
+  bool linkedAccount() const { return false; }
+  struct { const void* get() const { return nullptr; } } authHeaders;
+  std::string autoEnterTitle, autoEnterHref;
+  std::bitset<MAX_OPDS_FEED_ENTRIES + 2> downloaded, queued;
+  void markDownloadedEntries() {}
+  void addDownloadAllRow() {}
+  static constexpr char SKIP_MARK[] = "#crossink-skip=";
+  static std::string withSkipMark(const std::string& url, size_t skip);
+  void buildStorytellerMenu() {}
+  static size_t takeSkipMark(std::string&) { return 0; }
   CatalogDouble catalogClient;
   enum class BrowserState { ERROR, BROWSING };
   static constexpr size_t OPDS_BROWSER_ENTRY_CAPACITY = MAX_OPDS_FEED_ENTRIES + 3;
@@ -195,14 +214,24 @@ int main() {
   assertEmpty(browser);
   assert(XmlTestHeap::live == 0);
 
-  for (const auto status : {401, 503, 0}) {
+  for (const auto status : {401, 403, 503, 0}) {
     HttpDownloader::status = status;
-    HttpDownloader::outcome = status == 401 ? HttpDownloader::UNAUTHORIZED : HttpDownloader::HTTP_ERROR;
+    HttpDownloader::outcome = status == 401 || status == 403 ? HttpDownloader::UNAUTHORIZED : HttpDownloader::HTTP_ERROR;
     HttpDownloader::response.clear();
+    browser.server.username.clear();
     browser.fetchFeed("");
-    assert(browser.errorMessage == (status == 401 ? STR_FEED_UNAUTHORIZED :
+    // No login set: 401 asks for one (Standard Ebooks); 403 means the catalog
+    // refused this reader whatever the login (Gallica behind Cloudflare).
+    assert(browser.errorMessage == (status == 401 ? STR_FEED_LOGIN_REQUIRED : status == 403 ? STR_FEED_FORBIDDEN :
                                   status == 503 ? STR_FEED_SERVER_ERROR : STR_FEED_UNREACHABLE));
     assertEmpty(browser);
+    if (status == 401) {
+      browser.server.username = "reader@example.com";  // a login that the server then rejects
+      browser.fetchFeed("");
+      assert(browser.errorMessage == STR_FEED_UNAUTHORIZED);
+      assertEmpty(browser);
+      browser.server.username.clear();
+    }
   }
   HttpDownloader::status = 200;
   HttpDownloader::outcome = HttpDownloader::OK;
@@ -278,6 +307,7 @@ with tempfile.TemporaryDirectory(prefix="crossink-opds-recovery-") as temp:
     temp = Path(temp)
     harness = temp / "recovery.cpp"
     harness.write_text(prefix + "\n".join(function(signature) for signature in (
+        "std::string OpdsBookBrowserActivity::withSkipMark(",
         "void OpdsBookBrowserActivity::fetchFeed(",
         "void OpdsBookBrowserActivity::performSearch(",
         "bool OpdsBookBrowserActivity::loadPublication(",

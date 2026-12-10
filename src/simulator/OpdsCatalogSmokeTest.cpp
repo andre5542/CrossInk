@@ -300,7 +300,88 @@ struct OpdsCatalogSmokeTest {
     return true;
   }
 
+  // Live probe: CROSSINK_SIMULATOR_OPDS_LIVE="<catalog url>[|<user>|<password>]" opens that
+  // real catalog in the browser activity, logs what loaded (or the error), then
+  // (with CROSSINK_SIMULATOR_OPDS_LIVE_DOWNLOAD) downloads the first book it
+  // finds and logs the outcome. Used to poke public OPDS servers through the
+  // firmware's own catalog and download code.
+  static bool liveTick() {
+    const char* spec = std::getenv("CROSSINK_SIMULATOR_OPDS_LIVE");
+    if (!spec) return false;
+    static int phase = 0;
+    static int waited = 0;
+    static OpdsBookBrowserActivity* browser = nullptr;
+    switch (phase) {
+      case 0: {
+        std::string text = spec;
+        OpdsServer server;
+        server.name = "Live probe";
+        std::vector<std::string> parts;
+        size_t from = 0;
+        for (size_t at; (at = text.find('|', from)) != std::string::npos; from = at + 1)
+          parts.push_back(text.substr(from, at - from));
+        parts.push_back(text.substr(from));
+        server.url = parts[0];
+        if (parts.size() > 1) server.username = parts[1];
+        if (parts.size() > 2) server.password = parts[2];
+        server.useServerFilename = true;
+        auto activity = std::make_unique<OpdsBookBrowserActivity>(renderer, mappedInputManager, std::move(server));
+        browser = activity.get();
+        activityManager.replaceActivity(std::move(activity));
+        phase = 1;
+        return true;
+      }
+      case 1: {
+        RenderLock lock;
+        const auto st = browser->state;
+        if (st == State::LOADING || st == State::CHECK_WIFI || st == State::WIFI_SELECTION) {
+          if (++waited > 3000) {
+            LOG_ERR("LIVE", "timeout loading catalog");
+            std::_Exit(3);
+          }
+          return true;
+        }
+        if (st == State::ERROR) {
+          LOG_INF("LIVE", "catalog error: %s", browser->errorMessage.c_str());
+          std::_Exit(4);
+        }
+        LOG_INF("LIVE", "catalog loaded: %u entries", static_cast<unsigned>(browser->entryCount));
+        for (size_t i = 0; i < browser->entryCount && i < 5; ++i)
+          LOG_INF("LIVE", "entry %u: type=%d '%s' -> %s", static_cast<unsigned>(i),
+                  static_cast<int>(browser->entries[i].type), browser->entries[i].title.c_str(),
+                  browser->entries[i].href.c_str());
+        if (!std::getenv("CROSSINK_SIMULATOR_OPDS_LIVE_DOWNLOAD")) std::_Exit(0);
+        size_t pick = browser->entryCount;
+        for (size_t i = 0; i < browser->entryCount; ++i)
+          if (browser->entries[i].type == OpdsEntryType::BOOK) {
+            pick = i;
+            break;
+          }
+        if (pick == browser->entryCount) {
+          LOG_INF("LIVE", "no book entry on this page");
+          std::_Exit(5);
+        }
+        browser->selectorIndex = static_cast<int>(pick);
+        browser->requestDownload(browser->entries[pick]);
+        waited = 0;
+        phase = 2;
+        return true;
+      }
+      default: {
+        RenderLock lock;
+        if (browser->state == State::DOWNLOADING) {
+          if (++waited % 200 == 0) LOG_INF("LIVE", "downloading...");
+          return true;
+        }
+        LOG_INF("LIVE", "download finished, state=%d message=%s", static_cast<int>(browser->state),
+                browser->errorMessage.c_str());
+        std::_Exit(0);
+      }
+    }
+  }
+
   static bool tick() {
+    if (liveTick()) return true;
     if (!std::getenv("CROSSINK_SIMULATOR_SMOKE_OPDS_CATALOG")) return false;
     if (settingsTick()) return true;
     static int phase = 0;
