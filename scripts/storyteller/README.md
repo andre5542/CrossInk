@@ -22,7 +22,7 @@ and Series lists (paged with `--page-size`).
 | `start_dev_server.sh` | Starts Storyteller's dev server on :8001 (`STORYTELLER_DIR=...`). |
 | `create_admin.ts` | Creates the first admin, `reader` / `secret`. |
 | `approve_device.ts CODE [deny]` | Approves (or denies) a "Link with code" request for `reader`, as Storyteller's `/device` page does. Run it like `create_admin.ts`. |
-| `slow_proxy.py PORT DELAY` | Proxy to :8001 that delays each response, so background work can be watched. |
+| `slow_proxy.py PORT [DELAY] [--rate KBPS] [--drop-at F]` | Proxy to :8001 that delays each response, can send bodies at reader Wi-Fi speed, and can cut the first large book download once at a fraction (Wi-Fi drop). |
 | `simrun.sh` | Runs the simulator with scripted keys and screenshots (see the header). |
 | `mdns-lwip-check/` | Checks that the Storyteller+ relay's mDNS replies pass lwIP's `dns_recv()` rules. |
 

@@ -513,7 +513,20 @@ void OpdsBookBrowserActivity::provideRow(void* user, const uint16_t index, fui::
   item.label = entry.title.c_str();
   if (entry.type == OpdsEntryType::BOOK && !entry.author.empty()) item.subtitle = entry.author.c_str();
   if (entry.type == OpdsEntryType::BOOK && self.downloaded.test(index)) item.value = tr(STR_DOWNLOADED);
-  if (entry.type == OpdsEntryType::BOOK && self.queued.test(index)) item.value = tr(STR_QUEUED);
+  if (entry.type == OpdsEntryType::BOOK && self.queued.test(index)) {
+    item.value = tr(STR_QUEUED);
+    const auto& queue = OpdsDownloadQueue::instance();
+    if (queue.running() && queue.currentBook() != 0 && self.queuedKeys[index] == queue.currentBook()) {
+      // The book in flight: show that it moves, not just that it waits.
+      const int percent = queue.bookPercent();
+      if (percent < 0) {
+        item.value = tr(STR_DOWNLOAD_CONNECTING);
+      } else {
+        snprintf(self.inFlightLabel.data(), self.inFlightLabel.size(), "%d%%", percent);
+        item.value = self.inFlightLabel.data();
+      }
+    }
+  }
   if (entry.type == OpdsEntryType::NAVIGATION) {
     item.value = ">";
     // Storyteller counts every book in a folder, audiobook-only ones too,
