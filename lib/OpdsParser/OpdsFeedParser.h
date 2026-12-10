@@ -25,6 +25,14 @@ class OpdsFeedParser final : public Print {
   void setPreferredLanguage(const char* language);
   // OPDS 1 (Atom) feeds only; see OpdsCopyPreference.
   void setMergeCopies(OpdsCopyPreference prefer) { mergeCopies = prefer; }
+  // OPDS 1 (Atom) feeds only; see OpdsParser::setSkipEntries.
+  void setSkipEntries(size_t count) { skipEntries = count; }
+  // An Atom feed whose entry buffer is full: the rest of the response cannot
+  // be shown, so the caller can stop downloading it (a server that does not
+  // page can send thousands of entries, megabytes the reader would only
+  // download and parse to throw away). Its later entries are reached with
+  // setSkipEntries on a new request.
+  bool full() const { return xml && xml->wasTruncated(); }
 
  private:
   OpdsEntry* entries;
@@ -35,4 +43,5 @@ class OpdsFeedParser final : public Print {
   uint8_t bomBytes = 0;
   char language[12] = {};
   OpdsCopyPreference mergeCopies = nullptr;
+  size_t skipEntries = 0;
 };
