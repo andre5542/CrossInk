@@ -77,6 +77,26 @@ jobs:
           raise SystemExit(main())
           PY
 
+  # Native download/OPDS tests. They failed locally for days without anyone
+  # noticing because nothing ran them; keep them in the required checks.
+  native-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Build download and OPDS tests
+        run: |
+          set -euo pipefail
+          cmake -S test -B build-tests -G 'Unix Makefiles'
+          cmake --build build-tests -j"$(nproc)" --target \
+            HttpDownloaderTest HttpDownloaderDevicePathTest HttpRedirectPolicyTest HttpHeaderTest \
+            OpdsParserTest OpdsServerStoreTest
+
+      - name: Run download and OPDS tests
+        run: ctest --test-dir build-tests --output-on-failure -R 'HttpDownloader|HttpRedirect|HttpHeader|OpdsParser|OpdsServerStore|OpdsFeedRecovery'
+
   build:
     # Firmware artifacts are validated on pull requests; release builds stay
     # in the dedicated release workflow.
@@ -122,6 +142,7 @@ jobs:
       - build
       - clang-format
       - cppcheck
+      - native-tests
     if: always()
     runs-on: ubuntu-latest
     steps:

@@ -141,8 +141,14 @@ TEST_P(HttpDownloaderTest, CancellationAndSdFailureNeverRetry) {
   EXPECT_EQ(download([] { return true; }), HttpDownloader::ABORTED);
   EXPECT_EQ(nextReply, 0u);
   failWrite = true;
+  // A failed SD write resumes from the last checkpoint (up to 3 times, see
+  // large-download fix); a card that keeps failing ends as FILE_ERROR.
+  replies = {{200, "abc", 6, "", false},
+             {206, "def", 3, "bytes 0-2/6", true},
+             {206, "def", 3, "bytes 0-2/6", true},
+             {206, "def", 3, "bytes 0-2/6", true}};
   EXPECT_EQ(download(), HttpDownloader::FILE_ERROR);
-  EXPECT_EQ(nextReply, 1u);
+  EXPECT_EQ(nextReply, 4u);
 }
 TEST_P(HttpDownloaderTest, FlushFailureKeepsOriginal) {
   files["/book"] = "old";
@@ -153,20 +159,24 @@ TEST_P(HttpDownloaderTest, FlushFailureKeepsOriginal) {
   EXPECT_FALSE(files.count("/.crosspoint/xfer/http-download/book"));
 }
 
-TEST_P(HttpDownloaderTest, CheckpointsEachReceivedBufferBeforePublishing) {
+TEST_P(HttpDownloaderTest, CheckpointsEveryChunkOfBytesBeforePublishing) {
+  // The card is synced every 64 KB, not per network buffer: per-buffer syncs
+  // made large books fail partway on the X3's SD card.
   files["/book"] = "original";
   HttpDownloader::DownloadOptions options;
   options.transport = GetParam();
   options.stageAsPart = true;
   options.bufferSize = 512;
-  Reply reply{200, std::string(2048, 'x'), 2048};
+  constexpr size_t kBytes = 5 * 64 * 1024;
+  Reply reply{200, std::string(kBytes, 'x'), kBytes};
   reply.chunkSize = 512;
   replies = {reply};
 
   ASSERT_EQ(HttpDownloader::downloadToFile("https://example.com/book", "/book", nullptr, nullptr, "", "", options),
             HttpDownloader::OK);
-  EXPECT_EQ(files["/book"], std::string(2048, 'x'));
-  EXPECT_EQ(fileSyncCallsByPath["/.crosspoint/xfer/http-download/book"], 5u);
+  EXPECT_EQ(files["/book"], std::string(kBytes, 'x'));
+  // Five 64 KB checkpoints plus the final sync before publishing.
+  EXPECT_EQ(fileSyncCallsByPath["/.crosspoint/xfer/http-download/book"], 6u);
   EXPECT_EQ(fileSyncCallsByPath[FilePublication::JOURNAL], 1u);
 }
 TEST_P(HttpDownloaderTest, RejectsHttpsDowngradeAndOmitsCrossOriginCredentials) {
@@ -301,7 +311,8 @@ TEST_P(HttpDownloaderTest, ServerNameChangeDuringResumeNeverWritesAnotherBook) {
 }
 TEST_P(HttpDownloaderTest, ApprovedReplacementPreservesOriginalOnSdOrValidationFailure) {
   files["/Books/Server_Name.epub"] = "old";
-  replies = {named()};
+  // A failing card is retried from the checkpoint up to 3 times, then FILE_ERROR.
+  replies = {named(), named(), named(), named()};
   failWrite = true;
   EXPECT_EQ(serverDownload("/Books/Server_Name.epub"), HttpDownloader::FILE_ERROR);
   EXPECT_EQ(files["/Books/Server_Name.epub"], "old");
@@ -904,10 +915,10 @@ TEST_P(HttpDownloaderTest, UnknownCapacityFallsBackToSdWriteError) {
   files["/book"] = "original";
   cardCapacity = 0;
   failWrite = true;
-  replies = {{200, "abc", 0}};
+  replies = {{200, "abc", 0}, {200, "abc", 0}, {200, "abc", 0}, {200, "abc", 0}};
   EXPECT_EQ(HttpDownloader::downloadToFile("https://example.com/book", "/book", nullptr, nullptr, "", "", options),
             HttpDownloader::FILE_ERROR);
-  EXPECT_EQ(fileWriteOpens, 1u);
+  EXPECT_EQ(fileWriteOpens, 4u);  // First attempt plus three checkpoint retries.
   EXPECT_EQ(files["/book"], "original");
   EXPECT_FALSE(files.count("/.crosspoint/xfer/http-download/book"));
 }
