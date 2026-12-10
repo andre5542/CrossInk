@@ -240,7 +240,6 @@ void AssetDownloadActivity::fetch() {
     options.maxRedirects = 2;
     options.allowUrl = AssetDownloadService::allowUrl;
     options.urlContext = &catalogEndpoints_;
-    options.transport = HttpDownloader::Transport::ESP_HTTP;
     options.shouldCancel = [this] { return pollCancel(); };
     // Right after Wi-Fi connects, DNS or the first TLS handshake can fail
     // once and work a moment later. Retry the transfer before giving up; a
@@ -256,6 +255,15 @@ void AssetDownloadActivity::fetch() {
           return;
         }
       }
+      // Every other download in this build (OPDS, Storyteller, OTA, fonts) uses wolfSSL, which fits the
+      // C3's heap; the ESP HTTP client's mbedTLS handshake wants 64 KiB free and a 32 KiB block. Try
+      // wolfSSL first and ESP HTTP on the second try, so one of them gets through if the other cannot.
+#if defined(FREEINK_NET_WOLFSSL) || defined(FREEINK_NET_EXTERNAL_TLS)
+      options.transport = (attempt % 2) ? HttpDownloader::Transport::WOLFSSL : HttpDownloader::Transport::ESP_HTTP;
+#else
+      options.transport = HttpDownloader::Transport::ESP_HTTP;
+#endif
+      lastCatalogWolf_ = options.transport == HttpDownloader::Transport::WOLFSSL;
       auto result = HttpDownloader::OK;
       HttpRequestDiagnostics diag;
 #ifdef SIMULATOR
@@ -294,8 +302,8 @@ void AssetDownloadActivity::fetch() {
   }
   if (!valid) {
     char detail[64];
-    std::snprintf(detail, sizeof(detail), incompatible ? "catalog invalid" : "cat h%d o%x t%x w%d m%u/%uK",
-                  lastCatalogDiag_.status, lastCatalogDiag_.openError, lastCatalogDiag_.tlsError,
+    std::snprintf(detail, sizeof(detail), incompatible ? "catalog invalid" : "cat %c h%d o%x t%x w%d m%u/%uK",
+                  lastCatalogWolf_ ? 'w' : 'e', lastCatalogDiag_.status, lastCatalogDiag_.openError, lastCatalogDiag_.tlsError,
                   static_cast<int>(WiFi.status()), static_cast<unsigned>(ESP.getFreeHeap() / 1024),
                   static_cast<unsigned>(ESP.getMaxAllocHeap() / 1024));
     showError(incompatible ? StrId::STR_ASSET_CATALOG_INVALID : StrId::STR_DOWNLOAD_FAILED, Pending::Fetch, detail);
