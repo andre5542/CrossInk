@@ -90,6 +90,9 @@ class OpdsBookBrowserActivity final : public Activity {
     std::string path;
     int selectorIndex;
     int topIndex;
+    // The selected row's link: rows can shift (the Storyteller menu gains or
+    // loses its download queue row), so Back looks the row up by link first.
+    std::string selectedHref;
   };
   std::vector<HistoryEntry> navigationHistory;
   void pushHistory();

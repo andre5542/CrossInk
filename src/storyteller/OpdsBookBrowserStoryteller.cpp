@@ -43,6 +43,7 @@ bool hasPlainEbook(const std::string& href) {
   std::string url = href;
   return StorytellerSync::keepEbookOnly(url);
 }
+
 }  // namespace
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/ConfirmationActivity.h"
@@ -67,6 +68,35 @@ bool hasPlainEbook(const std::string& href) {
 
 namespace fui = freeink::ui;
 
+namespace {
+// "1.2" or "14" (MB): tenths below 10 MB, whole numbers above.
+void formatMegabytes(const uint32_t bytes, char* out, const size_t capacity) {
+  const uint32_t tenths = static_cast<uint32_t>(static_cast<uint64_t>(bytes) * 10 / (1024 * 1024));
+  if (tenths < 100) {
+    snprintf(out, capacity, "%u.%u", static_cast<unsigned>(tenths / 10), static_cast<unsigned>(tenths % 10));
+  } else {
+    snprintf(out, capacity, "%u", static_cast<unsigned>(tenths / 10));
+  }
+}
+
+// Size of the book in flight: "1.2 of 3.4 MB", or "1.2 MB" before the
+// server has said how big it is. Empty before the first byte.
+void formatQueueSize(const OpdsDownloadQueue& queue, char* out, const size_t capacity) {
+  out[0] = '\0';
+  const uint32_t done = queue.bytesDone();
+  const uint32_t total = queue.bytesTotal();
+  char doneText[12];
+  char totalText[12];
+  formatMegabytes(done, doneText, sizeof(doneText));
+  if (total > 0) {
+    formatMegabytes(total, totalText, sizeof(totalText));
+    snprintf(out, capacity, tr(STR_DOWNLOAD_SIZE_MB_FORMAT), doneText, totalText);
+  } else if (done > 0) {
+    snprintf(out, capacity, tr(STR_DOWNLOAD_SIZE_SO_FAR_MB_FORMAT), doneText);
+  }
+}
+}  // namespace
+
 void OpdsBookBrowserActivity::buildStorytellerMenu() {
   clearEntries();
   // Catalog links are absolute so they resolve the same from any feed.
@@ -87,7 +117,27 @@ void OpdsBookBrowserActivity::buildStorytellerMenu() {
   } else if (const size_t left = queue.remaining()) {
     snprintf(queueLabel, sizeof(queueLabel), tr(STR_RESUME_DOWNLOADS_FORMAT), static_cast<int>(left));
   }
-  if (queueLabel[0]) appendEntry(OpdsEntry{OpdsEntryType::NAVIGATION, queueLabel, "", QUEUE_HREF, ""});
+  // Second line of the queue row: which book, how big, and how fast, so a
+  // large book (or a slow connection) is visible as such.
+  char queueDetail[128] = {};
+  if (queue.running()) {
+    char title[64];
+    queue.currentTitle(title, sizeof(title));
+    char size[32];
+    formatQueueSize(queue, size, sizeof(size));
+    char speed[24] = {};
+    if (const uint32_t rate = queue.bytesPerSecond()) {
+      snprintf(speed, sizeof(speed), tr(STR_DOWNLOAD_SPEED_KBS_FORMAT), static_cast<unsigned>(rate / 1024));
+    }
+    size_t used = 0;
+    for (const char* part :
+         {static_cast<const char*>(title), static_cast<const char*>(size), static_cast<const char*>(speed)}) {
+      if (!part[0] || used + 1 >= sizeof(queueDetail)) continue;
+      const int n = snprintf(queueDetail + used, sizeof(queueDetail) - used, "%s%s", used ? " · " : "", part);
+      if (n > 0) used = std::min(sizeof(queueDetail) - 1, used + static_cast<size_t>(n));
+    }
+  }
+  if (queueLabel[0]) appendEntry(OpdsEntry{OpdsEntryType::NAVIGATION, queueLabel, queueDetail, QUEUE_HREF, ""});
   appendEntry(OpdsEntry{OpdsEntryType::NAVIGATION, tr(STR_SEARCH), "", STORYTELLER_SEARCH_HREF, ""});
   appendEntry(
       OpdsEntry{OpdsEntryType::NAVIGATION, tr(STR_STORYTELLER_CURRENTLY_READING), "", STORYTELLER_READING_HREF, ""});
@@ -761,11 +811,14 @@ const char* OpdsBookBrowserActivity::headerText() {
   if (!storytellerLibrary || !queue.running()) return name;
   const unsigned total = queue.total();
   const unsigned current = std::min<unsigned>(queue.done() + queue.failed() + 1, total);
-  const int percent = queue.bookPercent();
-  if (percent >= 0) {
-    snprintf(headerTitle.data(), headerTitle.size(), "%s  %u/%u %d%%", name, current, total, percent);
+  // The header has room for the position and size, not the server's name too.
+  (void)name;
+  char size[32];
+  formatQueueSize(queue, size, sizeof(size));
+  if (size[0]) {
+    snprintf(headerTitle.data(), headerTitle.size(), "%u/%u · %s", current, total, size);
   } else {
-    snprintf(headerTitle.data(), headerTitle.size(), "%s  %u/%u", name, current, total);
+    snprintf(headerTitle.data(), headerTitle.size(), "%u/%u", current, total);
   }
   return headerTitle.data();
 }
