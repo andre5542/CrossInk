@@ -7,6 +7,7 @@
 #include "activities/Activity.h"
 #include "components/OptionPopup.h"
 #include "network/AssetDownloadService.h"
+#include "network/HttpRequestDiagnostics.h"
 
 // A network-boot-only controller. It installs the one requested language or
 // hyphenation pack end to end (download, verify, activate) and reuses the
@@ -59,7 +60,10 @@ class AssetDownloadActivity final : public Activity {
   void progress(size_t received, size_t total);
   void verifying();
   void installSelected();  // discover -> (confirm overwrite) -> download -> activate.
-  void showError(StrId error, Pending next = Pending::Exit);
+  void showError(StrId error, Pending next = Pending::Exit, const char* detail = nullptr);
+  char errorText_[160] = {};
+  int lastCatalogCode_ = 0;
+  HttpRequestDiagnostics lastCatalogDiag_;
   void leave();
   void confirmOverwrite();
   void fetch();

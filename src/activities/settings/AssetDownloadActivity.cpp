@@ -7,6 +7,7 @@
 #include <WiFi.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "CrossPointState.h"
@@ -169,8 +170,14 @@ void AssetDownloadActivity::verifying() {
   showBusy(StrId::STR_ASSET_VERIFYING);
   cancelled_ = wasCancelled;
 }
-void AssetDownloadActivity::showError(StrId error, Pending next) {
+void AssetDownloadActivity::showError(StrId error, Pending next, const char* detail) {
   RenderLock lock(*this);
+  // The reason goes on screen so a failure on the device can be told apart without a serial log.
+  if (detail && *detail) {
+    std::snprintf(errorText_, sizeof(errorText_), "%s (%s)", I18N.get(error), detail);
+  } else {
+    errorText_[0] = '\0';
+  }
 #ifdef SIMULATOR
   simulatorLastError_ = error;
 #endif
@@ -185,7 +192,7 @@ void AssetDownloadActivity::showError(StrId error, Pending next) {
       next == Pending::Restart
           ? OptionPopup::Note(tr(STR_ASSET_USE), tr(STR_HYPHENATION_APPLY_HINT))
           : OptionPopup::Note(error == StrId::STR_ASSET_CURRENT ? tr(STR_INSTALLED) : tr(STR_DOWNLOAD),
-                              I18N.get(error)));
+                              errorText_[0] ? errorText_ : I18N.get(error)));
   popup_.setCancelCallback([this, next, decision, cancelledNext] { pending_ = decision ? cancelledNext : next; });
   requestUpdate();
 }
@@ -249,12 +256,27 @@ void AssetDownloadActivity::fetch() {
           return;
         }
       }
-      const auto result = HttpDownloader::streamUrl(
-          url_,
-          [&parser](const uint8_t* bytes, size_t count) {
-            return parser->feed(reinterpret_cast<const char*>(bytes), count);
-          },
-          [this](size_t received, size_t total) { progress(received, total); }, "", "", options);
+      auto result = HttpDownloader::OK;
+      HttpRequestDiagnostics diag;
+#ifdef SIMULATOR
+      // Test seam: CROSSINK_FAIL_CATALOG=N fails the first N catalog requests, as a link that is not ready yet would.
+      static int injectedFailures = 0;
+      const char* inject = std::getenv("CROSSINK_FAIL_CATALOG");
+      if (inject && injectedFailures < std::atoi(inject)) {
+        ++injectedFailures;
+        result = HttpDownloader::HTTP_ERROR;
+      } else
+#endif
+      {
+        result = HttpDownloader::streamUrl(
+            url_,
+            [&parser](const uint8_t* bytes, size_t count) {
+              return parser->feed(reinterpret_cast<const char*>(bytes), count);
+            },
+            [this](size_t received, size_t total) { progress(received, total); }, "", "", options, &diag);
+      }
+      lastCatalogCode_ = static_cast<int>(result);
+      lastCatalogDiag_ = diag;
       valid = result == HttpDownloader::OK && parser->finish();
       if (valid || parser->error() || cancelled_ || result == HttpDownloader::OK) break;
       LOG_ERR("ASSET", "Catalog transfer failed (code %d, attempt %d of %d)", static_cast<int>(result), attempt,
@@ -271,7 +293,12 @@ void AssetDownloadActivity::fetch() {
     return;
   }
   if (!valid) {
-    showError(incompatible ? StrId::STR_ASSET_CATALOG_INVALID : StrId::STR_DOWNLOAD_FAILED, Pending::Fetch);
+    char detail[64];
+    std::snprintf(detail, sizeof(detail), incompatible ? "catalog invalid" : "cat h%d o%x t%x w%d m%u/%uK",
+                  lastCatalogDiag_.status, lastCatalogDiag_.openError, lastCatalogDiag_.tlsError,
+                  static_cast<int>(WiFi.status()), static_cast<unsigned>(ESP.getFreeHeap() / 1024),
+                  static_cast<unsigned>(ESP.getMaxAllocHeap() / 1024));
+    showError(incompatible ? StrId::STR_ASSET_CATALOG_INVALID : StrId::STR_DOWNLOAD_FAILED, Pending::Fetch, detail);
     return;
   }
   if (!catalog->count) {
@@ -343,8 +370,11 @@ void AssetDownloadActivity::download() {
   }
   if (result != Result::Ok) {
     LOG_ERR("ASSET", "Download: %s", AssetDownloadService::resultName(result));
+    char detail[64];
+    std::snprintf(detail, sizeof(detail), "%s m%u/%uK", AssetDownloadService::resultName(result),
+                  static_cast<unsigned>(ESP.getFreeHeap() / 1024), static_cast<unsigned>(ESP.getMaxAllocHeap() / 1024));
     showError(result == Result::Collision ? StrId::STR_LANGUAGE_DUPLICATE : StrId::STR_DOWNLOAD_FAILED,
-              Pending::Install);
+              Pending::Install, detail);
     return;
   }
   pending_ = Pending::Activate;  // Install flow: no separate activation choice.
