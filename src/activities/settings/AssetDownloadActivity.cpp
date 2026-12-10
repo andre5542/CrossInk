@@ -235,13 +235,32 @@ void AssetDownloadActivity::fetch() {
     options.urlContext = &catalogEndpoints_;
     options.transport = HttpDownloader::Transport::ESP_HTTP;
     options.shouldCancel = [this] { return pollCancel(); };
-    const auto result = HttpDownloader::streamUrl(
-        url_,
-        [&parser](const uint8_t* bytes, size_t count) {
-          return parser->feed(reinterpret_cast<const char*>(bytes), count);
-        },
-        [this](size_t received, size_t total) { progress(received, total); }, "", "", options);
-    valid = result == HttpDownloader::OK && parser->finish();
+    // Right after Wi-Fi connects, DNS or the first TLS handshake can fail
+    // once and work a moment later. Retry the transfer before giving up; a
+    // catalog that arrived but was rejected is not retried.
+    constexpr int CATALOG_ATTEMPTS = 3;
+    for (int attempt = 1; attempt <= CATALOG_ATTEMPTS; ++attempt) {
+      if (attempt > 1) {
+        parser.reset();
+        parser = makeUniqueNoThrow<AssetCatalog::Parser>(*catalog, parserOptions);
+        if (!parser) {
+          LOG_ERR("ASSET", "OOM: catalog parser retry");
+          showError(StrId::STR_MEMORY_ERROR, Pending::Exit);
+          return;
+        }
+      }
+      const auto result = HttpDownloader::streamUrl(
+          url_,
+          [&parser](const uint8_t* bytes, size_t count) {
+            return parser->feed(reinterpret_cast<const char*>(bytes), count);
+          },
+          [this](size_t received, size_t total) { progress(received, total); }, "", "", options);
+      valid = result == HttpDownloader::OK && parser->finish();
+      if (valid || parser->error() || cancelled_ || result == HttpDownloader::OK) break;
+      LOG_ERR("ASSET", "Catalog transfer failed (code %d, attempt %d of %d)", static_cast<int>(result), attempt,
+              CATALOG_ATTEMPTS);
+      if (attempt < CATALOG_ATTEMPTS) delay(1500);
+    }
   }
   if (!valid) LOG_ERR("ASSET", "Catalog rejected: %s", parser->error() ? parser->error() : "transport");
   const bool incompatible = parser->error() != nullptr;
