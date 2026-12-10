@@ -66,6 +66,8 @@ bool simulatorDemoCatalog() {
 #endif
 
 namespace {
+// The "Go to page" row of a long paged list.
+constexpr char GOTO_PAGE_HREF[] = "crossink:go-to-page";
 constexpr size_t OPDS_DOWNLOAD_BUFFER_SIZE = 2048;
 constexpr fui::ActionId ACTION_ROW = 1;
 constexpr fui::ActionId ACTION_SEARCH = 2;
@@ -921,6 +923,15 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
   }
   pageItems = entryCount;
   feedTotal = parser.getTotalResults();
+  // A page cut here can be reached directly only when the server sent the
+  // whole list; Storyteller's own pages by their page number.
+  const bool cutHere = skip > 0 || parser.full();
+  const bool serverPages = !parser.getNextPageUrl().empty() || !parser.getPrevPageUrl().empty();
+  if (cutHere) {
+    pageJump = serverPages ? PageJump::None : PageJump::Skip;
+  } else {
+    pageJump = storytellerLibrary && serverPages ? PageJump::PageParam : PageJump::None;
+  }
   if (skip > 0) {
     pageFirstItem = skip;  // a page this reader cut from one long list: exact
   } else if (prevUrl.empty()) {
@@ -960,6 +971,7 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
     LOG_INF("OPDS", "No \"%s\" entry in this feed", wanted.c_str());
     clearEntries();
   }
+  addGoToPageRow();
   if (storytellerLibrary) {
     markDownloadedEntries();
     addDownloadAllRow();
@@ -1038,6 +1050,10 @@ void OpdsBookBrowserActivity::navigateToEntry(const OpdsEntry& entry, const bool
     startDownloadAll();
     return;
   }
+  if (entry.href == GOTO_PAGE_HREF) {
+    launchGoToPage();
+    return;
+  }
   if (storytellerLibrary && entry.href == STORYTELLER_SEARCH_HREF) {
     launchSearch();
     return;
@@ -1111,8 +1127,122 @@ void OpdsBookBrowserActivity::pushHistory() {
 
 int OpdsBookBrowserActivity::firstContentRow() const {
   int row = hasPrevPageRow ? 1 : 0;
-  if (row < static_cast<int>(entryCount) && entries[row].href == DOWNLOAD_ALL_HREF) ++row;
+  while (row < static_cast<int>(entryCount) &&
+         (entries[row].href == DOWNLOAD_ALL_HREF || entries[row].href == GOTO_PAGE_HREF)) {
+    ++row;
+  }
   return std::min(row, std::max(0, static_cast<int>(entryCount) - 1));
+}
+
+int OpdsBookBrowserActivity::pageCount() const {
+  if (feedTotal < 0 || fullPageItems == 0) return 0;
+  const size_t pages = (static_cast<size_t>(feedTotal) + fullPageItems - 1) / fullPageItems;
+  return static_cast<int>(std::max<size_t>(pages, 1));
+}
+
+int OpdsBookBrowserActivity::currentPageNumber() const {
+  return fullPageItems ? static_cast<int>(pageFirstItem / fullPageItems) + 1 : 1;
+}
+
+bool OpdsBookBrowserActivity::pageUrl(const int page, std::string& url) const {
+  if (page < 1) return false;
+  switch (pageJump) {
+    case PageJump::None:
+      return false;
+    case PageJump::Skip:
+      url = currentPath;
+      takeSkipMark(url);
+      url = withSkipMark(url, static_cast<size_t>(page - 1) * MAX_OPDS_FEED_ENTRIES);
+      return true;
+    case PageJump::PageParam: {
+      // Storyteller's page links differ only in `page=N` (none on page 1).
+      if (!hasNextPageRow && !hasPrevPageRow) return false;
+      const std::string& link = hasNextPageRow ? entries[entryCount - 1].href : entries[0].href;
+      url = UrlUtils::resolveReference(UrlUtils::buildUrl(server.url, currentPath), link);
+      char number[12];
+      snprintf(number, sizeof(number), "%d", page);
+      size_t at = url.find("?page=");
+      if (at == std::string::npos) at = url.find("&page=");
+      if (at != std::string::npos) {
+        at += 6;
+        size_t end = at;
+        while (end < url.size() && url[end] >= '0' && url[end] <= '9') ++end;
+        url.replace(at, end - at, number);
+      } else {
+        const size_t fragment = url.find('#');
+        const size_t insertAt = fragment == std::string::npos ? url.size() : fragment;
+        const bool hasQuery = url.find('?') < insertAt;
+        url.insert(insertAt, std::string(hasQuery ? "&page=" : "?page=") + number);
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+void OpdsBookBrowserActivity::addGoToPageRow() {
+  if (pageJump == PageJump::None || (!hasPrevPageRow && !hasNextPageRow)) return;
+  if (entryCount >= OPDS_BROWSER_ENTRY_CAPACITY) return;
+  char label[64];
+  const int pages = pageCount();
+  if (pages > 0) {
+    snprintf(label, sizeof(label), tr(STR_OPDS_GO_TO_PAGE_FORMAT), std::min(currentPageNumber(), pages), pages);
+  } else {
+    snprintf(label, sizeof(label), "%s", tr(STR_OPDS_GO_TO_PAGE));
+  }
+  const size_t at = hasPrevPageRow ? 1 : 0;  // a previous-page row stays first
+  for (size_t i = entryCount; i > at; --i) entries[i] = std::move(entries[i - 1]);
+  entries[at] = OpdsEntry{OpdsEntryType::NAVIGATION, label, "", GOTO_PAGE_HREF, ""};
+  entryCount++;
+}
+
+void OpdsBookBrowserActivity::launchGoToPage() {
+  state = BrowserState::SEARCH_INPUT;
+  requestUpdate();
+  auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_OPDS_GO_TO_PAGE), "", 6);
+  if (!keyboard) {
+    LOG_ERR("OPDS", "Cannot open the page number keyboard");
+    state = BrowserState::BROWSING;
+    requestUpdate();
+    return;
+  }
+  startActivityForResult(std::move(keyboard), [this](const ActivityResult& result) {
+    state = BrowserState::BROWSING;
+    if (result.isCancelled) {
+      requestUpdate();
+      return;
+    }
+    const std::string& text = std::get<KeyboardResult>(result.data).text;
+    char* end = nullptr;
+    const long page = std::strtol(text.c_str(), &end, 10);
+    if (text.empty() || page < 1 || (end && *end != '\0')) {
+      LOG_INF("OPDS", "Go to page: \"%s\" is not a page number", text.c_str());
+      requestUpdate();
+      return;
+    }
+    goToPage(static_cast<int>(std::min<long>(page, 1000000)));
+  });
+}
+
+void OpdsBookBrowserActivity::goToPage(int page) {
+  const int pages = pageCount();
+  if (pages > 0) page = std::min(page, pages);
+  std::string url;
+  if (!pageUrl(page, url)) {
+    requestUpdate();
+    return;
+  }
+  const size_t step = fullPageItems ? fullPageItems : MAX_OPDS_FEED_ENTRIES;
+  pageFirstItem = static_cast<size_t>(page - 1) * step;
+  LOG_INF("OPDS", "Go to page %d of %d", page, pages);
+  currentPath = std::move(url);
+  showLoadingBeforeFetch();
+  fetchFeed(currentPath);
+  RenderLock lock;
+  if (state != BrowserState::BROWSING || entryCount == 0) return;
+  selectorIndex = firstContentRow();
+  topIndex = followListSelection(selectorIndex, 0, visibleRows, static_cast<int>(entryCount));
+  requestUpdate();
 }
 
 int OpdsBookBrowserActivity::lastContentRow() const {
