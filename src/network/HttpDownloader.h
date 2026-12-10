@@ -142,7 +142,16 @@ class HttpDownloader {
     std::string_view overwriteApprovedPath;
     // Receives the chosen path, including when FILE_EXISTS requests approval.
     std::string* resolvedPath = nullptr;
+    // Borrowed. Read when the transfer ends: true keeps the synced partial of
+    // an ABORTED download, so a later call with resumePartial continues it
+    // (the background queue pauses a book this way for a page load).
+    const bool* keepPartialOnAbort = nullptr;
   };
+
+  // The SD step behind the last FILE_ERROR (for example "write" or "publish"),
+  // or "" when the last file error left none. Shown in error messages so a
+  // failure on the device can be told apart without a serial log.
+  static const char* lastFileErrorStep();
 
   /**
    * Fetch text content from a URL with optional credentials.

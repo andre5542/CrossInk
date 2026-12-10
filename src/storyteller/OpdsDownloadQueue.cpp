@@ -1,6 +1,7 @@
 #include "storyteller/OpdsDownloadQueue.h"
 
 #include <Arduino.h>
+#include <FilePublication.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
 #include <Logging.h>
@@ -33,6 +34,9 @@ constexpr size_t DOWNLOAD_BUFFER_SIZE = 2048;
 // record buffer must be one block.
 constexpr uint32_t CATALOG_YIELD_MIN_FREE = 56 * 1024;
 constexpr uint32_t CATALOG_YIELD_MIN_BLOCK = 24 * 1024;
+// Free space is checked before the first book of a run and then every few
+// books: on a large FAT32 card the check reads the whole FAT (seconds over SPI).
+constexpr uint8_t SPACE_CHECK_EVERY_BOOKS = 8;
 
 bool appendLine(const char* path, const std::string& a, const std::string& b, const std::string& c) {
   if (!Storage.ensureDirectoryExists("/.crosspoint")) return false;
@@ -290,6 +294,7 @@ bool OpdsDownloadQueue::start(const OpdsServer& server) {
   running_.store(true);
   bytesDone_.store(0);
   bytesTotal_.store(0);
+  booksSinceSpaceCheck_ = 0;
   // The stack is heap-allocated only for the run, so readers pay nothing.
   if (createWorker(&OpdsDownloadQueue::taskEntry, this, &task_) != pdPASS) {
     LOG_ERR(TAG, "Cannot start the download task (free=%u, largest block=%u, need %u)",
@@ -392,26 +397,48 @@ bool OpdsDownloadQueue::lockNetwork() {
   return true;
 }
 
-void OpdsDownloadQueue::yieldToCatalog() {
-  if (catalogWaiting_.load() == 0) return;
+bool OpdsDownloadQueue::yieldToCatalog() {
+  if (catalogWaiting_.load() == 0) return true;
   // The paused book keeps its socket and buffers, so the page needs room for
   // a second connection (a TLS handshake for an https catalog). Without it,
-  // keep the network: the page loads after this book, as before.
+  // the book must close its connection first (see run()): never make the page
+  // wait for the rest of the book, which can take minutes and leaves the
+  // screen on "Loading" with no button answering.
   const uint32_t freeHeap = ESP.getFreeHeap();
   const uint32_t largest = ESP.getMaxAllocHeap();
+#ifdef SIMULATOR
+  // Test hook: behave as on a C3 whose heap has no room for a second connection.
+  static const bool simNoRoom = std::getenv("CROSSINK_SIM_DLQ_NO_YIELD_ROOM") != nullptr;
+  if (simNoRoom || freeHeap < CATALOG_YIELD_MIN_FREE || largest < CATALOG_YIELD_MIN_BLOCK) {
+#else
   if (freeHeap < CATALOG_YIELD_MIN_FREE || largest < CATALOG_YIELD_MIN_BLOCK) {
-    if (!catalogYieldRefused_) {
-      LOG_INF(TAG, "Page load waits for this book (free=%u, largest block=%u)", static_cast<unsigned>(freeHeap),
-              static_cast<unsigned>(largest));
-      catalogYieldRefused_ = true;
-    }
-    return;
+#endif
+    LOG_INF(TAG, "Pausing the book for a page load (free=%u, largest block=%u)", static_cast<unsigned>(freeHeap),
+            static_cast<unsigned>(largest));
+    return false;
   }
   xSemaphoreGive(netMutex_);
   // Giving a mutex wakes the waiter but doesn't switch to it at equal
   // priority: pause so it takes the network before this task asks again.
   vTaskDelay(20 / portTICK_PERIOD_MS);
   xSemaphoreTake(netMutex_, portMAX_DELAY);
+  return true;
+}
+
+void OpdsDownloadQueue::currentTitle(char* out, const size_t capacity) {
+  if (!out || capacity == 0) return;
+  FileLock lock(*this);
+  snprintf(out, capacity, "%s", currentTitle_);
+}
+
+uint32_t OpdsDownloadQueue::bytesPerSecond() const {
+  const uint32_t startMs = rateStartMs_.load();
+  if (startMs == 0) return 0;
+  const uint32_t elapsed = millis() - startMs;
+  if (elapsed < 1000) return 0;
+  const uint32_t done = bytesDone_.load();
+  const uint32_t start = rateStartBytes_.load();
+  return done > start ? static_cast<uint32_t>(static_cast<uint64_t>(done - start) * 1000 / elapsed) : 0;
 }
 
 bool OpdsDownloadQueue::tryLockNetwork(bool& busy) {
@@ -469,6 +496,9 @@ void OpdsDownloadQueue::run() {
 
   const std::string origin = UrlUtils::ensureProtocol(server_.url);
   bool reachedEnd = false;
+  // A book paused for a page load continues from its partial file.
+  uint32_t resumeBook = 0;
+  std::string pausedPath;
   while (!stopRequested_.load()) {
     size_t next = offset;
     size_t length = 0;
@@ -493,35 +523,48 @@ void OpdsDownloadQueue::run() {
     if (folder != "/" && !Storage.mkdir(folder.c_str()) && !Storage.exists(folder.c_str())) {
       LOG_ERR(TAG, "Cannot create %s", folder.c_str());
     }
-    bytesDone_.store(0);
-    bytesTotal_.store(0);
     const uint32_t book = urlKey(url);
+    const bool resuming = resumeBook == book;
+    resumeBook = 0;
+    if (!resuming) {
+      bytesDone_.store(0);
+      bytesTotal_.store(0);
+    }
+    rateStartMs_.store(0);
+    {
+      FileLock lock(*this);
+      snprintf(currentTitle_, sizeof(currentTitle_), "%s", title);
+    }
     currentBook_.store(book);
     HttpDownloader::DownloadOptions options;
     uint8_t polls = 0;
     bool holdsNetwork = false;
-    catalogYieldRefused_ = false;
-    options.shouldCancel = [this, book, &polls, &holdsNetwork] {
+    bool paused = false;
+    options.shouldCancel = [this, book, &polls, &holdsNetwork, &paused] {
       // Polled between network buffers. Every few buffers, give the main and
       // render tasks a tick: on the single-core C3 a busy download at equal
       // priority otherwise leaves the screen slow to answer buttons.
       if (++polls % 4 == 0) vTaskDelay(1);
-      if (holdsNetwork) yieldToCatalog();
-      return stopRequested_.load() || skipBook_.load() == book;
+      if (holdsNetwork && !paused && !yieldToCatalog()) paused = true;
+      return paused || stopRequested_.load() || skipBook_.load() == book;
     };
+    // Keep what is on the card only for a pause; a stop or cancel drops it.
+    options.keepPartialOnAbort = &paused;
+    options.resumePartial = resuming;
     options.bufferSize = DOWNLOAD_BUFFER_SIZE;
     options.reserveFullRecord = true;
     options.transport = HttpDownloader::Transport::WOLFSSL;
     options.authorizationOrigin = origin;
     options.headers = authHeaders_.get();
     options.stageAsPart = true;
-    options.checkFreeSpace = true;
+    options.checkFreeSpace = booksSinceSpaceCheck_ == 0;
     options.validate = &isEpubArchive;
     std::string resolvedPath;
     options.resolvedPath = &resolvedPath;
 
     LOG_DBG(TAG, "Downloading %s -> %s", UrlUtils::forLog(url).c_str(), path);
     HttpDownloader::DownloadError result;
+    const unsigned long bookStartMs = millis();
     {
       // One transfer at a time (see the class comment); running by definition here.
       workerWaiting_.store(true);
@@ -533,10 +576,15 @@ void OpdsDownloadQueue::run() {
           [this](const size_t downloaded, const size_t total) {
             bytesDone_.store(static_cast<uint32_t>(downloaded));
             bytesTotal_.store(static_cast<uint32_t>(total));
+            if (rateStartMs_.load() == 0) {
+              rateStartBytes_.store(static_cast<uint32_t>(downloaded));
+              rateStartMs_.store(millis() | 1);  // 0 means "not started"
+            }
           },
           nullptr, server_.username, server_.password, options);
       if (locked) xSemaphoreGive(netMutex_);
     }
+    const unsigned long bookMs = millis() - bookStartMs;
     // Hand the network to a catalog request waiting for it (the browser's
     // page fetch). Giving a FreeRTOS mutex wakes the waiter but doesn't
     // switch to it at equal priority, so without a pause this task takes the
@@ -544,7 +592,26 @@ void OpdsDownloadQueue::run() {
     // stuck until the whole queue is done.
     vTaskDelay(20 / portTICK_PERIOD_MS);
 
+    if (result == HttpDownloader::ABORTED && paused && !stopRequested_.load() && skipBook_.load() != book) {
+      // Paused for a page load: let it have the network, then continue this
+      // book from its partial file (the queue position does not move).
+      const unsigned long waitStart = millis();
+      while (catalogWaiting_.load() > 0 && !stopRequested_.load() && millis() - waitStart < 60000) {
+        vTaskDelay(20 / portTICK_PERIOD_MS);
+      }
+      LOG_INF(TAG, "Continuing %s after a page load (%u bytes kept)", title, static_cast<unsigned>(bytesDone_.load()));
+      resumeBook = book;
+      pausedPath = path;
+      continue;
+    }
     currentBook_.store(0);
+    {
+      FileLock lock(*this);
+      currentTitle_[0] = '\0';
+    }
+    rateStartMs_.store(0);
+    booksSinceSpaceCheck_ =
+        result == HttpDownloader::OK ? static_cast<uint8_t>((booksSinceSpaceCheck_ + 1) % SPACE_CHECK_EVERY_BOOKS) : 0;
     uint32_t wanted = book;
     const bool skipped = skipBook_.compare_exchange_strong(wanted, 0);
     if (result == HttpDownloader::ABORTED && !(skipped && !stopRequested_.load())) break;  // stays queued
@@ -560,6 +627,12 @@ void OpdsDownloadQueue::run() {
       LOG_INF(TAG, "Download cancelled: %s", title);
       if (total_.load() > 0) total_.fetch_sub(1);
     } else if (result == HttpDownloader::OK) {
+      // Speed of the last connection (after a pause, only the rest of the book).
+      const uint32_t bytes = bytesTotal_.load() ? bytesTotal_.load() : bytesDone_.load();
+      const uint32_t fetched = bytes > rateStartBytes_.load() ? bytes - rateStartBytes_.load() : bytes;
+      LOG_INF(TAG, "Saved %s: %u KB, %u KB in %lu s (%lu KB/s)", title, static_cast<unsigned>(bytes / 1024),
+              static_cast<unsigned>(fetched / 1024), bookMs / 1000,
+              bookMs ? static_cast<unsigned long>(static_cast<uint64_t>(fetched) * 1000 / bookMs / 1024) : 0UL);
       StorytellerSync::rememberDownload(url, resolvedPath);
       if (!clearBookCachePreservingUserState(resolvedPath, true)) {
         LOG_ERR(TAG, "Saved %s, but its cache could not be refreshed", resolvedPath.c_str());
@@ -589,6 +662,14 @@ void OpdsDownloadQueue::run() {
     done_.store(doneCount);
     failed_.store(failedCount);
     generation_.fetch_add(1);
+  }
+  if (resumeBook != 0) {
+    // Stopped while a book was paused for a page load: drop its partial file.
+    std::string staged;
+    if (FilePublication::stagePath(pausedPath, "http-download", staged) && Storage.exists(staged.c_str()) &&
+        !Storage.remove(staged.c_str())) {
+      LOG_ERR(TAG, "Could not remove the paused partial %s", staged.c_str());
+    }
   }
   if (reachedEnd) finishRun();
   LOG_INF(TAG, "Download run %s: %u done, %u failed", reachedEnd ? "finished" : "paused", doneCount, failedCount);

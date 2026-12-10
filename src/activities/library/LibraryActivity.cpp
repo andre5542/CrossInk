@@ -12,6 +12,7 @@
 #include <LibraryRecentOrder.h>
 #include <LibraryText.h>
 #include <Memory.h>
+#include <StorytellerSync.h>
 #include <Utf8.h>
 #include <Xtc.h>
 
@@ -1645,6 +1646,8 @@ void LibraryActivity::promptDeleteBook(const RecentBook& book) {
     // A deleted book has nothing left to upload or pull.
     SyncPending::removePath(path);
     BookSyncFile::onDeleted(path);
+    // Storyteller lists stop showing the book as downloaded.
+    StorytellerSync::forgetDownloads({path.substr(path.find_last_of('/') + 1)});
 
     library::invalidateLibraryIndex();
     // The card changed, so a cancelled scan must not keep showing this book.

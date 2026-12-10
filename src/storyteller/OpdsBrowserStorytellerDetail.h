@@ -38,6 +38,7 @@ inline bool preferStorytellerEbook(const OpdsEntry& kept, const OpdsEntry& next)
 inline constexpr char STORYTELLER_SEARCH_HREF[] = "crossink:storyteller-search";
 inline constexpr char STORYTELLER_READING_HREF[] = "crossink:storyteller-reading";
 inline constexpr char DOWNLOAD_ALL_HREF[] = "crossink:download-all";
+inline constexpr char DELETE_DOWNLOADED_HREF[] = "crossink:delete-downloaded";
 inline constexpr char QUEUE_HREF[] = "crossink:download-queue";
 // Download all follows next-page links to the end of the catalog. These only
 // stop a runaway feed: the queue counts books in 16 bits, and 5000 pages is

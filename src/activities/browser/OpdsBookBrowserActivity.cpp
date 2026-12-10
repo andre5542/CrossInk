@@ -328,6 +328,24 @@ void OpdsBookBrowserActivity::loop() {
       navigateBack();
       return;
     }
+    if (confirmLongPressCaptured) {
+      // The hold already opened Delete downloaded; its release is not a tap.
+      if (!mappedInput.isPressed(MappedInputManager::Button::Confirm)) {
+        (void)mappedInput.wasReleased(MappedInputManager::Button::Confirm);
+        confirmLongPressCaptured = false;
+      }
+      return;
+    }
+    // Holding Select on Download all deletes this list's downloaded books. It
+    // fires once the hold is long enough, so there is no need to guess when
+    // to let go.
+    if (storytellerLibrary && mappedInput.isPressed(MappedInputManager::Button::Confirm) &&
+        mappedInput.getHeldTime() >= DELETE_ALL_HOLD_MS && entries && selectorIndex >= 0 &&
+        selectorIndex < static_cast<int>(entryCount) && entries[selectorIndex].href == DOWNLOAD_ALL_HREF) {
+      confirmLongPressCaptured = true;
+      confirmDeleteDownloaded();
+      return;
+    }
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       activateSelected();
     } else if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
@@ -512,6 +530,9 @@ void OpdsBookBrowserActivity::provideRow(void* user, const uint16_t index, fui::
   const auto& entry = self.entries[index];
   item.label = entry.title.c_str();
   if (entry.type == OpdsEntryType::BOOK && !entry.author.empty()) item.subtitle = entry.author.c_str();
+  // The download queue row's second line: book in flight, size and speed.
+  if (entry.type == OpdsEntryType::NAVIGATION && entry.href == QUEUE_HREF && !entry.author.empty())
+    item.subtitle = entry.author.c_str();
   if (entry.type == OpdsEntryType::BOOK && self.downloaded.test(index)) item.value = tr(STR_DOWNLOADED);
   if (entry.type == OpdsEntryType::BOOK && self.queued.test(index)) {
     item.value = tr(STR_QUEUED);
@@ -1007,6 +1028,10 @@ void OpdsBookBrowserActivity::navigateToEntry(const OpdsEntry& entry, const bool
     startDownloadAll();
     return;
   }
+  if (storytellerLibrary && entry.href == DELETE_DOWNLOADED_HREF) {
+    confirmDeleteDownloaded();
+    return;
+  }
   if (storytellerLibrary && entry.href == STORYTELLER_SEARCH_HREF) {
     launchSearch();
     return;
@@ -1052,7 +1077,11 @@ std::string OpdsBookBrowserActivity::withSkipMark(const std::string& url, const 
   return url + mark;
 }
 
-void OpdsBookBrowserActivity::pushHistory() { navigationHistory.push_back({currentPath, selectorIndex, topIndex}); }
+void OpdsBookBrowserActivity::pushHistory() {
+  const bool valid = entries && selectorIndex >= 0 && selectorIndex < static_cast<int>(entryCount);
+  navigationHistory.push_back(
+      {currentPath, selectorIndex, topIndex, valid ? entries[selectorIndex].href : std::string()});
+}
 
 void OpdsBookBrowserActivity::navigateBack() {
   catalogReleasedForDownload = false;
@@ -1069,6 +1098,14 @@ void OpdsBookBrowserActivity::navigateBack() {
     if (state != BrowserState::BROWSING || entryCount == 0) return;
     // The feed is fetched again, so a changed list only clamps the old row.
     selectorIndex = std::clamp(parent.selectorIndex, 0, static_cast<int>(entryCount) - 1);
+    if (!parent.selectedHref.empty() && entries[selectorIndex].href != parent.selectedHref) {
+      for (size_t i = 0; i < entryCount; ++i) {
+        if (entries[i].href == parent.selectedHref) {
+          selectorIndex = static_cast<int>(i);
+          break;
+        }
+      }
+    }
     topIndex = scrollListBy(parent.topIndex, 0, visibleRows, static_cast<int>(entryCount));
     topIndex = followListSelection(selectorIndex, topIndex, visibleRows, static_cast<int>(entryCount));
     requestUpdate();

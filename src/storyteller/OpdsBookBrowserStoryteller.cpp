@@ -34,6 +34,7 @@
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
 #include "activities/browser/OpdsBookBrowserActivity.h"
+#include "activities/home/BookActions.h"
 
 namespace {
 // Only Storyteller's plain ebook is downloaded: a read-aloud copy carries the
@@ -43,6 +44,7 @@ bool hasPlainEbook(const std::string& href) {
   std::string url = href;
   return StorytellerSync::keepEbookOnly(url);
 }
+
 }  // namespace
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/ConfirmationActivity.h"
@@ -59,6 +61,8 @@ bool hasPlainEbook(const std::string& href) {
 #include "storyteller/OpdsBrowserStorytellerDetail.h"
 #include "storyteller/OpdsCoverCache.h"
 #include "storyteller/OpdsDownloadQueue.h"
+#include "sync/BookSyncFile.h"
+#include "sync/SyncPending.h"
 #include "util/BookCacheUtils.h"
 #include "util/OpdsDownloadFolder.h"
 #include "util/OpdsFeedError.h"
@@ -66,6 +70,35 @@ bool hasPlainEbook(const std::string& href) {
 #include "util/UrlUtils.h"
 
 namespace fui = freeink::ui;
+
+namespace {
+// "1.2" or "14" (MB): tenths below 10 MB, whole numbers above.
+void formatMegabytes(const uint32_t bytes, char* out, const size_t capacity) {
+  const uint32_t tenths = static_cast<uint32_t>(static_cast<uint64_t>(bytes) * 10 / (1024 * 1024));
+  if (tenths < 100) {
+    snprintf(out, capacity, "%u.%u", static_cast<unsigned>(tenths / 10), static_cast<unsigned>(tenths % 10));
+  } else {
+    snprintf(out, capacity, "%u", static_cast<unsigned>(tenths / 10));
+  }
+}
+
+// Size of the book in flight: "1.2 of 3.4 MB", or "1.2 MB" before the
+// server has said how big it is. Empty before the first byte.
+void formatQueueSize(const OpdsDownloadQueue& queue, char* out, const size_t capacity) {
+  out[0] = '\0';
+  const uint32_t done = queue.bytesDone();
+  const uint32_t total = queue.bytesTotal();
+  char doneText[12];
+  char totalText[12];
+  formatMegabytes(done, doneText, sizeof(doneText));
+  if (total > 0) {
+    formatMegabytes(total, totalText, sizeof(totalText));
+    snprintf(out, capacity, tr(STR_DOWNLOAD_SIZE_MB_FORMAT), doneText, totalText);
+  } else if (done > 0) {
+    snprintf(out, capacity, tr(STR_DOWNLOAD_SIZE_SO_FAR_MB_FORMAT), doneText);
+  }
+}
+}  // namespace
 
 void OpdsBookBrowserActivity::buildStorytellerMenu() {
   clearEntries();
@@ -87,7 +120,27 @@ void OpdsBookBrowserActivity::buildStorytellerMenu() {
   } else if (const size_t left = queue.remaining()) {
     snprintf(queueLabel, sizeof(queueLabel), tr(STR_RESUME_DOWNLOADS_FORMAT), static_cast<int>(left));
   }
-  if (queueLabel[0]) appendEntry(OpdsEntry{OpdsEntryType::NAVIGATION, queueLabel, "", QUEUE_HREF, ""});
+  // Second line of the queue row: which book, how big, and how fast, so a
+  // large book (or a slow connection) is visible as such.
+  char queueDetail[128] = {};
+  if (queue.running()) {
+    char title[64];
+    queue.currentTitle(title, sizeof(title));
+    char size[32];
+    formatQueueSize(queue, size, sizeof(size));
+    char speed[24] = {};
+    if (const uint32_t rate = queue.bytesPerSecond()) {
+      snprintf(speed, sizeof(speed), tr(STR_DOWNLOAD_SPEED_KBS_FORMAT), static_cast<unsigned>(rate / 1024));
+    }
+    size_t used = 0;
+    for (const char* part :
+         {static_cast<const char*>(title), static_cast<const char*>(size), static_cast<const char*>(speed)}) {
+      if (!part[0] || used + 1 >= sizeof(queueDetail)) continue;
+      const int n = snprintf(queueDetail + used, sizeof(queueDetail) - used, "%s%s", used ? " · " : "", part);
+      if (n > 0) used = std::min(sizeof(queueDetail) - 1, used + static_cast<size_t>(n));
+    }
+  }
+  if (queueLabel[0]) appendEntry(OpdsEntry{OpdsEntryType::NAVIGATION, queueLabel, queueDetail, QUEUE_HREF, ""});
   appendEntry(OpdsEntry{OpdsEntryType::NAVIGATION, tr(STR_SEARCH), "", STORYTELLER_SEARCH_HREF, ""});
   appendEntry(
       OpdsEntry{OpdsEntryType::NAVIGATION, tr(STR_STORYTELLER_CURRENTLY_READING), "", STORYTELLER_READING_HREF, ""});
@@ -309,9 +362,11 @@ void OpdsBookBrowserActivity::addDownloadAllRow() {
   for (size_t i = 0; i < entryCount && !hasBooks; ++i) hasBooks = entries[i].type == OpdsEntryType::BOOK;
   if (!hasBooks) return;
   size_t missing = 0;
+  size_t onReader = 0;  // books of this page on the card, for Delete downloaded
   for (size_t i = 0; i < entryCount; ++i) {
     if (preferredCopy(i) != static_cast<int>(i)) continue;  // not a book, or another copy of one
-    if (!hasPlainEbook(entries[i].href)) continue;          // read-aloud or audio only: never downloaded
+    if (downloaded.test(i)) ++onReader;
+    if (!hasPlainEbook(entries[i].href)) continue;  // read-aloud or audio only: never downloaded
     bool onCard = downloaded.test(i) || queued.test(i);
     for (size_t j = 0; j < entryCount && !onCard; ++j) {
       onCard = j != i && entries[j].type == OpdsEntryType::BOOK && !entries[j].id.empty() &&
@@ -322,7 +377,10 @@ void OpdsBookBrowserActivity::addDownloadAllRow() {
   // Later pages may still hold missing books, so offer the row whenever the
   // feed continues; on a single page, whenever at least one book is neither on
   // the card nor queued (a queued book must not hide the row for the rest).
-  if (!hasNextPageRow && missing < 1) return;
+  // With every book on the card, the row offers to delete them instead
+  // (Delete all is also a long press on Download all).
+  const bool deleteRow = !hasNextPageRow && missing < 1;
+  if (deleteRow && onReader == 0) return;
   if (entryCount >= OPDS_BROWSER_ENTRY_CAPACITY) return;
   const size_t at = hasPrevPageRow ? 1 : 0;  // a previous-page row stays first
   for (size_t i = entryCount; i > at; --i) {
@@ -331,12 +389,15 @@ void OpdsBookBrowserActivity::addDownloadAllRow() {
     queued[i] = queued[i - 1];
   }
   char label[64];
-  if (hasNextPageRow) {
+  if (deleteRow) {
+    snprintf(label, sizeof(label), tr(STR_DELETE_DOWNLOADED_FORMAT), static_cast<int>(onReader));
+  } else if (hasNextPageRow) {
     snprintf(label, sizeof(label), "%s", tr(STR_DOWNLOAD_ALL));
   } else {
     snprintf(label, sizeof(label), tr(STR_DOWNLOAD_ALL_FORMAT), static_cast<int>(missing));
   }
-  entries[at] = OpdsEntry{OpdsEntryType::NAVIGATION, label, "", DOWNLOAD_ALL_HREF, ""};
+  entries[at] =
+      OpdsEntry{OpdsEntryType::NAVIGATION, label, "", deleteRow ? DELETE_DOWNLOADED_HREF : DOWNLOAD_ALL_HREF, ""};
   downloaded[at] = false;
   queued[at] = false;
   entryCount++;
@@ -646,6 +707,165 @@ void OpdsBookBrowserActivity::startDownloadAll() {
   });
 }
 
+bool OpdsBookBrowserActivity::walkDownloadedBooks(const bool remove, size_t& count) {
+  // The same walk as Download all: this feed and every page after it. Only
+  // books listed here are looked at, and only files the reader saved for
+  // them (the download record or the name it would use) are deleted.
+  count = 0;
+  if (!ensureEntryBuffer()) return false;
+  refreshMappedBooks();
+  const std::string authorizationOrigin = UrlUtils::ensureProtocol(server.url);
+  std::string url = UrlUtils::buildUrl(server.url, currentPath);
+  size_t skip = takeSkipMark(url);
+  bool ok = true;
+  std::vector<std::string> forgotten;
+  for (int page = 1; !url.empty(); ++page) {
+    if (page > DOWNLOAD_ALL_MAX_PAGES) break;
+    {
+      RenderLock lock;
+      state = BrowserState::LOADING;
+      char status[64];
+      if (remove) {
+        snprintf(status, sizeof(status), "%s (%d)", tr(STR_DELETING_BOOKS), static_cast<int>(count));
+      } else {
+        snprintf(status, sizeof(status), tr(STR_COUNTING_DOWNLOADED_FORMAT), page);
+      }
+      statusMessage = status;
+      clearEntries();
+    }
+    requestUpdateAndWait();
+    OpdsFeedParser parser(entries.get(), MAX_OPDS_FEED_ENTRIES);
+    parser.setMergeCopies(preferStorytellerEbook);
+    parser.setSkipEntries(skip);
+    auto result = HttpDownloader::OK;
+    if (parser) {
+      HttpDownloader::DownloadOptions options;
+      options.transport = HttpDownloader::Transport::WOLFSSL;
+      options.authorizationOrigin = authorizationOrigin;
+      options.headers = authHeaders.get();
+      OpdsDownloadQueue::NetworkGuard guard;
+      result = catalogClient.get(
+          url,
+          [&parser](const uint8_t* data, const size_t len) { return parser.write(data, len) == len && !parser.full(); },
+          server.username, server.password, std::move(options));
+    }
+    parser.flush();
+    if (result != HttpDownloader::OK && parser && parser.full()) result = HttpDownloader::OK;
+    if (!parser || result != HttpDownloader::OK) {
+      LOG_ERR("OPDS", "Delete downloaded: page %d could not be loaded", page);
+      ok = false;
+      break;
+    }
+    const size_t entriesOnPage = parser.getEntryCount();
+    forgotten.clear();
+    for (size_t i = 0; i < entriesOnPage; ++i) {
+      const auto& entry = entries[i];
+      if (entry.type != OpdsEntryType::BOOK || entry.unsupportedAcquisition) continue;
+      if (mapIndexOk && !isMappedBook(entry)) continue;  // never downloaded by this reader
+      std::string path;
+      if (!findDownloadedPath(entry, path)) continue;
+      // Formats of one book can resolve to the same file.
+      if (std::find(forgotten.begin(), forgotten.end(), path) != forgotten.end()) continue;
+      if (remove) {
+        BookActions::clearFileMetadata(path);
+        if (!Storage.remove(path.c_str())) {
+          LOG_ERR("OPDS", "Delete downloaded: could not delete %s", path.c_str());
+          continue;
+        }
+        SyncPending::removePath(path);
+        BookSyncFile::onDeleted(path);
+        RECENT_BOOKS.removeByPath(path);
+        LOG_INF("OPDS", "Deleted %s", path.c_str());
+      }
+      if (!reserveOneMore(forgotten)) break;
+      forgotten.push_back(std::move(path));
+      ++count;
+    }
+    if (remove && !forgotten.empty()) {
+      // The download record names files by their base name.
+      for (auto& path : forgotten) {
+        const size_t slash = path.rfind('/');
+        if (slash != std::string::npos) path.erase(0, slash + 1);
+      }
+      StorytellerSync::forgetDownloads(forgotten);
+    }
+    if (parser.full()) {
+      skip += entriesOnPage;
+    } else {
+      skip = 0;
+      const std::string& next = parser.getNextPageUrl();
+      std::string nextUrl = next.empty() ? std::string{} : UrlUtils::resolveReference(url, next);
+      if (nextUrl == url || (entriesOnPage == 0 && !nextUrl.empty())) nextUrl.clear();
+      url = std::move(nextUrl);
+    }
+  }
+  if (remove) {
+    // The record changed: rebuild the index of downloaded books from scratch.
+    std::vector<uint32_t>().swap(mappedBooks);
+    std::vector<NameOwner>().swap(mappedNames);
+    mapOffset = 0;
+    mapIndexOk = true;
+    library::invalidateLibraryIndex();
+  }
+  return ok;
+}
+
+void OpdsBookBrowserActivity::confirmDeleteDownloaded() {
+  auto showNotice = [this](const char* heading, const char* body) {
+    auto dialog = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, heading, body);
+    if (!dialog) return;
+    dialog->setOptionLabels(StrId::STR_OK, StrId::STR_OK);
+    startActivityForResult(std::move(dialog), [this](const ActivityResult&) { requestUpdate(); });
+  };
+  if (OpdsDownloadQueue::instance().running()) {
+    // A book in flight could be the one being deleted.
+    showNotice(tr(STR_DELETE_ITEM_CONFIRM), tr(STR_DELETE_DOWNLOADED_STOP_FIRST));
+    return;
+  }
+  size_t count = 0;
+  const bool counted = walkDownloadedBooks(false, count);
+  showLoadingBeforeFetch();
+  fetchFeed(currentPath);
+  if (!counted) {
+    RenderLock lock;
+    state = BrowserState::ERROR;
+    errorMessage = tr(STR_FETCH_FEED_FAILED);
+    requestUpdate();
+    return;
+  }
+  if (count == 0) {
+    showNotice(tr(STR_DELETE_ITEM_CONFIRM), tr(STR_DELETE_DOWNLOADED_NONE));
+    return;
+  }
+  char heading[64];
+  snprintf(heading, sizeof(heading), tr(STR_DELETE_DOWNLOADED_CONFIRM_FORMAT), static_cast<int>(count));
+  auto dialog = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, heading, tr(STR_DELETE_DOWNLOADED_BODY));
+  if (!dialog) {
+    LOG_ERR("OPDS", "Cannot allocate the Delete downloaded dialog");
+    return;
+  }
+  dialog->setOptionLabels(StrId::STR_CANCEL, StrId::STR_DELETE);
+  startActivityForResult(std::move(dialog), [this](const ActivityResult& result) {
+    if (result.isCancelled) {
+      requestUpdate();
+      return;
+    }
+    size_t deleted = 0;
+    const bool ok = walkDownloadedBooks(true, deleted);
+    LOG_INF("OPDS", "Delete downloaded: %u books deleted%s", static_cast<unsigned>(deleted),
+            ok ? "" : " (a page failed)");
+    showLoadingBeforeFetch();
+    fetchFeed(currentPath);
+    char body[64];
+    snprintf(body, sizeof(body), tr(STR_DELETE_DOWNLOADED_DONE_FORMAT), static_cast<int>(deleted));
+    auto done = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput,
+                                                        ok ? body : tr(STR_DELETE_DOWNLOADED_STOPPED), ok ? "" : body);
+    if (!done) return;
+    done->setOptionLabels(StrId::STR_OK, StrId::STR_OK);
+    startActivityForResult(std::move(done), [this](const ActivityResult&) { requestUpdate(); });
+  });
+}
+
 void OpdsBookBrowserActivity::showSkippedNoEbook(const size_t count) {
   RenderLock lock;
   if (state != BrowserState::BROWSING) return;  // the list did not reload; its error shows instead
@@ -761,11 +981,14 @@ const char* OpdsBookBrowserActivity::headerText() {
   if (!storytellerLibrary || !queue.running()) return name;
   const unsigned total = queue.total();
   const unsigned current = std::min<unsigned>(queue.done() + queue.failed() + 1, total);
-  const int percent = queue.bookPercent();
-  if (percent >= 0) {
-    snprintf(headerTitle.data(), headerTitle.size(), "%s  %u/%u %d%%", name, current, total, percent);
+  // The header has room for the position and size, not the server's name too.
+  (void)name;
+  char size[32];
+  formatQueueSize(queue, size, sizeof(size));
+  if (size[0]) {
+    snprintf(headerTitle.data(), headerTitle.size(), "%u/%u · %s", current, total, size);
   } else {
-    snprintf(headerTitle.data(), headerTitle.size(), "%s  %u/%u", name, current, total);
+    snprintf(headerTitle.data(), headerTitle.size(), "%u/%u", current, total);
   }
   return headerTitle.data();
 }

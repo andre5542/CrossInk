@@ -90,6 +90,9 @@ class OpdsBookBrowserActivity final : public Activity {
     std::string path;
     int selectorIndex;
     int topIndex;
+    // The selected row's link: rows can shift (the Storyteller menu gains or
+    // loses its download queue row), so Back looks the row up by link first.
+    std::string selectedHref;
   };
   std::vector<HistoryEntry> navigationHistory;
   void pushHistory();
@@ -165,6 +168,9 @@ class OpdsBookBrowserActivity final : public Activity {
   // so at most this often, and not while the buttons are in use.
   static constexpr unsigned long QUEUE_REFRESH_MS = 8000;
   static constexpr unsigned long INPUT_IDLE_MS = 1500;
+  static constexpr unsigned long DELETE_ALL_HOLD_MS = 1000;
+  // Set once a Select hold opened Delete downloaded, until Select is let go.
+  bool confirmLongPressCaptured = false;
   unsigned long queueRefreshedMs = 0;
   unsigned long lastInputMs = 0;
   std::array<char, 48> headerTitle{};
@@ -254,6 +260,12 @@ class OpdsBookBrowserActivity final : public Activity {
   // ebook when Storyteller lists both formats), or -1 to skip the row.
   int preferredCopy(size_t index) const;
   void startDownloadAll();
+  // Delete all (hold Select on Download all, or the Delete downloaded row):
+  // the books of this list, across its pages, that are on the card.
+  void confirmDeleteDownloaded();
+  // Walks this list's pages; counts (and with `remove`, deletes) its books
+  // that are on the card. False when a page could not be loaded.
+  bool walkDownloadedBooks(bool remove, size_t& count);
   // Says how many books Download all skipped for having no plain ebook.
   void showSkippedNoEbook(size_t count);
   // `chosen`: the reader picked this copy, so a read-aloud EPUB is queued even
