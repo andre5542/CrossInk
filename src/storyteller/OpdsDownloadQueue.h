@@ -30,9 +30,11 @@
  * recovery must not run while it works (it would treat the in-flight staged
  * file as interrupted). The worker holds networkLock() around each download
  * and catalog requests take it too, so only one transfer uses the network at
- * a time. wolfSSL is built SINGLE_THREADED, which requires this for https; on
- * the ESP32-C3 it also keeps a catalog page or cover from needing a second
- * socket and its buffers while a book downloads (plain HTTP included).
+ * a time. wolfSSL is built SINGLE_THREADED, which requires this for https.
+ * A catalog request does not wait for the whole book: between network buffers
+ * the worker hands the lock over and pauses (its connection stays open) until
+ * the page has loaded, as long as the heap has room for a second connection
+ * (see CATALOG_YIELD_MIN_*); otherwise the page waits for the book as before.
  *
  * Cancelling a book overwrites the first byte of its line with '#', which
  * every reader of the queue skips; the book in flight is aborted.
@@ -91,8 +93,8 @@ class OpdsDownloadQueue {
   static uint32_t keyFor(const char* url, size_t length);
   static uint32_t keyFor(const char* url) { return keyFor(url, std::strlen(url)); }
 
-  // Serializes TLS use between the worker and catalog requests. A no-op for
-  // plain-HTTP servers and while the worker is idle; releases only what it took.
+  // Serializes network use between the worker and catalog requests. A no-op
+  // while the worker is idle; releases only what it took.
   class NetworkGuard {
    public:
     NetworkGuard() : taken_(instance().lockNetwork()) {}
@@ -137,6 +139,12 @@ class OpdsDownloadQueue {
   // The worker is blocked on netMutex_: optional work (covers) must not take
   // the network ahead of it, or on one core it never gets a turn.
   std::atomic<bool> workerWaiting_{false};
+  // Catalog requests blocked on netMutex_. The worker hands the network over
+  // between buffers of a book (pausing its own connection) while this is set.
+  std::atomic<uint8_t> catalogWaiting_{0};
+  // Called by the worker between buffers while it holds netMutex_.
+  void yieldToCatalog();
+  bool catalogYieldRefused_ = false;  // worker only: logged once per book
   // FNV-1a of the URL in flight (0 when idle), and of a book to abort.
   std::atomic<uint32_t> currentBook_{0};
   std::atomic<uint32_t> skipBook_{0};

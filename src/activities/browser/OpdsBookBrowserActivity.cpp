@@ -529,10 +529,9 @@ void OpdsBookBrowserActivity::provideRow(void* user, const uint16_t index, fui::
   }
   if (entry.type == OpdsEntryType::NAVIGATION) {
     item.value = ">";
-    // Storyteller counts every book in a folder, audiobook-only ones too,
-    // which the reader cannot open and does not list: the number would not
-    // match the books inside.
-    if (entry.count >= 0 && !self.storytellerLibrary) {
+    // The server's own count. Storyteller's includes audiobook-only books,
+    // which the reader does not list, so it can be higher than the rows inside.
+    if (entry.count >= 0) {
       auto& label = self.countLabels[index];
       snprintf(label.data(), label.size(), "(%ld) >", static_cast<long>(entry.count));
       item.value = label.data();
@@ -1140,6 +1139,18 @@ void OpdsBookBrowserActivity::openPublication(OpdsEntry& book) {
 
 void OpdsBookBrowserActivity::requestDownload(const OpdsEntry& selectedBook) {
   if (selectedBook.unsupportedAcquisition || selectedBook.href.empty()) return;
+  if (storytellerLibrary && !selectedBook.indirect) {
+    // Read-aloud or audio only: the reader never downloads those (a read-aloud
+    // copy is often hundreds of MB). Say so even while the queue runs.
+    std::string ebookUrl = selectedBook.href;
+    if (!StorytellerSync::keepEbookOnly(ebookUrl)) {
+      RenderLock lock;
+      state = BrowserState::ERROR;
+      errorMessage = tr(STR_STORYTELLER_NO_EBOOK);
+      requestUpdate();
+      return;
+    }
+  }
   if (storytellerLibrary && !selectedBook.indirect) {
     // A copy saved before the letter folders, or by hand, sits in the top
     // folder with no download record. Look there for this one pick (one

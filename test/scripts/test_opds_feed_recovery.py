@@ -106,7 +106,7 @@ struct OpdsBookBrowserActivity {
   bool linkedAccount() const { return false; }
   struct { const void* get() const { return nullptr; } } authHeaders;
   std::string autoEnterTitle, autoEnterHref;
-  std::bitset<MAX_OPDS_FEED_ENTRIES + 2> downloaded, queued;
+  std::bitset<MAX_OPDS_FEED_ENTRIES + 3> downloaded, queued;
   void markDownloadedEntries() {}
   void addDownloadAllRow() {}
   static constexpr char SKIP_MARK[] = "#crossink-skip=";
@@ -115,7 +115,7 @@ struct OpdsBookBrowserActivity {
   static size_t takeSkipMark(std::string&) { return 0; }
   CatalogDouble catalogClient;
   enum class BrowserState { ERROR, BROWSING };
-  static constexpr size_t OPDS_BROWSER_ENTRY_CAPACITY = MAX_OPDS_FEED_ENTRIES + 2;
+  static constexpr size_t OPDS_BROWSER_ENTRY_CAPACITY = MAX_OPDS_FEED_ENTRIES + 3;
   std::unique_ptr<OpdsEntry[]> entries;
   size_t entryCount = 0;
   bool uiReady = true, hasPrevPageRow = false, hasNextPageRow = false;
@@ -184,7 +184,7 @@ int main() {
     HttpDownloader::outcome = HttpDownloader::OK;
     browser.fetchFeed("");
     assert(browser.state == OpdsBookBrowserActivity::BrowserState::BROWSING);
-    assert(browser.entryCount == browser.OPDS_BROWSER_ENTRY_CAPACITY);
+    assert(browser.entryCount == MAX_OPDS_FEED_ENTRIES + 2);  // previous + page + next
     assert(browser.hasNextPageRow && browser.hasPrevPageRow);
     assert(browser.entries[1].title == "A recent book with a short title");
     assert(browser.entries[1].description[0] == 'd');
@@ -237,7 +237,7 @@ int main() {
   HttpDownloader::outcome = HttpDownloader::OK;
   HttpDownloader::response = full;
   browser.fetchFeed("");
-  assert(browser.entryCount == browser.OPDS_BROWSER_ENTRY_CAPACITY);
+  assert(browser.entryCount == MAX_OPDS_FEED_ENTRIES + 2);  // previous + page + next
   assert(XmlTestHeap::live == 0);
   HttpDownloader::response = R"({"navigation":[{"title":"JSON folder","href":"next"}],"links":[{"rel":"next","href":"page2"}]})";
   browser.fetchFeed("");

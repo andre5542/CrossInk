@@ -10,6 +10,11 @@
 #ifndef CROSSINK_OTA_RELEASE_URL
 #define CROSSINK_OTA_RELEASE_URL "https://api.github.com/repos/andre5542/CrossInk/releases/latest"
 #endif
+// Nightly channel: the newest release, pre-releases included. The list is
+// ordered newest first, so one entry is enough; ReleaseJsonParser accepts it.
+#ifndef CROSSINK_OTA_NIGHTLY_RELEASE_URL
+#define CROSSINK_OTA_NIGHTLY_RELEASE_URL "https://api.github.com/repos/andre5542/CrossInk/releases?per_page=1"
+#endif
 
 class OtaUpdater {
   bool updateAvailable = false;

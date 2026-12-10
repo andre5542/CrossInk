@@ -72,8 +72,9 @@ class OpdsBookBrowserActivity final : public Activity {
   BrowserState state = BrowserState::LOADING;
   ScreenTransitionRefresh screenTransitionRefresh;
   std::unique_ptr<OpdsEntry[]> entries;
-  static constexpr size_t OPDS_BROWSER_ENTRY_CAPACITY = MAX_OPDS_FEED_ENTRIES + 2;
-  // 832 bytes owned by this activity; reused each render rather than allocated on the task stack.
+  // A full page of entries plus the previous-page, Download all and next-page rows.
+  static constexpr size_t OPDS_BROWSER_ENTRY_CAPACITY = MAX_OPDS_FEED_ENTRIES + 3;
+  // 848 bytes owned by this activity; reused each render rather than allocated on the task stack.
   std::array<std::array<char, 16>, OPDS_BROWSER_ENTRY_CAPACITY> countLabels{};
   size_t entryCount = 0;
   // A URL fragment (never sent to the server) on page rows of a feed that
@@ -253,6 +254,8 @@ class OpdsBookBrowserActivity final : public Activity {
   // ebook when Storyteller lists both formats), or -1 to skip the row.
   int preferredCopy(size_t index) const;
   void startDownloadAll();
+  // Says how many books Download all skipped for having no plain ebook.
+  void showSkippedNoEbook(size_t count);
   // `chosen`: the reader picked this copy, so a read-aloud EPUB is queued even
   // when the plain ebook is already on the card (Download all skips it).
   bool queueBook(const OpdsEntry& book, const std::string& feedUrl, bool chosen = false);

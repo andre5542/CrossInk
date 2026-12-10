@@ -18,6 +18,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback, void*, s
 #include <utility>
 
 #include "AppVersion.h"
+#include "CrossPointSettings.h"
 #include "FirmwareFlasher.h"
 #include "OtaUpdater.h"
 #include "esp_http_client.h"
@@ -28,6 +29,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback, void*, s
 
 namespace {
 constexpr char latestReleaseUrl[] = CROSSINK_OTA_RELEASE_URL;
+constexpr char nightlyReleaseUrl[] = CROSSINK_OTA_NIGHTLY_RELEASE_URL;
 
 #ifdef CROSSINK_FIRMWARE_DEVICE_TYPE
 constexpr char firmwareAssetStem[] = "firmware-" CROSSINK_FIRMWARE_DEVICE_TYPE;
@@ -282,7 +284,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
   ReleaseJsonParser releaseParser(isMatchingFirmwareAssetName);
 
   esp_http_client_config_t client_config = {
-      .url = latestReleaseUrl,
+      .url = SETTINGS.otaChannel == CrossPointSettings::OTA_CHANNEL_NIGHTLY ? nightlyReleaseUrl : latestReleaseUrl,
       .event_handler = release_manifest_event_handler,
       // 4096 holds the API response headers; the 32KB body streams through the
       // parser in chunks so RX needn't be larger. TX only carries our GET.

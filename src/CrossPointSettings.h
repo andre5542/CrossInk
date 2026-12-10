@@ -617,6 +617,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // update source, and the reader only checks when Check for Updates is opened
   // and installs nothing without a confirm.
   uint8_t otaUpdatesEnabled = 1;
+  // Which GitHub releases Check for Updates offers: Stable (the latest full
+  // release) or Nightly (the newest release, including untested pre-releases).
+  enum OtaChannel : uint8_t { OTA_CHANNEL_STABLE = 0, OTA_CHANNEL_NIGHTLY = 1, OTA_CHANNEL_COUNT };
+  uint8_t otaChannel = OTA_CHANNEL_STABLE;
   // E-ink refresh frequency (default 15 pages)
   uint8_t refreshFrequency = REFRESH_15;
   uint8_t hyphenationEnabled = 0;
