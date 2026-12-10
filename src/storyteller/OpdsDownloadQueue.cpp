@@ -23,9 +23,10 @@ constexpr const char* POSITION_PATH = "/.crosspoint/download_queue.pos";
 constexpr const char* FAILED_PATH = "/.crosspoint/download_queue_failed.tsv";
 // URL (~120) + path (FAT names are <= 255 bytes) + title (parser-bounded 160).
 constexpr size_t LINE_CAP = 640;
-// Heap stack, freed when the run ends. HTTP plus file publication measured
-// well under this in the simulator; TLS handshakes need the headroom.
-constexpr uint32_t TASK_STACK_BYTES = 10 * 1024;
+// The worker stack (OpdsDownloadQueue::TASK_STACK_BYTES) is freed when the run
+// ends. HTTP plus file publication measured well under it in the simulator;
+// TLS handshakes need the headroom.
+constexpr uint32_t TASK_STACK_BYTES = OpdsDownloadQueue::TASK_STACK_BYTES;
 constexpr size_t DOWNLOAD_BUFFER_SIZE = 2048;
 
 bool appendLine(const char* path, const std::string& a, const std::string& b, const std::string& c) {

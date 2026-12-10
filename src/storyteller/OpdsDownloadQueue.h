@@ -39,6 +39,9 @@
  */
 class OpdsDownloadQueue {
  public:
+  // Heap stack of the worker, allocated for each run.
+  static constexpr uint32_t TASK_STACK_BYTES = 10 * 1024;
+
   static OpdsDownloadQueue& instance();
 
   // --- Queue file (main task) ---

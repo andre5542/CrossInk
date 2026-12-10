@@ -494,6 +494,7 @@ void OpdsBookBrowserActivity::startDownloadAll() {
   if (storytellerLibrary) readTopFolderNames();
   const std::string authorizationOrigin = UrlUtils::ensureProtocol(server.url);
   std::string url = UrlUtils::buildUrl(server.url, currentPath);
+  size_t skip = takeSkipMark(url);  // a server that sends the whole list at once
   auto failure = HttpDownloader::OK;
   bool queueFull = false;
   int page = 1;
@@ -514,6 +515,7 @@ void OpdsBookBrowserActivity::startDownloadAll() {
     requestUpdateAndWait();
     OpdsFeedParser parser(entries.get(), MAX_OPDS_FEED_ENTRIES);
     parser.setMergeCopies(preferStorytellerEbook);
+    parser.setSkipEntries(skip);
     auto result = HttpDownloader::OK;
     if (parser) {
       HttpDownloader::DownloadOptions options;
@@ -522,10 +524,12 @@ void OpdsBookBrowserActivity::startDownloadAll() {
       options.headers = authHeaders.get();
       OpdsDownloadQueue::NetworkGuard guard;
       result = catalogClient.get(
-          url, [&parser](const uint8_t* data, const size_t len) { return parser.write(data, len) == len; },
+          url,
+          [&parser](const uint8_t* data, const size_t len) { return parser.write(data, len) == len && !parser.full(); },
           server.username, server.password, std::move(options));
     }
     parser.flush();
+    if (result != HttpDownloader::OK && parser && parser.full()) result = HttpDownloader::OK;  // stopped on purpose
     if (!parser || result != HttpDownloader::OK) {
       LOG_ERR("OPDS", "Download all stopped at page %d", page);
       failure = result != HttpDownloader::OK ? result : HttpDownloader::HTTP_ERROR;
@@ -551,15 +555,20 @@ void OpdsBookBrowserActivity::startDownloadAll() {
       pending->feedUrl = url;
       pending->set = true;
     }
-    const std::string& next = parser.getNextPageUrl();
-    std::string nextUrl = next.empty() ? std::string{} : UrlUtils::resolveReference(url, next);
-    // A feed whose next page is itself, or an empty page that still links
-    // on, would loop: that is the end of the catalog.
-    if (nextUrl == url || (count == 0 && !nextUrl.empty())) {
-      LOG_ERR("OPDS", "Download all: page %d leads nowhere new; stopping", page);
-      nextUrl.clear();
+    if (parser.full()) {
+      skip += count;  // the same feed again for its next entries; url stays
+    } else {
+      skip = 0;
+      const std::string& next = parser.getNextPageUrl();
+      std::string nextUrl = next.empty() ? std::string{} : UrlUtils::resolveReference(url, next);
+      // A feed whose next page is itself, or an empty page that still links
+      // on, would loop: that is the end of the catalog.
+      if (nextUrl == url || (count == 0 && !nextUrl.empty())) {
+        LOG_ERR("OPDS", "Download all: page %d leads nowhere new; stopping", page);
+        nextUrl.clear();
+      }
+      url = std::move(nextUrl);
     }
-    url = std::move(nextUrl);
     mappedInput.update();
     if (mappedInput.isPressed(MappedInputManager::Button::Back)) {
       LOG_INF("OPDS", "Download all: stopped collecting at page %d", page);
@@ -640,8 +649,12 @@ void OpdsBookBrowserActivity::startQueue() {
   if (started || queue.remaining() == 0) return;
   // Say so instead of leaving every book on "Queued" with nothing moving.
   LOG_ERR("OPDS", "Download queue did not start");
-  auto dialog = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_DOWNLOADS_START_FAILED),
-                                                        tr(STR_DOWNLOADS_START_FAILED_BODY));
+  // The numbers make a report from the device diagnosable without a serial log.
+  char body[192];
+  snprintf(body, sizeof(body), tr(STR_DOWNLOADS_START_FAILED_BODY_FORMAT),
+           static_cast<int>(ESP.getMaxAllocHeap() / 1024), static_cast<int>(ESP.getFreeHeap() / 1024),
+           static_cast<int>(OpdsDownloadQueue::TASK_STACK_BYTES / 1024));
+  auto dialog = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_DOWNLOADS_START_FAILED), body);
   if (!dialog) return;
   dialog->setOptionLabels(StrId::STR_CANCEL, StrId::STR_RETRY);
   startActivityForResult(std::move(dialog), [this](const ActivityResult& result) {

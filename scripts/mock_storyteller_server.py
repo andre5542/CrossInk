@@ -10,6 +10,11 @@ It covers the parts of the Storyteller API that CrossInk uses:
   POST /api/v3/books/<uuid>/progress?format= save a reading position
   GET  /opds/v1, /opds/v1/books              OPDS 1.2 Atom feeds (Basic or bearer)
   GET  /opds/v1/authors, /collections, /series   folder lists (navigation only)
+  GET  /opds/v1/collections/big/books        --collection N: one large collection in
+                                             Storyteller's shape (an ebook and a
+                                             readaloud entry per book, summaries,
+                                             thumbnails, thr:count on the folder row);
+                                             --audio-only K adds K audiobook-only books
   POST /api/v2/device/start, /device/token   "Link with code" (approved at once;
                                              --pending-polls N waits N polls first;
                                              --lose-link-replies N drops the approving reply)
@@ -343,6 +348,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             return self.send_json(200, {"id": "mock-user", "username": ARGS.user})
 
+        if ARGS.collection and url.path.rstrip("/") == "/opds/v1/collections/big/books":
+            if not self.require_auth(basic_challenge=True):
+                return
+            page = max(1, int((query.get("page") or ["1"])[0]))
+            return self.send_big_collection(page)
         match = re.fullmatch(r"/opds/v1/(authors|collections|series)/?", url.path)
         if match:
             # Folder lists, as Storyteller's: navigation entries only, paged
@@ -382,8 +392,17 @@ class Handler(BaseHTTPRequestHandler):
     <updated>{now}</updated>
     <link rel="subsection" href="/opds/v1/books" type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
   </entry>""" for n, name in enumerate(names))
+        if kind == "collections" and ARGS.collection and page == 1:
+            # Storyteller's count includes books in formats the feed leaves out.
+            total = ARGS.collection + ARGS.audio_only
+            entries = f"""  <entry>
+    <title>Big collection</title>
+    <id>/opds/v1/collections/big/books</id>
+    <link rel="subsection" href="/opds/v1/collections/big/books" thr:count="{total}" type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+  </entry>
+""" + entries
         body = f"""<?xml version="1.0" encoding="UTF-8"?>
-<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog">
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog" xmlns:thr="http://purl.org/syndication/thread/1.0">
   <id>urn:storyteller:{kind}</id>
   <title>{kind.title()}</title>
   <updated>{now}</updated>
@@ -392,6 +411,55 @@ class Handler(BaseHTTPRequestHandler):
         data = body.encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/atom+xml;profile=opds-catalog;kind=navigation")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send_big_collection(self, page):
+        now = iso_now()
+        books = [(f"Collected {i:04d}", "ebook") for i in range(ARGS.collection)]
+        books += [(f"Listened {i:04d}", "audiobook") for i in range(ARGS.audio_only)]
+        books.sort()
+        next_link = ""
+        if ARGS.page_size:
+            start = (page - 1) * ARGS.page_size
+            if start + ARGS.page_size < len(books):
+                next_link = (f'  <link rel="next" href="/opds/v1/collections/big/books?page={page + 1}" '
+                             'type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>\n')
+            books = books[start:start + ARGS.page_size]
+        first = next(iter(BOOKS.values()))
+        summary = escape("A long description of the book, as Storyteller sends it. " * 14)
+        parts = []
+        for title, kind in books:
+            uid = book_uuid("big:" + title)
+            BOOKS.setdefault(uid, {"uuid": uid, "title": title, "author": "Mock", "path": first["path"],
+                                   "stem": title + " - Mock"})
+            formats = ["ebook", "readaloud"] if kind == "ebook" else ["audiobook"]
+            for fmt in formats:
+                suffix = "" if fmt == "ebook" else f" ({fmt})"
+                mime = "application/audiobook+zip" if fmt == "audiobook" else "application/epub+zip"
+                parts.append(f"""  <entry>
+    <id>urn:uuid:{uid}</id>
+    <title>{escape(title)}{suffix}</title>
+    <updated>{now}</updated>
+    <summary type="text">{summary}</summary>
+    <author><name>Mock Author</name></author>
+    <link href="/api/v3/books/{uid}/progress?format={fmt}" rel="http://www.cantook.com/api/progression" type="application/json"/>
+    <link href="/api/v2/books/{uid}/files?format={fmt}" rel="http://opds-spec.org/acquisition" type="{mime}"/>
+    <link href="/api/v2/books/{uid}/cover?height=225&amp;width=147&amp;format=jpeg" rel="http://opds-spec.org/image/thumbnail" type="image/jpeg"/>
+  </entry>""")
+        body = f"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog">
+  <id>urn:storyteller:collections:big</id>
+  <title>Big collection</title>
+  <updated>{now}</updated>
+  <link rel="self" href="/opds/v1/collections/big/books" type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+{next_link}{chr(10).join(parts)}
+</feed>"""
+        data = body.encode()
+        log(f"big collection page {page}: {len(books)} books, {len(data)} bytes")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/atom+xml;profile=opds-catalog;kind=acquisition")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -468,6 +536,10 @@ def main():
                         help="seconds each book download takes (sent in 20 chunks)")
     parser.add_argument("--virtual", type=int, default=0,
                         help="extra books 'Virtual NNNNN - Mock' that all serve the first file")
+    parser.add_argument("--collection", type=int, default=0,
+                        help="serve a 'Big collection' of this many books (Storyteller's feed shape)")
+    parser.add_argument("--audio-only", type=int, default=0,
+                        help="audiobook-only books in the big collection (counted, not readable)")
     ARGS = parser.parse_args()
     load_books(ARGS.books)
     if BOOKS and ARGS.virtual:
