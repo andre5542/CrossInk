@@ -147,6 +147,12 @@ class OpdsBookBrowserActivity final : public Activity {
   std::bitset<OPDS_BROWSER_ENTRY_CAPACITY> queued;
   // Last queue progress shown; loop() refreshes badges when it changes.
   uint32_t shownQueueGeneration = 0;
+  // Book in flight and its progress (in 10% steps) as last drawn.
+  uint32_t shownQueueBook = 0;
+  int shownQueuePercentStep = -1;
+  // Per row: keyFor() of the queued URL, to find the book in flight.
+  std::array<uint32_t, OPDS_BROWSER_ENTRY_CAPACITY> queuedKeys{};
+  std::array<char, 16> inFlightLabel{};
   bool shownQueueRunning = false;
   bool linkExpiredShown = false;  // the queue stopped on an expired link, already said
   // Badge refreshes while the queue runs: each is a full-list e-ink update,

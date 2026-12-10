@@ -9,6 +9,7 @@
 #include <ZipFile.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "network/HttpDownloader.h"
@@ -49,11 +50,7 @@ bool appendLine(const char* path, const std::string& a, const std::string& b, co
   return ok && closed;
 }
 
-uint32_t urlKey(const char* url) {
-  uint32_t hash = 2166136261u;  // FNV-1a
-  for (; *url; ++url) hash = (hash ^ static_cast<uint8_t>(*url)) * 16777619u;
-  return hash ? hash : 1;  // 0 means "nothing in flight"
-}
+uint32_t urlKey(const char* url) { return OpdsDownloadQueue::keyFor(url); }
 
 bool isEpubArchive(const std::string& path) {
   ZipFile zip(path);
@@ -76,6 +73,12 @@ class OpdsDownloadQueue::FileLock {
  private:
   SemaphoreHandle_t mutex_;
 };
+
+uint32_t OpdsDownloadQueue::keyFor(const char* url, const size_t length) {
+  uint32_t hash = 2166136261u;  // FNV-1a
+  for (const char* end = url + length; url < end; ++url) hash = (hash ^ static_cast<uint8_t>(*url)) * 16777619u;
+  return hash ? hash : 1;  // 0 means "nothing in flight"
+}
 
 OpdsDownloadQueue& OpdsDownloadQueue::instance() {
   static OpdsDownloadQueue queue;
@@ -265,13 +268,31 @@ bool OpdsDownloadQueue::start(const OpdsServer& server) {
   skipBook_.store(0);
   authRejected_.store(false);
   running_.store(true);
+  bytesDone_.store(0);
+  bytesTotal_.store(0);
+  bool created = true;
+#ifdef SIMULATOR
+  // Test hook: the first N starts fail as when the heap has no free block
+  // big enough for the task stack (seen as "Queued" forever on the C3).
+  static int simFailures =
+      std::getenv("CROSSINK_SIM_DLQ_START_FAILURES") ? std::atoi(std::getenv("CROSSINK_SIM_DLQ_START_FAILURES")) : 0;
+  if (simFailures > 0) {
+    --simFailures;
+    created = false;
+  }
+#endif
   // The stack is heap-allocated only for the run, so readers pay nothing.
-  if (xTaskCreate(&OpdsDownloadQueue::taskEntry, "DownloadQueue", TASK_STACK_BYTES, this, 1, &task_) != pdPASS) {
-    LOG_ERR(TAG, "Cannot start the download task (free=%u)", static_cast<unsigned>(ESP.getFreeHeap()));
+  if (!created ||
+      xTaskCreate(&OpdsDownloadQueue::taskEntry, "DownloadQueue", TASK_STACK_BYTES, this, 1, &task_) != pdPASS) {
+    LOG_ERR(TAG, "Cannot start the download task (free=%u, largest block=%u, need %u)",
+            static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()),
+            static_cast<unsigned>(TASK_STACK_BYTES));
     running_.store(false);
     task_ = nullptr;
     return false;
   }
+  LOG_INF(TAG, "Download task started (free=%u, largest block=%u)", static_cast<unsigned>(ESP.getFreeHeap()),
+          static_cast<unsigned>(ESP.getMaxAllocHeap()));
   return true;
 }
 
@@ -359,6 +380,12 @@ bool OpdsDownloadQueue::lockNetwork() {
 bool OpdsDownloadQueue::tryLockNetwork(bool& busy) {
   busy = false;
   if (!running_.load() || !netMutex_) return false;
+  // Let a waiting worker go first: a cover fetched as soon as the worker
+  // released the network would take it back before the worker runs.
+  if (workerWaiting_.load()) {
+    busy = true;
+    return false;
+  }
   if (xSemaphoreTake(netMutex_, 0) == pdTRUE) return true;
   busy = true;
   return false;
@@ -457,7 +484,9 @@ void OpdsDownloadQueue::run() {
     HttpDownloader::DownloadError result;
     {
       // One transfer at a time (see the class comment); running by definition here.
+      workerWaiting_.store(true);
       const bool locked = netMutex_ && xSemaphoreTake(netMutex_, portMAX_DELAY) == pdTRUE;
+      workerWaiting_.store(false);
       result = HttpDownloader::downloadToFile(
           url, path,
           [this](const size_t downloaded, const size_t total) {

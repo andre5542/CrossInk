@@ -5,7 +5,7 @@ It covers the parts of the Storyteller API that CrossInk uses:
 
   POST /api/v2/token                         form login -> bearer token
   GET  /api/v2/books?search=&limit=&offset=  library list (JSON)
-  GET  /api/v2/books/<uuid>/files?format=    book download
+  GET  /api/v2/books/<uuid>/files?format=    book download (--slow-download S spreads it over S seconds)
   GET  /api/v3/books/<uuid>/progress?format= reading position (404 when none)
   POST /api/v3/books/<uuid>/progress?format= save a reading position
   GET  /opds/v1, /opds/v1/books              OPDS 1.2 Atom feeds (Basic or bearer)
@@ -41,6 +41,7 @@ import os
 import re
 import sys
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -312,7 +313,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Disposition", f'attachment; filename="{book["stem"]}.epub"')
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            self.wfile.write(data)
+            if ARGS.slow_download > 0:
+                # Spread the file over --slow-download seconds so per-book progress can be watched.
+                steps = 20
+                chunk = max(1, (len(data) + steps - 1) // steps)
+                for start in range(0, len(data), chunk):
+                    self.wfile.write(data[start:start + chunk])
+                    self.wfile.flush()
+                    time.sleep(ARGS.slow_download / steps)
+            else:
+                self.wfile.write(data)
             return
 
         match = re.fullmatch(r"/api/v3/books/([0-9a-f-]{36})/progress", url.path)
@@ -454,6 +464,8 @@ def main():
     parser.add_argument("--page-size", type=int, default=0, help="books per OPDS page (0: one page)")
     parser.add_argument("--fail-page", type=int, default=0,
                         help="answer 500 the first time this page of the book feed is requested")
+    parser.add_argument("--slow-download", type=float, default=0,
+                        help="seconds each book download takes (sent in 20 chunks)")
     parser.add_argument("--virtual", type=int, default=0,
                         help="extra books 'Virtual NNNNN - Mock' that all serve the first file")
     ARGS = parser.parse_args()
