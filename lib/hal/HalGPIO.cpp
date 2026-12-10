@@ -191,6 +191,9 @@ bool HalGPIO::hasToggleSwitch() const { return inputMgr.hasToggleSwitch(); }
 bool HalGPIO::isToggleSwitchOn() const { return inputMgr.isToggleSwitchOn(); }
 
 void HalGPIO::update() {
+#if CROSSINK_SERIAL_TEST_INPUT
+  updateInjectedButton();
+#endif
   if (InputWake::capturing()) {
 #if CROSSINK_APP_CAP_TOUCH
     // Touch remains owned by the main thread. Physical buttons come from the
@@ -230,32 +233,84 @@ void HalGPIO::update() {
 bool HalGPIO::wasUsbStateChanged() const { return usbStateChanged; }
 
 bool HalGPIO::isPressed(uint8_t buttonIndex) const {
+#if CROSSINK_SERIAL_TEST_INPUT
+  if (injected.active && injected.index == buttonIndex) return true;
+#endif
   return InputWake::capturing() ? buttonFrame.state & (1u << buttonIndex) : inputMgr.isPressed(buttonIndex);
 }
 
 bool HalGPIO::wasPressed(uint8_t buttonIndex) const {
+#if CROSSINK_SERIAL_TEST_INPUT
+  if (injected.pressedEdge && injected.index == buttonIndex) return true;
+#endif
   return InputWake::capturing() ? buttonFrame.pressed & (1u << buttonIndex) : inputMgr.wasPressed(buttonIndex);
 }
 
 bool HalGPIO::wasAnyPressed() const {
+#if CROSSINK_SERIAL_TEST_INPUT
+  if (injected.pressedEdge) return true;
+#endif
   return InputWake::capturing() ? buttonFrame.pressed != 0 : inputMgr.wasAnyPressed();
 }
 
 bool HalGPIO::wasReleased(uint8_t buttonIndex) const {
+#if CROSSINK_SERIAL_TEST_INPUT
+  if (injected.releasedEdge && injected.index == buttonIndex) return true;
+#endif
   return InputWake::capturing() ? buttonFrame.released & (1u << buttonIndex) : inputMgr.wasReleased(buttonIndex);
 }
 
 bool HalGPIO::wasAnyReleased() const {
+#if CROSSINK_SERIAL_TEST_INPUT
+  if (injected.releasedEdge) return true;
+#endif
   return InputWake::capturing() ? buttonFrame.released != 0 : inputMgr.wasAnyReleased();
 }
 
 unsigned long HalGPIO::getHeldTime() const {
+#if CROSSINK_SERIAL_TEST_INPUT
+  if (injected.active || injected.releasedEdge) return injectedHeldMs();
+#endif
   return InputWake::capturing() ? buttonFrame.heldMs : inputMgr.getHeldTime();
 }
 
 unsigned long HalGPIO::getPowerButtonHeldTime() const {
+#if CROSSINK_SERIAL_TEST_INPUT
+  if ((injected.active || injected.releasedEdge) && injected.index == BTN_POWER) return injectedHeldMs();
+#endif
   return InputWake::capturing() ? buttonFrame.powerHeldMs : inputMgr.getPowerButtonHeldTime();
 }
+
+#if CROSSINK_SERIAL_TEST_INPUT
+void HalGPIO::injectButton(const uint8_t buttonIndex, const uint16_t holdMs) {
+  if (buttonIndex > BTN_POWER) return;
+  injected.index = buttonIndex;
+  injected.holdMs = holdMs;
+  injected.pending = true;
+}
+
+// One press edge on the first update() after the command, held for holdMs,
+// then one release edge: the same sequence a physical press produces.
+void HalGPIO::updateInjectedButton() {
+  injected.pressedEdge = false;
+  injected.releasedEdge = false;
+  const uint32_t now = millis();
+  if (injected.pending) {
+    injected.pending = false;
+    injected.active = true;
+    injected.pressedEdge = true;
+    injected.startMs = now;
+  } else if (injected.active && now - injected.startMs >= injected.holdMs) {
+    injected.active = false;
+    injected.releasedEdge = true;
+  }
+}
+
+unsigned long HalGPIO::injectedHeldMs() const {
+  const unsigned long held = millis() - injected.startMs;
+  return injected.releasedEdge && held > injected.holdMs ? injected.holdMs : held;
+}
+#endif
 
 #if CROSSINK_APP_CAP_TOUCH
 bool HalGPIO::hasTouch() const { return inputMgr.hasTouch(); }
