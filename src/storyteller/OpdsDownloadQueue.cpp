@@ -52,6 +52,20 @@ bool appendLine(const char* path, const std::string& a, const std::string& b, co
 
 uint32_t urlKey(const char* url) { return OpdsDownloadQueue::keyFor(url); }
 
+BaseType_t createWorker(void (*entry)(void*), void* context, TaskHandle_t* handle) {
+#ifdef SIMULATOR
+  // Test hook: the first N starts fail as when the heap has no free block
+  // big enough for the task stack (seen as "Queued" forever on the C3).
+  static int simFailures =
+      std::getenv("CROSSINK_SIM_DLQ_START_FAILURES") ? std::atoi(std::getenv("CROSSINK_SIM_DLQ_START_FAILURES")) : 0;
+  if (simFailures > 0) {
+    --simFailures;
+    return pdFALSE;  // pdFAIL on ESP-IDF
+  }
+#endif
+  return xTaskCreate(entry, "DownloadQueue", TASK_STACK_BYTES, context, 1, handle);
+}
+
 bool isEpubArchive(const std::string& path) {
   ZipFile zip(path);
   size_t size = 0;
@@ -270,20 +284,8 @@ bool OpdsDownloadQueue::start(const OpdsServer& server) {
   running_.store(true);
   bytesDone_.store(0);
   bytesTotal_.store(0);
-  bool created = true;
-#ifdef SIMULATOR
-  // Test hook: the first N starts fail as when the heap has no free block
-  // big enough for the task stack (seen as "Queued" forever on the C3).
-  static int simFailures =
-      std::getenv("CROSSINK_SIM_DLQ_START_FAILURES") ? std::atoi(std::getenv("CROSSINK_SIM_DLQ_START_FAILURES")) : 0;
-  if (simFailures > 0) {
-    --simFailures;
-    created = false;
-  }
-#endif
   // The stack is heap-allocated only for the run, so readers pay nothing.
-  if (!created ||
-      xTaskCreate(&OpdsDownloadQueue::taskEntry, "DownloadQueue", TASK_STACK_BYTES, this, 1, &task_) != pdPASS) {
+  if (createWorker(&OpdsDownloadQueue::taskEntry, this, &task_) != pdPASS) {
     LOG_ERR(TAG, "Cannot start the download task (free=%u, largest block=%u, need %u)",
             static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()),
             static_cast<unsigned>(TASK_STACK_BYTES));
