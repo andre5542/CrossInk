@@ -303,9 +303,9 @@ void AssetDownloadActivity::fetch() {
   if (!valid) {
     char detail[64];
     std::snprintf(detail, sizeof(detail), incompatible ? "catalog invalid" : "cat %c h%d o%x t%x w%d m%u/%uK",
-                  lastCatalogWolf_ ? 'w' : 'e', lastCatalogDiag_.status, lastCatalogDiag_.openError, lastCatalogDiag_.tlsError,
-                  static_cast<int>(WiFi.status()), static_cast<unsigned>(ESP.getFreeHeap() / 1024),
-                  static_cast<unsigned>(ESP.getMaxAllocHeap() / 1024));
+                  lastCatalogWolf_ ? 'w' : 'e', lastCatalogDiag_.status, lastCatalogDiag_.openError,
+                  lastCatalogDiag_.tlsError, static_cast<int>(WiFi.status()),
+                  static_cast<unsigned>(ESP.getFreeHeap() / 1024), static_cast<unsigned>(ESP.getMaxAllocHeap() / 1024));
     showError(incompatible ? StrId::STR_ASSET_CATALOG_INVALID : StrId::STR_DOWNLOAD_FAILED, Pending::Fetch, detail);
     return;
   }
