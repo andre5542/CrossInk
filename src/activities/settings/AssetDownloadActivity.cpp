@@ -174,7 +174,8 @@ void AssetDownloadActivity::showError(StrId error, Pending next, const char* det
   RenderLock lock(*this);
   // The reason goes on screen so a failure on the device can be told apart without a serial log.
   if (detail && *detail) {
-    std::snprintf(errorText_, sizeof(errorText_), "%s (%s)", I18N.get(error), detail);
+    // The error is the note's heading (below); the detail is its body.
+    std::snprintf(errorText_, sizeof(errorText_), "%s", detail);
   } else {
     errorText_[0] = '\0';
   }
@@ -189,10 +190,10 @@ void AssetDownloadActivity::showError(StrId error, Pending next, const char* det
   popup_.show(
       next == Pending::Restart ? error : title(), options, decision ? 2 : 1, 0,
       [this, next, decision, cancelledNext](int index) { pending_ = decision && index == 0 ? cancelledNext : next; },
-      next == Pending::Restart
-          ? OptionPopup::Note(tr(STR_ASSET_USE), tr(STR_HYPHENATION_APPLY_HINT))
-          : OptionPopup::Note(error == StrId::STR_ASSET_CURRENT ? tr(STR_INSTALLED) : tr(STR_DOWNLOAD),
-                              errorText_[0] ? errorText_ : I18N.get(error)));
+      next == Pending::Restart ? OptionPopup::Note(tr(STR_ASSET_USE), tr(STR_HYPHENATION_APPLY_HINT))
+      : errorText_[0]          ? OptionPopup::Note(I18N.get(error), errorText_)
+                      : OptionPopup::Note(error == StrId::STR_ASSET_CURRENT ? tr(STR_INSTALLED) : tr(STR_DOWNLOAD),
+                                          I18N.get(error)));
   popup_.setCancelCallback([this, next, decision, cancelledNext] { pending_ = decision ? cancelledNext : next; });
   requestUpdate();
 }
@@ -364,8 +365,19 @@ void AssetDownloadActivity::installSelected() {
 void AssetDownloadActivity::download() {
   step_ = 2;  // Companion indexes and files; payloadStarted() advances to the payload.
   showBusy(StrId::STR_DOWNLOADING);
-  const auto result =
+  auto result =
       AssetDownloadService::download(selection_, selection_.entry, endpoints_, overwriteApproved_, callbacks());
+  if (result == Result::Io && !cancelled_) {
+    // An SD error during a transfer is usually a moment's card or bus
+    // trouble (seen once on an X3, then the same language installed fine).
+    // Every staged file of the failed attempt is discarded by the next one,
+    // so try once more before asking the reader.
+    LOG_ERR("ASSET", "Download hit an SD error at %s; retrying once", AssetDownloadService::lastFailureStep());
+    delay(500);
+    step_ = 2;
+    showBusy(StrId::STR_DOWNLOADING);
+    result = AssetDownloadService::download(selection_, selection_.entry, endpoints_, overwriteApproved_, callbacks());
+  }
   busy_ = false;
   overwriteApproved_ = false;
   if (result == Result::Cancelled) {
@@ -379,8 +391,17 @@ void AssetDownloadActivity::download() {
   if (result != Result::Ok) {
     LOG_ERR("ASSET", "Download: %s", AssetDownloadService::resultName(result));
     char detail[64];
-    std::snprintf(detail, sizeof(detail), "%s m%u/%uK", AssetDownloadService::resultName(result),
-                  static_cast<unsigned>(ESP.getFreeHeap() / 1024), static_cast<unsigned>(ESP.getMaxAllocHeap() / 1024));
+    if (result == Result::Memory) {
+      // Free and largest-block heap, so a memory report is diagnosable.
+      std::snprintf(detail, sizeof(detail), "%s %u/%u KB", AssetDownloadService::resultName(result),
+                    static_cast<unsigned>(ESP.getFreeHeap() / 1024),
+                    static_cast<unsigned>(ESP.getMaxAllocHeap() / 1024));
+    } else {
+      // The step that failed, for example "SD error: payload/write".
+      const char* step = AssetDownloadService::lastFailureStep();
+      std::snprintf(detail, sizeof(detail), step && *step ? "%s: %s" : "%s", AssetDownloadService::resultName(result),
+                    step);
+    }
     showError(result == Result::Collision ? StrId::STR_LANGUAGE_DUPLICATE : StrId::STR_DOWNLOAD_FAILED,
               Pending::Install, detail);
     return;

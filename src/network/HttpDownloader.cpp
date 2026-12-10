@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <string>
 #include <utility>
@@ -80,6 +81,8 @@ freeink::SecureHttpClient* HttpDownloader::Session::acquire(const std::string& u
 }
 
 namespace {
+// The SD step behind the last FILE_ERROR; see HttpDownloader::lastFileErrorStep().
+const char* fileErrorStep = "";
 struct SessionGuard {
   HttpDownloader::Session* session;
   std::string* finalUrl = nullptr;
@@ -531,6 +534,7 @@ HttpDownloader::DownloadError runGetWolfSsl(const std::string& url, const std::s
     }
     if (http.callbackAborted()) {
       LOG_ERR("HTTP", "Write failed after %zu/%zu bytes", sink.downloaded, sink.total);
+      if (!*fileErrorStep) fileErrorStep = "write";
       return HttpDownloader::FILE_ERROR;
     }
     if (!http.responseComplete() || (sink.total && sink.downloaded != sink.total)) {
@@ -748,6 +752,7 @@ HttpDownloader::DownloadError runGetDefault(const std::string& url, const std::s
         LOG_ERR("HTTP", "Write failed after %zu/%zu bytes", sink.downloaded, sink.total);
         logNetworkState("Write failure");
         esp_http_client_cleanup(client);
+        if (!*fileErrorStep) fileErrorStep = "write";
         return HttpDownloader::FILE_ERROR;
       }
 
@@ -871,15 +876,24 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
   const size_t bufferSize = options.bufferSize > 0 ? options.bufferSize : DEFAULT_DOWNLOAD_BUFFER_SIZE;
   if (options.useServerFilename && !options.stageAsPart) {
     LOG_ERR("HTTP", "Server filenames require staged replacement");
+    fileErrorStep = "options";
     return FILE_ERROR;
   }
   std::string destination = destPath;
   if (options.resolvedPath) *options.resolvedPath = destination;
-  if (options.stageAsPart && !FilePublication::recover()) return FILE_ERROR;
+  fileErrorStep = "";
+  if (options.stageAsPart && !FilePublication::recover()) {
+    LOG_ERR("HTTP", "Interrupted transfer recovery failed");
+    fileErrorStep = "recover";
+    return FILE_ERROR;
+  }
   std::string writePath = destination;
   if (!options.useServerFilename && options.stageAsPart &&
-      !FilePublication::stagePath(destination, "http-download", writePath))
+      !FilePublication::stagePath(destination, "http-download", writePath)) {
+    LOG_ERR("HTTP", "Cannot prepare the staging folder for %s", destination.c_str());
+    fileErrorStep = "stage";
     return FILE_ERROR;
+  }
   bool outputPrepared = !options.useServerFilename;
   size_t resumeOffset = 0;
   if (outputPrepared && options.resumePartial && Storage.exists(writePath.c_str())) {
@@ -888,6 +902,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
       const size_t existingSize = existingFile.fileSize();
       if (!existingFile.close()) {
         LOG_ERR("HTTP", "Could not close partial file before resuming");
+        fileErrorStep = "partial";
         return FILE_ERROR;
       }
       resumeOffset = existingSize;
@@ -933,6 +948,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
       }
       if (options.resolvedPath) *options.resolvedPath = destination;
       if (!FilePublication::recover()) {
+        fileErrorStep = "recover";
         sink.destinationError = FILE_ERROR;
         return false;
       }
@@ -941,6 +957,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
         return false;
       }
       if (!FilePublication::stagePath(destination, "http-download", writePath)) {
+        fileErrorStep = "stage";
         sink.destinationError = FILE_ERROR;
         return false;
       }
@@ -948,6 +965,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
       // reconnects below keep the path, version validator and exact byte offset.
       if (Storage.exists(writePath.c_str()) && !Storage.remove(writePath.c_str())) {
         LOG_ERR("HTTP", "Could not restart partial download");
+        fileErrorStep = "partial";
         sink.destinationError = FILE_ERROR;
         return false;
       }
@@ -1009,12 +1027,14 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
       fileOpen = Storage.openFileForWrite("HTTP", writePath.c_str(), file);
       if (!fileOpen) {
         LOG_ERR("HTTP", "Failed to open file for writing");
+        fileErrorStep = "open";
         return false;
       }
     }
     fileOpen = file;
     if (!fileOpen) {
       LOG_ERR("HTTP", "Failed to open file for writing");
+      fileErrorStep = "open";
     }
     return fileOpen;
   };
@@ -1022,6 +1042,19 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
   sink.write = [&](const uint8_t* data, size_t len) {
     if (!openOutputFile()) return false;
     if (len == 0) return true;
+#ifdef SIMULATOR
+    // Test hook: the first N downloads fail their first SD write, as a card
+    // that stops answering for a moment (seen once on an X3).
+    static int simWriteFailures = std::getenv("CROSSINK_SIM_FAIL_DOWNLOAD_WRITES")
+                                      ? std::atoi(std::getenv("CROSSINK_SIM_FAIL_DOWNLOAD_WRITES"))
+                                      : 0;
+    if (simWriteFailures > 0 && sink.downloaded == sink.resumeOffset) {
+      --simWriteFailures;
+      fileErrorStep = "write";
+      LOG_ERR("HTTP", "Simulated SD write failure");
+      return false;
+    }
+#endif
     if (data && file.write(data, len) == len) {
       unsyncedBytes += len;
       if (unsyncedBytes < CHECKPOINT_BYTES) return true;
@@ -1030,6 +1063,9 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
         unsyncedBytes = 0;
         return true;
       }
+      fileErrorStep = "sync";
+    } else {
+      fileErrorStep = "write";
     }
     checkpointFailed = true;
     LOG_ERR("HTTP", "Failed to checkpoint downloaded bytes");
@@ -1059,6 +1095,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
         syncedBytes = sink.downloaded;
       } else {
         LOG_ERR("HTTP", "Failed to finish downloaded file");
+        fileErrorStep = "close";
         result = FILE_ERROR;
       }
     }
@@ -1081,6 +1118,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
       // Close before reopening: SdFat permits only one handle per path.
       if (Storage.exists(writePath.c_str()) && !Storage.remove(writePath.c_str())) {
         LOG_ERR("HTTP", "Failed to restart partial download");
+        fileErrorStep = "partial";
         result = FILE_ERROR;
         break;
       }
@@ -1104,7 +1142,11 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
   if (result != OK) {
     LOG_ERR("HTTP", "Transfer failed: error=%d downloaded=%zu expected=%zu preservePartial=%d resumePartial=%d",
             static_cast<int>(result), sink.downloaded, sink.total, options.preservePartial, options.resumePartial);
-    if (outputPrepared && (result == ABORTED || !options.preservePartial || checkpointFailed)) {
+    const bool keepPaused = result == ABORTED && options.keepPartialOnAbort && *options.keepPartialOnAbort &&
+                            !checkpointFailed && outputPrepared;
+    if (keepPaused) {
+      LOG_INF("HTTP", "Paused at byte %zu; the partial file is kept", sink.downloaded);
+    } else if (outputPrepared && (result == ABORTED || !options.preservePartial || checkpointFailed)) {
       if (!Storage.remove(writePath.c_str())) LOG_ERR("HTTP", "Could not remove uncheckpointed partial file");
     }
     return result;
@@ -1138,9 +1180,14 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
     return ABORTED;
   }
   if (options.stageAsPart &&
-      !FilePublication::publish(writePath.c_str(), destination.c_str(), true, options.requireBackupCleanup))
+      !FilePublication::publish(writePath.c_str(), destination.c_str(), true, options.requireBackupCleanup)) {
+    LOG_ERR("HTTP", "Could not move the download into place: %s", destination.c_str());
+    fileErrorStep = "publish";
     return FILE_ERROR;
+  }
 
   sessionGuard.success = true;
   return OK;
 }
+
+const char* HttpDownloader::lastFileErrorStep() { return fileErrorStep; }

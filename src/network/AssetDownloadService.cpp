@@ -49,8 +49,20 @@ struct Workspace {
   size_t discoverableSources = 0;
 };
 static_assert(sizeof(Workspace) <= 3072, "Asset operation scratch budget exceeded");
+// Phase of the download in progress; see lastFailureStep().
+const char* phase = "";
+char failureStep[40] = {};
 Result failure(Result result) {
-  LOG_ERR("ASSET", "%s", resultName(result));
+  LOG_ERR("ASSET", "%s (%s)", resultName(result), phase);
+  if (failureStep[0] == '\0') {
+    const char* fileStep = HttpDownloader::lastFileErrorStep();
+    const bool transfer = !std::strcmp(phase, "licenses") || !std::strcmp(phase, "payload");
+    if (result == Result::Io && transfer && fileStep && *fileStep) {
+      std::snprintf(failureStep, sizeof(failureStep), "%s/%s", phase, fileStep);
+    } else {
+      std::snprintf(failureStep, sizeof(failureStep), "%s", phase);
+    }
+  }
   return result;
 }
 bool cancelled(const Callbacks& callbacks) { return callbacks.cancelled && callbacks.cancelled(callbacks.context); }
@@ -444,6 +456,8 @@ Result download(const AssetCatalog::Metadata& catalog, const AssetCatalog::Entry
                 bool overwriteApproved, const Callbacks& callbacks) {
   if (transferring.test_and_set()) return failure(Result::Unavailable);
   TransferGuard guard;
+  failureStep[0] = '\0';
+  phase = "check";
   auto work = makeUniqueNoThrow<Workspace>();
   if (!work) return failure(Result::Memory);
   work->callbacks = callbacks;
@@ -455,7 +469,9 @@ Result download(const AssetCatalog::Metadata& catalog, const AssetCatalog::Entry
     return failure(Result::Unavailable);
   auto result = scan(catalog.kind, entry, work->source, *work);
   if (result != Result::Ok) return result;
+  phase = "recover";
   if (!FilePublication::recover()) return failure(Result::Io);
+  phase = "check";
   result = scan(catalog.kind, entry, work->source, *work);
   if (result != Result::Ok) return result;
   result = sourceCountCapacity(*work);
@@ -463,6 +479,7 @@ Result download(const AssetCatalog::Metadata& catalog, const AssetCatalog::Entry
   if (work->source.status == Status::Different && !overwriteApproved) return Result::OverwriteRequired;
   const char* directory =
       catalog.kind == AssetCatalog::Kind::Translation ? language_cache::DIRECTORY : HyphenationPackStore::DIRECTORY;
+  phase = "folder";
   if (!Storage.ensureDirectoryExists(directory)) return failure(Result::Io);
   // Only this bounded identity snapshot (<256 bytes) must survive licenses.
   // Release the ~3 KiB payload scratch and its parser before companion TLS.
@@ -470,8 +487,10 @@ Result download(const AssetCatalog::Metadata& catalog, const AssetCatalog::Entry
   static_assert(sizeof(Source) <= 256, "Asset identity snapshot exceeds stack budget");
   work.reset();
   LOG_DBG("ASSET", "Released %u-byte payload workspace for licenses", unsigned(sizeof(Workspace)));
+  phase = "licenses";
   result = AssetCompanionStore::prepare(catalog, entry, endpoints, callbacks);
   if (result != Result::Ok) return failure(result);
+  phase = "payload";
   // Recreate cold-operation scratch off the task stack only after companions
   // release their workspace. Keep the original identity for publication checks.
   work = makeUniqueNoThrow<Workspace>();
@@ -535,4 +554,5 @@ const char* resultName(Result result) {
   }
   return "unknown error";
 }
+const char* lastFailureStep() { return failureStep; }
 }  // namespace AssetDownloadService
