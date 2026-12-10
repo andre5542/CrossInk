@@ -1155,10 +1155,11 @@ inline std::vector<SettingInfo> buildSystemSettingsParentList(const std::vector<
 
 inline std::vector<SettingInfo> buildSystemAdvancedSettingsList(const std::vector<SettingInfo>& allSettings) {
   std::vector<SettingInfo> settings;
-  settings.reserve(2);
+  settings.reserve(3);
   addSettingByKey(settings, allSettings, "wifiTransmitPower");
 #if !FREEINK_DEVICE_PICCO
   addSettingByKey(settings, allSettings, "otaUpdatesEnabled");
+  addSettingByKey(settings, allSettings, "otaChannel");
 #endif
   return settings;
 }

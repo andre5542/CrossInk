@@ -67,6 +67,7 @@ class ReleaseJsonParser {
   char firmwareSha256[65];
   size_t firmwareSize;
   bool tagFound;
+  bool rootListSeen;
   bool firmwareFound;
 
   char currentAssetName[96];

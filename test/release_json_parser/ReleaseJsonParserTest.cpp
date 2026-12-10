@@ -957,6 +957,29 @@ void testChunkedRealisticEveryBoundary() {
   PASS();
 }
 
+void testReleaseListNewestFirst() {
+  printf("testReleaseListNewestFirst...\n");
+
+  // /releases?per_page=1 (Nightly channel): the release sits in a list. A
+  // second entry must not replace the first, which is the newest.
+  const char* json =
+      R"([{"tag_name":"v2.0.0.9","prerelease":true,"assets":[{"name":"firmware.bin","browser_download_url":"https://e/a","size":1}]},)"
+      R"({"tag_name":"v2.0.0.8","assets":[{"name":"firmware.bin","browser_download_url":"https://e/b","size":2}]}])";
+  for (size_t chunk : {1u, 7u, 1000u}) {
+    ReleaseJsonParser p;
+    size_t len = strlen(json);
+    for (size_t i = 0; i < len; i += chunk) p.feed(json + i, (len - i < chunk) ? len - i : chunk);
+    ASSERT_TRUE(p.foundTag());
+    ASSERT_TRUE(p.foundFirmware());
+    ASSERT_STREQ(p.getTagName(), "v2.0.0.9");
+    ASSERT_STREQ(p.getFirmwareUrl(), "https://e/a");
+    ASSERT_EQ(p.getFirmwareSize(), 1u);
+  }
+
+  printf("  passed\n");
+  PASS();
+}
+
 // ============================================================================
 
 int main() {
@@ -998,6 +1021,7 @@ int main() {
   testSizeZero();
   testMinimalValidJson();
   testChunkedRealisticEveryBoundary();
+  testReleaseListNewestFirst();
 
   printf("\n=== Results: %d passed, %d failed ===\n", testsPassed, testsFailed);
   return testsFailed > 0 ? 1 : 0;

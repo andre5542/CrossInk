@@ -9,7 +9,7 @@
 > - **Online updates from this fork's own [releases](../../releases/latest)**, not official CrossInk, so `Check for Updates` installs the newest Storyteller build. Still off by default: turn on `Settings > System > Advanced > Online Updates`, which adds `Check for Updates` to `Settings > System`.
 > - **Language packs from this fork**: `Download Languages` fetches packs built from this fork's own text.
 >
-> **Hardware testing: this fork has only been tested on an Xteink X3.** It builds for every device below, but the X4, X4 Pro, X4 Classic, Sticky, EEGO A4 and Picco have only been run in the simulator. Use them at your own risk. GitHub Actions builds `main` into a [release](../../releases/latest) (v<version>.<build>); with Settings > System > Advanced > Online Updates on, Check for Updates installs it over Wi-Fi.
+> **Hardware testing: this fork has only been tested on an Xteink X3.** It builds for every device below, but the X4, X4 Pro, X4 Classic, Sticky, EEGO A4 and Picco have only been run in the simulator. Use them at your own risk. GitHub Actions builds `main` into a [release](../../releases/latest) (v<version>.<build>); with Settings > System > Advanced > Online Updates on, Check for Updates installs it over Wi-Fi. Builds of `main` are published as untested Nightly pre-releases; the reader's `Update Channel` setting (Stable or Nightly) and the `Promote release` workflow decide who gets what: see [docs/release-channels.md](docs/release-channels.md).
 >
 > ---
 >

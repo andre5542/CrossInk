@@ -1,11 +1,18 @@
 name: Storyteller firmware
 
 # Builds the X3/X4 and X4 Classic firmware from main on every push and
-# publishes it as a full GitHub release tagged v<base>.<run number>, e.g.
-# v2.0.0.57. The device's OTA updater reads /releases/latest of this
-# repository (src/network/OtaUpdater.h), which skips pre-releases, and only
-# offers a release whose four-part version is higher than its own; it
-# downloads the firmware-<device>.bin asset and checks GitHub's sha256 digest.
+# publishes it as a GitHub release tagged v<base>.<run number>, e.g.
+# v2.0.0.57. Release channels (docs/release-channels.md):
+#   - A push to main publishes a NIGHTLY: a GitHub pre-release titled
+#     "Nightly <version>", untested. Readers set to Update Channel = Nightly
+#     are offered it; readers on Stable are not.
+#   - Stable is the release marked Latest. Run the "Promote release" workflow
+#     (or Run workflow here with "stable" ticked) to make a tested nightly
+#     the Latest. The device's OTA updater reads /releases/latest (Stable) or
+#     the newest release including pre-releases (Nightly)
+#     (src/network/OtaUpdater.h). It only offers a release whose four-part
+#     version is higher than its own, downloads the firmware-<device>.bin
+#     asset and checks GitHub's sha256 digest.
 # Older OTA releases are pruned so only the newest few stay. Needs only the
 # repository's own GITHUB_TOKEN, so it works on a fork (unlike release.yml /
 # release_candidate.yml, which publish to the upstream asset repositories
@@ -14,6 +21,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      stable:
+        description: Publish this build as the stable (Latest) release instead of a nightly pre-release
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -149,10 +161,17 @@ jobs:
         run: |
           set -euo pipefail
           tag="v${VERSION}"
+          if [ "${{ inputs.stable }}" = "true" ]; then
+            kind="--latest"; title="Storyteller ${VERSION} (${GITHUB_SHA::8})"
+            note="Stable: readers on either update channel are offered this version under Check for Updates."
+          else
+            kind="--prerelease"; title="Nightly ${VERSION} (${GITHUB_SHA::8})"
+            note="Nightly (untested pre-release): only readers with Update Channel set to Nightly are offered it. Run the Promote release workflow to make it the stable release."
+          fi
           gh release create "$tag" dist/*.zip dist/*.bin dist/SHA256SUMS \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
-            --title "Storyteller ${VERSION} (${GITHUB_SHA::8})" \
-            --notes "Firmware for ${GITHUB_REF_NAME} at ${GITHUB_SHA}. Readers with Settings > System > Advanced > Online Updates turned on are offered this version under Check for Updates. Simulator-tested; see docs/storyteller.md and CHANGELOG.md."
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" $kind \
+            --title "$title" \
+            --notes "Firmware for ${GITHUB_REF_NAME} at ${GITHUB_SHA}. Readers need Settings > System > Advanced > Online Updates turned on, then Check for Updates. $note See docs/release-channels.md and CHANGELOG.md."
 
       - name: Prune old releases
         shell: bash
@@ -162,10 +181,12 @@ jobs:
           set -euo pipefail
           # Older rolling pre-release from before OTA releases.
           gh release delete storyteller-latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+          # Never prune the current stable release, however old it is.
+          stable=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)
           # Newest first; only tags this workflow makes (v<a>.<b>.<c>.<run>).
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '.[] | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$")) | [.created_at, .tag_name] | @tsv' \
-            | sort -r | tail -n +$((KEEP_RELEASES + 1)) | cut -f2 \
+            | sort -r | tail -n +$((KEEP_RELEASES + 1)) | cut -f2 | { grep -vx "$stable" || true; } \
             | while read -r old; do
                 echo "Deleting $old"
                 gh release delete "$old" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag

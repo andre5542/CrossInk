@@ -1,0 +1,37 @@
+name: Promote release
+
+# Makes a tested nightly the stable release. A nightly is a pre-release
+# (see storyteller-firmware.yml); promoting it clears the pre-release flag and
+# marks it Latest, so /releases/latest, and therefore readers on the Stable
+# update channel, now serve it. Leave "tag" empty for the newest pre-release.
+# See docs/release-channels.md.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to promote (empty = newest pre-release)
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Promote
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TAG" ]; then
+            TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq '[.[] | select(.prerelease and (.draft | not))] | sort_by(.created_at) | last | .tag_name // empty')
+          fi
+          [ -n "$TAG" ] || { echo "::error::No pre-release to promote"; exit 1; }
+          title=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name --jq .name | sed 's/^Nightly /Storyteller /')
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest --title "$title"
+          echo "Promoted $TAG to stable"

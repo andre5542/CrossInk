@@ -616,6 +616,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Online (OTA) firmware updates. Off by default: this build is a Storyteller
   // fork, and upstream release checks would replace it with stock CrossInk.
   uint8_t otaUpdatesEnabled = 0;
+  // Which GitHub releases Check for Updates offers: Stable (the latest full
+  // release) or Nightly (the newest release, including untested pre-releases).
+  enum OtaChannel : uint8_t { OTA_CHANNEL_STABLE = 0, OTA_CHANNEL_NIGHTLY = 1, OTA_CHANNEL_COUNT };
+  uint8_t otaChannel = OTA_CHANNEL_STABLE;
   // E-ink refresh frequency (default 15 pages)
   uint8_t refreshFrequency = REFRESH_15;
   uint8_t hyphenationEnabled = 0;
