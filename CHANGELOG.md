@@ -32,6 +32,8 @@
 
 ### Fixed
 
+- The `Nightly` update channel offers the newest build again. It read only the first release in GitHub's list, and GitHub lists a promoted (Latest) release ahead of newer nightlies, so after v2.0.0.23 was promoted a reader on Nightly was never offered v2.0.0.24 or later. It now reads the first page of releases and picks the highest version that has firmware for the reader. A reader still on an affected version needs one update another way: `Settings > System > SD Card Firmware Update` with the release's `firmware-x3-x4.bin`, or `Stable` once the fix is promoted.
+
 - A Storyteller book that has only a read-aloud copy (no plain ebook) is no longer skipped by `Download all`, which counted it but never queued it, and picking it no longer says there is nothing to download. Its read-aloud EPUB downloads like any other book. Books that have only an audiobook still show that message.
 - A book's description in an OPDS or Storyteller catalog no longer shows raw HTML such as `<p>` or `&amp;`: tags are removed (a line break or paragraph becomes a space) and the common entities are decoded, even when the server labels the text as plain.
 - `Download all` stays on a Storyteller list when only one book is left to download, and when books in the list are already queued. It used to disappear as soon as a single book was queued, leaving you unable to queue the rest.

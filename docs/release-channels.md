@@ -13,7 +13,7 @@ a GitHub *pre-release* titled `Nightly <version>`, tagged `v<version>.<run>`
 | Channel | What `Check for Updates` offers |
 | --- | --- |
 | Stable (default) | The release marked Latest (`/releases/latest`). Pre-releases are ignored. |
-| Nightly (untested) | The newest release of any kind (`/releases?per_page=1`), including pre-releases. |
+| Nightly (untested) | The highest version among the newest releases of any kind (`/releases?per_page=10`), including pre-releases. GitHub does not list releases by version (a promoted Latest release comes first), so the reader compares versions itself. |
 
 Either way a build is only offered when its four-part version is higher than
 the installed one, and its sha256 is checked. Going back to Stable does not
