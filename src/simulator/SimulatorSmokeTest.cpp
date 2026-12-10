@@ -3578,7 +3578,8 @@ class SimulatorSmokeTest {
   }
 
   static bool enabled() {
-    return std::getenv("CROSSINK_SIMULATOR_SMOKE_TEST") != nullptr || std::getenv("CROSSINK_SIMULATOR_OPDS_LIVE") != nullptr;
+    return std::getenv("CROSSINK_SIMULATOR_SMOKE_TEST") != nullptr ||
+           std::getenv("CROSSINK_SIMULATOR_OPDS_LIVE") != nullptr;
   }
 
   static int pageTurnCount() {

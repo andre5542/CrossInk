@@ -300,7 +300,6 @@ struct OpdsCatalogSmokeTest {
     return true;
   }
 
-
   // Live probe: CROSSINK_SIMULATOR_OPDS_LIVE="<catalog url>[|<user>|<password>]" opens that
   // real catalog in the browser activity, logs what loaded (or the error), then
   // (with CROSSINK_SIMULATOR_OPDS_LIVE_DOWNLOAD) downloads the first book it
