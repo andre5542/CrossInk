@@ -4842,6 +4842,19 @@ class SimulatorSmokeTest {
     if (SETTINGS.otaUpdatesEnabled != 1) fail("Online Updates toggle did not turn on");
     editor.render(std::move(lock));
     captureStatusBarScreen("online-updates-advanced-on");
+    // Update Channel sits right under Online Updates: Stable by default, Nightly after one select.
+    if (SETTINGS.otaChannel != CrossPointSettings::OTA_CHANNEL_STABLE) fail("Update Channel must default to Stable");
+    press(mappedInputManager.menuButton(MappedInputManager::Button::Down));
+    editor.render(std::move(lock));
+    captureStatusBarScreen("update-channel-stable");
+    press(MappedInputManager::Button::Confirm);
+    if (SETTINGS.otaChannel != CrossPointSettings::OTA_CHANNEL_NIGHTLY) fail("Update Channel did not switch to Nightly");
+    editor.render(std::move(lock));
+    captureStatusBarScreen("update-channel-nightly");
+    if (!SETTINGS.saveToFile()) fail("Cannot save Update Channel");
+    SETTINGS.otaChannel = CrossPointSettings::OTA_CHANNEL_STABLE;
+    if (!SETTINGS.loadFromFile() || SETTINGS.otaChannel != CrossPointSettings::OTA_CHANNEL_NIGHTLY)
+      fail("Update Channel did not persist");
     mappedInputManager.simulatorInjectPress(MappedInputManager::Button::Back);
     editor.loop();
     mappedInputManager.simulatorClearInputFrame();
