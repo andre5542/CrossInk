@@ -106,16 +106,21 @@ struct OpdsBookBrowserActivity {
   bool linkedAccount() const { return false; }
   struct { const void* get() const { return nullptr; } } authHeaders;
   std::string autoEnterTitle, autoEnterHref;
-  std::bitset<MAX_OPDS_FEED_ENTRIES + 3> downloaded, queued;
+  std::bitset<MAX_OPDS_FEED_ENTRIES + 4> downloaded, queued;
   void markDownloadedEntries() {}
   void addDownloadAllRow() {}
+  void addGoToPageRow() {}
+  enum class PageJump { None, Skip, PageParam };
+  PageJump pageJump = PageJump::None;
+  size_t pageFirstItem = 0, pageItems = 0, fullPageItems = 0;
+  int32_t feedTotal = -1;
   static constexpr char SKIP_MARK[] = "#crossink-skip=";
   static std::string withSkipMark(const std::string& url, size_t skip);
   void buildStorytellerMenu() {}
   static size_t takeSkipMark(std::string&) { return 0; }
   CatalogDouble catalogClient;
   enum class BrowserState { ERROR, BROWSING };
-  static constexpr size_t OPDS_BROWSER_ENTRY_CAPACITY = MAX_OPDS_FEED_ENTRIES + 3;
+  static constexpr size_t OPDS_BROWSER_ENTRY_CAPACITY = MAX_OPDS_FEED_ENTRIES + 4;
   std::unique_ptr<OpdsEntry[]> entries;
   size_t entryCount = 0;
   bool uiReady = true, hasPrevPageRow = false, hasNextPageRow = false;
