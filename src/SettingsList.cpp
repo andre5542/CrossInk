@@ -307,6 +307,9 @@ void forEachBaseSetting(SettingVisitor visitor, void* context) {
                                                   std::end(WifiTransmitPower::TRANSMIT_POWER_LEVELS))));
   add(SettingInfo::Toggle(StrId::STR_ONLINE_UPDATES, &CrossPointSettings::otaUpdatesEnabled, "otaUpdatesEnabled",
                           StrId::STR_CAT_SYSTEM));
+  add(SettingInfo::Enum(StrId::STR_UPDATE_CHANNEL, &CrossPointSettings::otaChannel,
+                        {StrId::STR_UPDATE_CHANNEL_STABLE, StrId::STR_UPDATE_CHANNEL_NIGHTLY}, "otaChannel",
+                        StrId::STR_CAT_SYSTEM));
   add(SettingInfo::String(StrId::STR_DEVICE_NAME, SETTINGS.deviceName, sizeof(SETTINGS.deviceName), "deviceName",
                           StrId::STR_CAT_SYSTEM));
   add(SettingInfo::Value(

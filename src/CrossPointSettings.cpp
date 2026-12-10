@@ -561,6 +561,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc, bool importingCrossPoint
   wifiTransmitPower = 0;
   // Online updates stay off unless the file explicitly opted in.
   otaUpdatesEnabled = 0;
+  otaChannel = OTA_CHANNEL_STABLE;
   bool needsResave = false;
   auto clamp = [](const uint8_t value, const uint8_t maxValue, const uint8_t fallback) {
     return value < maxValue ? value : fallback;

@@ -40,6 +40,7 @@ void ReleaseJsonParser::reset() {
   firmwareSha256[0] = '\0';
   firmwareSize = 0;
   tagFound = false;
+  rootListSeen = false;
   firmwareFound = false;
   currentAssetName[0] = '\0';
   currentAssetUrl[0] = '\0';
@@ -114,7 +115,7 @@ void ReleaseJsonParser::sOnString(void* ctx, const char* value, size_t len) {
   switch (self->lastKey) {
     case LastKey::TAG_NAME:
       if (self->position == Position::TOP_LEVEL && self->depth == 1) {
-        safeCopy(self->tagName, sizeof(self->tagName), value, len);
+        if (!self->tagFound) safeCopy(self->tagName, sizeof(self->tagName), value, len);
         self->tagFound = true;
       }
       break;
@@ -206,6 +207,9 @@ void ReleaseJsonParser::sOnArrayStart(void* ctx) {
     case Position::TOP_LEVEL:
       if (self->lastKey == LastKey::ASSETS && self->depth == 1) {
         self->position = Position::IN_ASSETS_ARRAY;
+      } else if (self->depth == 0 && !self->rootListSeen) {
+        // /releases?per_page=1 wraps the release object in a one-element list.
+        self->rootListSeen = true;
       } else {
         self->depth++;
       }
