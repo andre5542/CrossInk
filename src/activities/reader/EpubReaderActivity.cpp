@@ -5164,6 +5164,9 @@ bool EpubReaderActivity::handleAutoSyncCountdown() {
     }
     return true;
   }
+  // The countdown note is still on the panel; repaint the page so it is gone
+  // before the "Syncing progress" popup goes up.
+  (void)requestUpdateAndWait();
   if (!startSyncHandoff(static_cast<uint8_t>(mode)) && mode == KOReaderSyncActivity::AutoSyncMode::CLOSE) onGoHome();
   return true;
 }
