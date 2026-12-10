@@ -516,7 +516,10 @@ void OpdsBookBrowserActivity::provideRow(void* user, const uint16_t index, fui::
   if (entry.type == OpdsEntryType::BOOK && self.queued.test(index)) item.value = tr(STR_QUEUED);
   if (entry.type == OpdsEntryType::NAVIGATION) {
     item.value = ">";
-    if (entry.count >= 0) {
+    // Storyteller counts every book in a folder, audiobook-only ones too,
+    // which the reader cannot open and does not list: the number would not
+    // match the books inside.
+    if (entry.count >= 0 && !self.storytellerLibrary) {
       auto& label = self.countLabels[index];
       snprintf(label.data(), label.size(), "(%ld) >", static_cast<long>(entry.count));
       item.value = label.data();
@@ -748,13 +751,15 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
   }
 
   clearEntries();
-  const std::string url = UrlUtils::buildUrl(server.url, path);
+  std::string url = UrlUtils::buildUrl(server.url, path);
+  const size_t skip = takeSkipMark(url);
   // Keep the normalized server URL alive for the synchronous fetch so
   // HttpDownloader can scope Basic auth even for legacy scheme-less entries.
   const std::string authorizationOrigin = UrlUtils::ensureProtocol(server.url);
   LOG_DBG("OPDS", "Fetching: %s", UrlUtils::forLog(url).c_str());
   OpdsFeedParser parser(entries.get(), MAX_OPDS_FEED_ENTRIES);
   if (storytellerLibrary) parser.setMergeCopies(preferStorytellerEbook);
+  parser.setSkipEntries(skip);
   parser.setPreferredLanguage(I18n::getInstance().getCode());
   HttpRequestDiagnostics diagnostics;
   HttpDownloader::Session requestSession;
@@ -768,11 +773,18 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
     downloadOptions.session = &requestSession;
     downloadOptions.finalUrl = &finalFeedUrl;
     OpdsDownloadQueue::NetworkGuard guard;
+    // Stop once the page is full: the rest is fetched again, page by page.
     result = catalogClient.get(
-        url, [&parser](const uint8_t* data, const size_t len) { return parser.write(data, len) == len; },
+        url,
+        [&parser](const uint8_t* data, const size_t len) { return parser.write(data, len) == len && !parser.full(); },
         server.username, server.password, std::move(downloadOptions), &diagnostics);
   }
   parser.flush();  // Finalize before publishing or discarding the bounded entry array.
+  if (result != HttpDownloader::OK && parser && parser.full()) {
+    LOG_INF("OPDS", "Page full after %zu entries; stopped reading the feed", parser.getEntryCount());
+    result = HttpDownloader::OK;
+    diagnostics.callbackRejected = false;
+  }
 
   // A parser rejection is the cause of a callback-aborted download, rather
   // than a server/connectivity error. Do not hide it behind the HTTP result.
@@ -861,9 +873,13 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
     }
   }
   requestSession.reset();
-  const auto& nextUrl = parser.getNextPageUrl();
-  const auto& prevUrl = parser.getPrevPageUrl();
+  std::string nextUrl = parser.getNextPageUrl();
+  std::string prevUrl = parser.getPrevPageUrl();
   entryCount = parser.getEntryCount();
+  // A feed longer than one page of entries, from a server that sent it all
+  // at once (or a server page larger than ours): page through it here.
+  if (skip > 0) prevUrl = withSkipMark(url, skip > MAX_OPDS_FEED_ENTRIES ? skip - MAX_OPDS_FEED_ENTRIES : 0);
+  if (parser.full()) nextUrl = withSkipMark(url, skip + entryCount);
   for (size_t i = 0; i < entryCount; ++i) {
     if (entries[i].type == OpdsEntryType::NAVIGATION) replaceFolderEmoji(entries[i].title);
   }
@@ -1007,6 +1023,21 @@ void OpdsBookBrowserActivity::navigateToEntry(const OpdsEntry& entry, const bool
 
   showLoadingBeforeFetch();
   fetchFeed(currentPath);
+}
+
+size_t OpdsBookBrowserActivity::takeSkipMark(std::string& url) {
+  const size_t at = url.find(SKIP_MARK);
+  if (at == std::string::npos) return 0;
+  const size_t skip = std::strtoul(url.c_str() + at + sizeof(SKIP_MARK) - 1, nullptr, 10);
+  url.erase(at);
+  return skip;
+}
+
+std::string OpdsBookBrowserActivity::withSkipMark(const std::string& url, const size_t skip) {
+  if (skip == 0) return url;
+  char mark[40];
+  snprintf(mark, sizeof(mark), "%s%zu", SKIP_MARK, skip);
+  return url + mark;
 }
 
 void OpdsBookBrowserActivity::pushHistory() { navigationHistory.push_back({currentPath, selectorIndex, topIndex}); }

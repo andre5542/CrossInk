@@ -181,6 +181,9 @@ class OpdsParser final : public Print {
   OpdsBookView getBooks() const { return OpdsBookView(entries, entryCount); }
   bool wasTruncated() const { return truncated; }
   void setMergeCopies(OpdsCopyPreference prefer) { mergeCopies = prefer; }
+  // Drop the feed's first N entries (copies merged as above), so a server
+  // that sends a whole long list on one page can be shown a page at a time.
+  void setSkipEntries(size_t count) { skipEntries = count; }
 
   /**
    * Clear all parsed entries.
@@ -227,4 +230,7 @@ class OpdsParser final : public Print {
   OpdsParserError errorReason = OpdsParserError::NONE;
   bool truncated = false;
   OpdsCopyPreference mergeCopies = nullptr;
+  size_t skipEntries = 0;
+  size_t skippedEntries = 0;
+  std::string lastSkippedId;  // a later copy of a skipped book is skipped too
 };

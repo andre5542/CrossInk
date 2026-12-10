@@ -76,6 +76,11 @@ class OpdsBookBrowserActivity final : public Activity {
   // 832 bytes owned by this activity; reused each render rather than allocated on the task stack.
   std::array<std::array<char, 16>, OPDS_BROWSER_ENTRY_CAPACITY> countLabels{};
   size_t entryCount = 0;
+  // A URL fragment (never sent to the server) on page rows of a feed that
+  // overflowed the entry buffer: how many of its entries to skip.
+  static constexpr char SKIP_MARK[] = "#crossink-skip=";
+  static size_t takeSkipMark(std::string& url);
+  static std::string withSkipMark(const std::string& url, size_t skip);
   bool hasPrevPageRow = false;
   bool hasNextPageRow = false;
   // Each parent feed with the row that was selected in it, so Back returns
