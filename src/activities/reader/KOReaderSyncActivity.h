@@ -200,6 +200,8 @@ class KOReaderSyncActivity final : public Activity {
 
   // Timed return for successful smart-sync terminal states.
   unsigned long autoReturnAt = 0;
+  // A quiet sync already told the user it worked, so the reader skips its own note.
+  bool quietResultShown = false;
   static constexpr unsigned long AUTO_RETURN_DELAY_MS = 1200;
 
   // Tracks whether this session activated WiFi. Set in onEnter past the credentials

@@ -1095,7 +1095,7 @@ void KOReaderSyncActivity::onExit() {
     } else {
       // A quiet sync had no result screen: the reader says it worked. (A
       // failure drew its own screen, so it is not quiet.)
-      silentRestartToReader(true, quiet && progressSucceeded);
+      silentRestartToReader(true, quiet && progressSucceeded && !quietResultShown);
     }
   }
 }
@@ -1312,7 +1312,16 @@ void KOReaderSyncActivity::loop() {
     // An automatic sync never waits on its result or failure screen, and a
     // quiet success has no screen to leave up.
     if (quietOnPanel()) {
-      returnToSource();
+      // Say it worked, then go on: a small popup over the page for a moment.
+      if (!quietResultShown) {
+        {
+          RenderLock lock(*this);
+          GUI.drawPopup(renderer, tr(STR_PROGRESS_SYNCED));
+        }
+        quietResultShown = true;
+        markAutoReturn();
+      }
+      if (millis() >= autoReturnAt) returnToSource();
       return;
     }
     if (isAutomatic(autoMode) && autoReturnAt == 0) markAutoReturn();
