@@ -1,17 +1,9 @@
-#ifdef SIMULATOR
 #include "OtaUpdater.h"
 
-bool OtaUpdater::isUpdateNewer() const { return false; }
-const std::string& OtaUpdater::getLatestVersion() const { return latestVersion; }
-OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() { return NO_UPDATE; }
-OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback, void*, std::atomic<bool>*) { return NO_UPDATE; }
-#else
-#include <Arduino.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <ReleaseJsonParser.h>
-#include <strings.h>
 
 #include <algorithm>
 #include <cstring>
@@ -19,17 +11,31 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback, void*, s
 
 #include "AppVersion.h"
 #include "CrossPointSettings.h"
-#include "FirmwareFlasher.h"
-#include "OtaUpdater.h"
-#include "esp_http_client.h"
-#include "esp_ota_ops.h"
-#include "mbedtls/sha256.h"
 #include "network/HttpDownloader.h"
-#include "network/WifiPowerSaveGuard.h"
 
+#ifdef SIMULATOR
+#include <openssl/evp.h>
+
+#include <cstdlib>
+#else
+#include "mbedtls/sha256.h"
+#endif
+
+// Release selection (feed URL, asset name, version order) is shared with the
+// simulator so its update check behaves exactly like the device's. Only the
+// transport for the manifest and the flash step differ.
 namespace {
 constexpr char latestReleaseUrl[] = CROSSINK_OTA_RELEASE_URL;
 constexpr char nightlyReleaseUrl[] = CROSSINK_OTA_NIGHTLY_RELEASE_URL;
+
+const char* releaseFeedUrl() {
+  const bool nightly = SETTINGS.otaChannel == CrossPointSettings::OTA_CHANNEL_NIGHTLY;
+#ifdef SIMULATOR
+  // Lets the simulator test point the check at local fixtures.
+  if (const char* url = getenv(nightly ? "CROSSINK_SIM_OTA_NIGHTLY_URL" : "CROSSINK_SIM_OTA_STABLE_URL")) return url;
+#endif
+  return nightly ? nightlyReleaseUrl : latestReleaseUrl;
+}
 
 #ifdef CROSSINK_FIRMWARE_DEVICE_TYPE
 constexpr char firmwareAssetStem[] = "firmware-" CROSSINK_FIRMWARE_DEVICE_TYPE;
@@ -164,17 +170,6 @@ bool isMatchingFirmwareAssetName(const char* assetName) {
   return endsWith(assetName, binSuffix);
 }
 
-/*
- * When esp_crt_bundle.h included, it is pointing wrong header file
- * which is something under WifiClientSecure because of our framework based on arduno platform.
- * To manage this obstacle, don't include anything, just extern and it will point correct one.
- */
-extern "C" {
-extern esp_err_t esp_crt_bundle_attach(void* conf);
-}
-
-size_t totalBytesReceived = 0;
-
 struct OtaInstallContext {
   size_t* processedSize = nullptr;
   size_t totalSize = 0;
@@ -184,32 +179,32 @@ struct OtaInstallContext {
   void* progressCtx = nullptr;
 };
 
-esp_err_t release_manifest_event_handler(esp_http_client_event_t* event) {
-  if (event->event_id != HTTP_EVENT_ON_DATA) return ESP_OK;
-  if (event->data_len <= 0) return ESP_OK;
+// SHA-256 over the staged file: mbedTLS on the device, OpenSSL in the simulator.
+class Sha256 {
+ public:
+#ifdef SIMULATOR
+  Sha256() : ctx(EVP_MD_CTX_new()) { EVP_DigestInit_ex(ctx, EVP_sha256(), nullptr); }
+  ~Sha256() { EVP_MD_CTX_free(ctx); }
+  void update(const uint8_t* data, size_t len) { EVP_DigestUpdate(ctx, data, len); }
+  void finish(uint8_t digest[32]) { EVP_DigestFinal_ex(ctx, digest, nullptr); }
 
-  auto* parser = static_cast<ReleaseJsonParser*>(event->user_data);
-  if (parser == nullptr) {
-    LOG_ERR("OTA", "HTTP client parser missing");
-    return ESP_ERR_INVALID_ARG;
+ private:
+  EVP_MD_CTX* ctx;
+#else
+  Sha256() {
+    mbedtls_sha256_init(&ctx);
+    mbedtls_sha256_starts(&ctx, /*is224=*/0);
   }
+  ~Sha256() { mbedtls_sha256_free(&ctx); }
+  void update(const uint8_t* data, size_t len) { mbedtls_sha256_update(&ctx, data, len); }
+  void finish(uint8_t digest[32]) { mbedtls_sha256_finish(&ctx, digest); }
 
-  totalBytesReceived += static_cast<size_t>(event->data_len);
-  parser->feed(static_cast<const char*>(event->data), event->data_len);
-  return ESP_OK;
-}
-
-void notifyOtaProgress(OtaInstallContext* ctx, const bool force) {
-  if (ctx == nullptr || ctx->onProgress == nullptr || ctx->processedSize == nullptr || ctx->totalSize == 0) return;
-
-  const size_t processed = *ctx->processedSize;
-  const int pct = static_cast<int>(static_cast<uint64_t>(processed) * 100 / ctx->totalSize);
-  if (force || pct != ctx->lastReportedPct || processed - ctx->lastProgressBytes >= OTA_PROGRESS_UPDATE_BYTES) {
-    ctx->lastReportedPct = pct;
-    ctx->lastProgressBytes = processed;
-    ctx->onProgress(ctx->progressCtx);
-  }
-}
+ private:
+  mbedtls_sha256_context ctx;
+#endif
+  Sha256(const Sha256&) = delete;
+  Sha256& operator=(const Sha256&) = delete;
+};
 
 enum class StagedHashResult {
   OK,
@@ -241,30 +236,87 @@ StagedHashResult verifyStagedHash(HalFile& file, const char* expectedHex, size_t
     return StagedHashResult::OOM;
   }
 
-  mbedtls_sha256_context shaCtx;
-  mbedtls_sha256_init(&shaCtx);
-  mbedtls_sha256_starts(&shaCtx, /*is224=*/0);
+  Sha256 sha;
   size_t remaining = size;
   while (remaining > 0) {
     const size_t want = std::min(remaining, OTA_HASH_CHUNK);
     const int read = file.read(buffer.get(), want);
     if (read <= 0 || static_cast<size_t>(read) != want) {
       LOG_ERR("OTA", "Failed hashing staged firmware after %zu/%zu bytes", size - remaining, size);
-      mbedtls_sha256_free(&shaCtx);
       return StagedHashResult::READ_FAIL;
     }
-    mbedtls_sha256_update(&shaCtx, buffer.get(), want);
+    sha.update(buffer.get(), want);
     remaining -= want;
   }
 
   uint8_t digest[32];
-  mbedtls_sha256_finish(&shaCtx, digest);
-  mbedtls_sha256_free(&shaCtx);
+  sha.finish(digest);
   if (!file.seek(0)) {
     LOG_ERR("OTA", "Failed to rewind staged firmware after hashing");
     return StagedHashResult::READ_FAIL;
   }
   return sha256Matches(digest, expectedHex) ? StagedHashResult::OK : StagedHashResult::MISMATCH;
+}
+
+void notifyOtaProgress(OtaInstallContext* ctx, const bool force) {
+  if (ctx == nullptr || ctx->onProgress == nullptr || ctx->processedSize == nullptr || ctx->totalSize == 0) return;
+
+  const size_t processed = *ctx->processedSize;
+  const int pct = static_cast<int>(static_cast<uint64_t>(processed) * 100 / ctx->totalSize);
+  if (force || pct != ctx->lastReportedPct || processed - ctx->lastProgressBytes >= OTA_PROGRESS_UPDATE_BYTES) {
+    ctx->lastReportedPct = pct;
+    ctx->lastProgressBytes = processed;
+    ctx->onProgress(ctx->progressCtx);
+  }
+}
+}  // namespace
+
+bool OtaUpdater::isUpdateNewer() const {
+  if (!updateAvailable || latestVersion.empty() || latestVersion == AppVersion::version()) {
+    return false;
+  }
+
+  const int comparison = compareVersions(latestVersion.c_str(), AppVersion::version());
+  LOG_DBG("OTA", "Version comparison latest=%s current=%s result=%d", latestVersion.c_str(), AppVersion::version(),
+          comparison);
+  return comparison > 0;
+}
+
+const std::string& OtaUpdater::getLatestVersion() const { return latestVersion; }
+
+#ifndef SIMULATOR
+#include <Arduino.h>
+
+#include "FirmwareFlasher.h"
+#include "esp_http_client.h"
+#include "esp_ota_ops.h"
+#include "network/WifiPowerSaveGuard.h"
+
+namespace {
+/*
+ * When esp_crt_bundle.h included, it is pointing wrong header file
+ * which is something under WifiClientSecure because of our framework based on arduno platform.
+ * To manage this obstacle, don't include anything, just extern and it will point correct one.
+ */
+extern "C" {
+extern esp_err_t esp_crt_bundle_attach(void* conf);
+}
+
+size_t totalBytesReceived = 0;
+
+esp_err_t release_manifest_event_handler(esp_http_client_event_t* event) {
+  if (event->event_id != HTTP_EVENT_ON_DATA) return ESP_OK;
+  if (event->data_len <= 0) return ESP_OK;
+
+  auto* parser = static_cast<ReleaseJsonParser*>(event->user_data);
+  if (parser == nullptr) {
+    LOG_ERR("OTA", "HTTP client parser missing");
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  totalBytesReceived += static_cast<size_t>(event->data_len);
+  parser->feed(static_cast<const char*>(event->data), event->data_len);
+  return ESP_OK;
 }
 
 }  // namespace
@@ -281,10 +333,17 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
   totalSize = 0;
 
   esp_err_t esp_err;
-  ReleaseJsonParser releaseParser(isMatchingFirmwareAssetName);
+  // About 2 KB of fixed buffers (two 512-byte URLs among them): on the heap
+  // rather than the calling task's stack, and freed when the check returns.
+  auto parserHolder = makeUniqueNoThrow<ReleaseJsonParser>(isMatchingFirmwareAssetName, compareVersions);
+  if (!parserHolder) {
+    LOG_ERR("OTA", "OOM allocating release parser (%zu bytes)", sizeof(ReleaseJsonParser));
+    return OOM_ERROR;
+  }
+  ReleaseJsonParser& releaseParser = *parserHolder;
 
   esp_http_client_config_t client_config = {
-      .url = SETTINGS.otaChannel == CrossPointSettings::OTA_CHANNEL_NIGHTLY ? nightlyReleaseUrl : latestReleaseUrl,
+      .url = releaseFeedUrl(),
       .event_handler = release_manifest_event_handler,
       // 4096 holds the API response headers; the 32KB body streams through the
       // parser in chunks so RX needn't be larger. TX only carries our GET.
@@ -352,19 +411,6 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
   LOG_DBG("OTA", "Firmware URL: %s", otaUrl.c_str());
   return OK;
 }
-
-bool OtaUpdater::isUpdateNewer() const {
-  if (!updateAvailable || latestVersion.empty() || latestVersion == AppVersion::version()) {
-    return false;
-  }
-
-  const int comparison = compareVersions(latestVersion.c_str(), AppVersion::version());
-  LOG_DBG("OTA", "Version comparison latest=%s current=%s result=%d", latestVersion.c_str(), AppVersion::version(),
-          comparison);
-  return comparison > 0;
-}
-
-const std::string& OtaUpdater::getLatestVersion() const { return latestVersion; }
 
 OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgress, void* ctx,
                                                       std::atomic<bool>* cancelRequested) {
@@ -523,6 +569,129 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
 
   notifyOtaProgress(&installCtx, true);
   LOG_INF("OTA", "Update completed: %zu bytes", processedSize);
+  return OK;
+}
+#else
+// Simulator: the same feed, parser, asset match and version rule as the
+// device, and the same staged download (same transport, redirects and sha256
+// check). It stops before flashing: the host has no OTA partition, so a
+// verified image reports success without being written anywhere.
+OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
+  updateAvailable = false;
+  latestVersion.clear();
+  otaUrl.clear();
+  otaSha256.clear();
+  otaSize = 0;
+  processedSize = 0;
+  totalSize = 0;
+
+  auto parserHolder = makeUniqueNoThrow<ReleaseJsonParser>(isMatchingFirmwareAssetName, compareVersions);
+  if (!parserHolder) return OOM_ERROR;
+  ReleaseJsonParser& releaseParser = *parserHolder;
+  const char* url = releaseFeedUrl();
+  LOG_INF("OTA", "[SIM] Checking for update (current: %s) at %s", AppVersion::version(), url);
+  size_t received = 0;
+  const auto result = HttpDownloader::streamUrl(url, [&](const uint8_t* data, const size_t len) {
+    received += len;
+    releaseParser.feed(reinterpret_cast<const char*>(data), len);
+    return true;
+  });
+  if (result != HttpDownloader::OK) {
+    LOG_ERR("OTA", "[SIM] Release feed request failed: %d", static_cast<int>(result));
+    return HTTP_ERROR;
+  }
+  LOG_DBG("OTA", "Response received: %zu bytes total", received);
+  if (!releaseParser.foundTag()) {
+    LOG_ERR("OTA", "No tag_name in release JSON");
+    return JSON_PARSE_ERROR;
+  }
+  latestVersion = releaseParser.getTagName();
+  if (!releaseParser.foundFirmware()) {
+    LOG_ERR("OTA", "No matching %s asset found for release %s", firmwareAssetStem, latestVersion.c_str());
+    return NO_UPDATE;
+  }
+  otaUrl = releaseParser.getFirmwareUrl();
+  otaSha256 = releaseParser.getFirmwareSha256();
+  otaSize = releaseParser.getFirmwareSize();
+  totalSize = otaSize;
+  updateAvailable = true;
+  LOG_INF("OTA", "Found update: tag=%s size=%zu sha256=%s url=%s", latestVersion.c_str(), otaSize,
+          otaSha256.empty() ? "missing" : "present", otaUrl.c_str());
+  return OK;
+}
+
+OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgress, void* ctx,
+                                                      std::atomic<bool>* cancelRequested) {
+  const auto isCancellationRequested = [cancelRequested]() -> bool {
+    return cancelRequested != nullptr && cancelRequested->load(std::memory_order_relaxed);
+  };
+  if (!isUpdateNewer()) return UPDATE_OLDER_ERROR;
+  const bool hasManifestSha256 = isSha256Hex(otaSha256.c_str());
+  if (!otaSha256.empty() && !hasManifestSha256) return JSON_PARSE_ERROR;
+  if (isHttpUrl(otaUrl) && !hasManifestSha256) return JSON_PARSE_ERROR;
+
+  processedSize = 0;
+  size_t stagingWork = otaSize;
+  totalSize = stagingWork > 0 ? stagingWork * 2 : 0;
+  OtaInstallContext installCtx;
+  installCtx.processedSize = &processedSize;
+  installCtx.totalSize = totalSize;
+  installCtx.onProgress = onProgress;
+  installCtx.progressCtx = ctx;
+
+  if (!Storage.ensureDirectoryExists(OTA_STAGE_DIR)) return INTERNAL_UPDATE_ERROR;
+  Storage.remove(OTA_STAGE_PATH);
+  HttpDownloader::DownloadOptions downloadOptions;
+  downloadOptions.shouldCancel = isCancellationRequested;
+  if (hasManifestSha256) downloadOptions.transport = HttpDownloader::Transport::WOLFSSL;
+  LOG_INF("OTA", "Staging firmware download: url=%s", otaUrl.c_str());
+  const auto transferResult = HttpDownloader::downloadToFile(
+      otaUrl, OTA_STAGE_PATH,
+      [&](const size_t downloaded, const size_t total) {
+        if (stagingWork == 0 && total > 0) {
+          stagingWork = total;
+          totalSize = stagingWork * 2;
+          installCtx.totalSize = totalSize;
+        }
+        processedSize = downloaded;
+        notifyOtaProgress(&installCtx, false);
+      },
+      nullptr, "", "", std::move(downloadOptions));
+  if (transferResult != HttpDownloader::OK) {
+    if (transferResult == HttpDownloader::ABORTED || isCancellationRequested()) return CANCELLED_ERROR;
+    LOG_ERR("OTA", "Firmware download failed after %zu/%zu bytes", processedSize, totalSize);
+    return HTTP_ERROR;
+  }
+
+  HalFile stagedFile;
+  if (!Storage.openFileForRead("OTA", OTA_STAGE_PATH, stagedFile) || !stagedFile) return INTERNAL_UPDATE_ERROR;
+  size_t stagedSize = stagedFile.fileSize();
+  if (hasManifestSha256) {
+    const StagedHashResult hashResult = verifyStagedHash(stagedFile, otaSha256.c_str(), &stagedSize);
+    if (hashResult != StagedHashResult::OK) {
+      stagedFile.close();
+      Storage.remove(OTA_STAGE_PATH);
+      LOG_ERR("OTA", "Firmware sha256 %s", hashResult == StagedHashResult::MISMATCH ? "mismatch" : "read failed");
+      return hashResult == StagedHashResult::MISMATCH ? HASH_MISMATCH_ERROR : INTERNAL_UPDATE_ERROR;
+    }
+    LOG_INF("OTA", "Firmware sha256 verified");
+  }
+  uint8_t magic = 0;
+  const bool imageMagic = stagedFile.read(&magic, 1) == 1 && magic == 0xE9;  // ESP_IMAGE_HEADER_MAGIC
+  stagedFile.close();
+  Storage.remove(OTA_STAGE_PATH);
+  if (otaSize > 0 && stagedSize != otaSize) {
+    LOG_ERR("OTA", "Firmware size mismatch: got %zu, expected %zu", stagedSize, otaSize);
+    return INTERNAL_UPDATE_ERROR;
+  }
+  if (!imageMagic) {
+    LOG_ERR("OTA", "Staged firmware is not an ESP image");
+    return INTERNAL_UPDATE_ERROR;
+  }
+  processedSize = totalSize = stagingWork + stagedSize;
+  installCtx.totalSize = totalSize;
+  notifyOtaProgress(&installCtx, true);
+  LOG_INF("OTA", "[SIM] Update verified (%zu bytes); not flashed in the simulator", stagedSize);
   return OK;
 }
 #endif

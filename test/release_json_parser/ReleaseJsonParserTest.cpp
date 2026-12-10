@@ -1,5 +1,6 @@
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -957,24 +958,85 @@ void testChunkedRealisticEveryBoundary() {
   PASS();
 }
 
-void testReleaseListNewestFirst() {
-  printf("testReleaseListNewestFirst...\n");
+int compareTags(const char* a, const char* b) {
+  // Four numeric segments after an optional v, as the OTA updater compares.
+  auto parse = [](const char* v, long out[4]) {
+    if (*v == 'v') ++v;
+    for (int i = 0; i < 4; ++i) {
+      out[i] = strtol(v, const_cast<char**>(&v), 10);
+      if (*v != '.') break;
+      ++v;
+    }
+  };
+  long x[4] = {0, 0, 0, 0}, y[4] = {0, 0, 0, 0};
+  parse(a, x);
+  parse(b, y);
+  for (int i = 0; i < 4; ++i)
+    if (x[i] != y[i]) return x[i] > y[i] ? 1 : -1;
+  return 0;
+}
 
-  // /releases?per_page=1 (Nightly channel): the release sits in a list. A
-  // second entry must not replace the first, which is the newest.
+void feedInChunks(ReleaseJsonParser& p, const char* json, size_t chunk) {
+  const size_t len = strlen(json);
+  for (size_t i = 0; i < len; i += chunk) p.feed(json + i, (len - i < chunk) ? len - i : chunk);
+}
+
+void testReleaseListPicksHighestVersion() {
+  printf("testReleaseListPicksHighestVersion...\n");
+
+  // /releases?per_page=N (Nightly channel). GitHub lists a promoted (Latest)
+  // release ahead of newer pre-releases, as it did for v2.0.0.23 on
+  // 2026-12-10, so the newest release is not necessarily the first entry.
   const char* json =
-      R"([{"tag_name":"v2.0.0.9","prerelease":true,"assets":[{"name":"firmware.bin","browser_download_url":"https://e/a","size":1}]},)"
-      R"({"tag_name":"v2.0.0.8","assets":[{"name":"firmware.bin","browser_download_url":"https://e/b","size":2}]}])";
+      R"([{"tag_name":"v2.0.0.23","prerelease":false,"assets":[{"name":"firmware.bin","browser_download_url":"https://e/23","size":23}]},)"
+      R"({"tag_name":"v2.0.0.18","assets":[{"name":"firmware.bin","browser_download_url":"https://e/18","size":18}]},)"
+      R"({"tag_name":"v2.0.0.25","prerelease":true,"assets":[{"name":"firmware.bin","browser_download_url":"https://e/25","size":25,"digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]},)"
+      R"({"tag_name":"v2.0.0.24","prerelease":true,"assets":[{"name":"firmware.bin","browser_download_url":"https://e/24","size":24}]}])";
   for (size_t chunk : {1u, 7u, 1000u}) {
-    ReleaseJsonParser p;
-    size_t len = strlen(json);
-    for (size_t i = 0; i < len; i += chunk) p.feed(json + i, (len - i < chunk) ? len - i : chunk);
+    ReleaseJsonParser p(nullptr, compareTags);
+    feedInChunks(p, json, chunk);
     ASSERT_TRUE(p.foundTag());
     ASSERT_TRUE(p.foundFirmware());
-    ASSERT_STREQ(p.getTagName(), "v2.0.0.9");
-    ASSERT_STREQ(p.getFirmwareUrl(), "https://e/a");
-    ASSERT_EQ(p.getFirmwareSize(), 1u);
+    ASSERT_STREQ(p.getTagName(), "v2.0.0.25");
+    ASSERT_STREQ(p.getFirmwareUrl(), "https://e/25");
+    ASSERT_STREQ(p.getFirmwareSha256(), "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    ASSERT_EQ(p.getFirmwareSize(), 25u);
   }
+
+  printf("  passed\n");
+  PASS();
+}
+
+void testReleaseListSkipsNewestWithoutFirmware() {
+  printf("testReleaseListSkipsNewestWithoutFirmware...\n");
+
+  // A newer release that lacks this device's asset must not hide an older one
+  // that has it, and must not lend its sha256 or URL to it.
+  const char* json =
+      R"([{"tag_name":"v2.0.0.30","assets":[{"name":"firmware-other.bin","browser_download_url":"https://e/x","size":9,"digest":"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}]},)"
+      R"({"tag_name":"v2.0.0.29","assets":[{"name":"firmware.bin","browser_download_url":"https://e/29","size":29}]}])";
+  ReleaseJsonParser p(nullptr, compareTags);
+  feedInChunks(p, json, 5);
+  ASSERT_TRUE(p.foundFirmware());
+  ASSERT_STREQ(p.getTagName(), "v2.0.0.29");
+  ASSERT_STREQ(p.getFirmwareUrl(), "https://e/29");
+  ASSERT_STREQ(p.getFirmwareSha256(), "");
+  ASSERT_EQ(p.getFirmwareSize(), 29u);
+
+  printf("  passed\n");
+  PASS();
+}
+
+void testReleaseListWithoutComparatorKeepsFirst() {
+  printf("testReleaseListWithoutComparatorKeepsFirst...\n");
+
+  const char* json =
+      R"([{"tag_name":"v2.0.0.9","assets":[{"name":"firmware.bin","browser_download_url":"https://e/a","size":1}]},)"
+      R"({"tag_name":"v2.0.0.10","assets":[{"name":"firmware.bin","browser_download_url":"https://e/b","size":2}]}])";
+  ReleaseJsonParser p;
+  feedInChunks(p, json, 1000);
+  ASSERT_STREQ(p.getTagName(), "v2.0.0.9");
+  ASSERT_STREQ(p.getFirmwareUrl(), "https://e/a");
 
   printf("  passed\n");
   PASS();
@@ -1021,7 +1083,9 @@ int main() {
   testSizeZero();
   testMinimalValidJson();
   testChunkedRealisticEveryBoundary();
-  testReleaseListNewestFirst();
+  testReleaseListPicksHighestVersion();
+  testReleaseListSkipsNewestWithoutFirmware();
+  testReleaseListWithoutComparatorKeepsFirst();
 
   printf("\n=== Results: %d passed, %d failed ===\n", testsPassed, testsFailed);
   return testsFailed > 0 ? 1 : 0;

@@ -134,6 +134,7 @@
 #include "components/UITheme.h"
 #include "components/themes/dashboard/DashboardTheme.h"
 #include "components/themes/minimal/MinimalTheme.h"
+#include "network/OtaUpdater.h"
 #include "simulator/SimulatorHomeKeyInput.h"
 #include "sync/BookSyncFile.h"
 #include "sync/SyncIds.h"
@@ -3166,6 +3167,7 @@ class SimulatorSmokeTest {
     if (!enabled()) return;
 
     try {
+      if (std::getenv("CROSSINK_SIMULATOR_SMOKE_OTA")) runOtaUpdateFlow();
       if (std::getenv("CROSSINK_SIMULATOR_SMOKE_TOUCH_AVAILABILITY")) {
         tickTouchAvailability();
         return;
@@ -3184,6 +3186,45 @@ class SimulatorSmokeTest {
   }
 
  private:
+  // The device update flow on both channels, against the feeds named by
+  // CROSSINK_SIM_OTA_STABLE_URL / CROSSINK_SIM_OTA_NIGHTLY_URL (local fixtures
+  // from scripts/run_simulator_smoke_test.py --ota, or GitHub itself): check,
+  // pick the release, then download and verify the firmware as the device
+  // does before flashing.
+  [[noreturn]] static void runOtaUpdateFlow() {
+    const char* expectStable = std::getenv("CROSSINK_OTA_SMOKE_EXPECT_STABLE");
+    const char* expectNightly = std::getenv("CROSSINK_OTA_SMOKE_EXPECT_NIGHTLY");
+    const bool install = std::getenv("CROSSINK_OTA_SMOKE_INSTALL") != nullptr;
+    const uint8_t originalChannel = SETTINGS.otaChannel;
+    for (const uint8_t channel : {CrossPointSettings::OTA_CHANNEL_STABLE, CrossPointSettings::OTA_CHANNEL_NIGHTLY,
+                                  CrossPointSettings::OTA_CHANNEL_STABLE}) {
+      const bool nightly = channel == CrossPointSettings::OTA_CHANNEL_NIGHTLY;
+      const char* expected = nightly ? expectNightly : expectStable;
+      SETTINGS.otaChannel = channel;
+      OtaUpdater updater;
+      const auto checked = updater.checkForUpdate();
+      if (checked != OtaUpdater::OK) fail("OTA check on %s failed: %d", nightly ? "Nightly" : "Stable", checked);
+      LOG_INF("SMOKE", "OTA %s offers %s (current %s)", nightly ? "Nightly" : "Stable",
+              updater.getLatestVersion().c_str(), AppVersion::version());
+      if (expected && updater.getLatestVersion() != expected)
+        fail("OTA %s offered %s, expected %s", nightly ? "Nightly" : "Stable", updater.getLatestVersion().c_str(),
+             expected);
+      if (!updater.isUpdateNewer())
+        fail("OTA %s release is not newer than %s", nightly ? "Nightly" : "Stable", AppVersion::version());
+      if (!install) continue;
+      size_t progressCalls = 0;
+      const auto installed = updater.installUpdate([](void* ctx) { ++*static_cast<size_t*>(ctx); }, &progressCalls);
+      if (installed != OtaUpdater::OK) fail("OTA %s install failed: %d", nightly ? "Nightly" : "Stable", installed);
+      if (progressCalls == 0 || updater.getProcessedSize() != updater.getTotalSize())
+        fail("OTA %s progress did not reach the end", nightly ? "Nightly" : "Stable");
+      LOG_INF("SMOKE", "OTA %s downloaded and verified %s (%zu bytes)", nightly ? "Nightly" : "Stable",
+              updater.getLatestVersion().c_str(), updater.getOtaSize());
+    }
+    SETTINGS.otaChannel = originalChannel;
+    LOG_INF("SMOKE", "Simulator smoke test passed: OTA update flow on Stable and Nightly");
+    std::_Exit(0);
+  }
+
   void tickTouchAvailability() {
 #if CROSSINK_APP_CAP_TOUCH
     // Change the simulated hardware readiness without navigation or input.
