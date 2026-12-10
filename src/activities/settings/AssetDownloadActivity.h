@@ -63,6 +63,7 @@ class AssetDownloadActivity final : public Activity {
   void showError(StrId error, Pending next = Pending::Exit, const char* detail = nullptr);
   char errorText_[160] = {};
   int lastCatalogCode_ = 0;
+  bool lastCatalogWolf_ = false;
   HttpRequestDiagnostics lastCatalogDiag_;
   void leave();
   void confirmOverwrite();
