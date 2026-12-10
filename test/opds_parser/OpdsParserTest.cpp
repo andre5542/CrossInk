@@ -385,3 +385,37 @@ TEST(OpdsParserTest, SkipEntriesPagesThroughMergedCopies) {
   ASSERT_TRUE(parser.parse(kCopiesFeed, sizeof(kCopiesFeed) - 1));
   EXPECT_EQ(parser.getEntryCount(), 0u);
 }
+
+TEST(OpdsParserTest, TotalResultsFromOpenSearch) {
+  // Storyteller's paged feeds say how many books the whole list holds; the
+  // browser shows it as "51-100 of 1000".
+  constexpr char kPaged[] = R"(<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">
+  <title>All Books</title>
+  <opensearch:totalResults>
+    10000
+  </opensearch:totalResults>
+  <opensearch:itemsPerPage>50</opensearch:itemsPerPage>
+  <link href="/opds/v1/books?page=3" rel="next"/>
+  <link href="/opds/v1/books" rel="previous"/>
+  <entry>
+    <title>Book</title>
+    <id>urn:uuid:1</id>
+    <link href="/b/1?format=ebook" rel="http://opds-spec.org/acquisition" type="application/epub+zip"/>
+  </entry>
+</feed>)";
+  OpdsEntry entries[2];
+  OpdsParser parser(entries, 2);
+  ASSERT_TRUE(parser.parse(kPaged, sizeof(kPaged) - 1));
+  EXPECT_EQ(parser.getTotalResults(), 10000);
+  EXPECT_EQ(parser.getNextPageUrl(), "/opds/v1/books?page=3");
+  EXPECT_EQ(parser.getPrevPageUrl(), "/opds/v1/books");
+
+  // Absent, or not a number: unknown, and a later feed starts fresh.
+  constexpr char kBad[] = R"(<feed xmlns="http://www.w3.org/2005/Atom" xmlns:os="http://a9.com/-/spec/opensearch/1.1/">
+  <os:totalResults>lots</os:totalResults></feed>)";
+  ASSERT_TRUE(parser.parse(kBad, sizeof(kBad) - 1));
+  EXPECT_EQ(parser.getTotalResults(), -1);
+  ASSERT_TRUE(parser.parse(kMultiAuthorFeed, sizeof(kMultiAuthorFeed) - 1));
+  EXPECT_EQ(parser.getTotalResults(), -1);
+}

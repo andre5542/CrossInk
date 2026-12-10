@@ -33,6 +33,8 @@ class OpdsJsonParser final : public Print {
   const std::string& getFeedTitle() const { return feedTitle; }
   // Feed pagination (metadata numberOfItems/itemsPerPage/currentPage); 0 when
   // the feed does not report it.
+  // metadata.numberOfItems (all pages); -1 when the feed does not say.
+  int32_t totalItems() const { return feedNumberOfItems; }
   int currentPage() const { return feedCurrentPage > 0 ? feedCurrentPage : 0; }
   int pageCount() const {
     if (feedNumberOfItems <= 0 || feedItemsPerPage <= 0) return 0;

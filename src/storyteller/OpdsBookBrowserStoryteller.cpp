@@ -89,9 +89,9 @@ void formatQueueSize(const OpdsDownloadQueue& queue, char* out, const size_t cap
   const uint32_t done = queue.bytesDone();
   const uint32_t total = queue.bytesTotal();
   char doneText[12];
-  char totalText[12];
   formatMegabytes(done, doneText, sizeof(doneText));
   if (total > 0) {
+    char totalText[12];
     formatMegabytes(total, totalText, sizeof(totalText));
     snprintf(out, capacity, tr(STR_DOWNLOAD_SIZE_MB_FORMAT), doneText, totalText);
   } else if (done > 0) {
@@ -978,7 +978,21 @@ void OpdsBookBrowserActivity::pollQueue() {
 const char* OpdsBookBrowserActivity::headerText() {
   const char* name = !server.name.empty() ? server.name.c_str() : tr(STR_OPDS_BROWSER);
   const auto& queue = OpdsDownloadQueue::instance();
-  if (!storytellerLibrary || !queue.running()) return name;
+  if (!storytellerLibrary || !queue.running()) {
+    // A long list shows which part of it this page is: "51-100 of 1000".
+    if (state != BrowserState::BROWSING || (!hasPrevPageRow && !hasNextPageRow) || pageItems == 0) return name;
+    const auto first = static_cast<unsigned long>(pageFirstItem + 1);
+    const auto last = static_cast<unsigned long>(pageFirstItem + pageItems);
+    char range[32];
+    if (feedTotal >= 0 && static_cast<unsigned long>(feedTotal) >= last) {
+      snprintf(range, sizeof(range), tr(STR_OPDS_PAGE_RANGE_OF_FORMAT), first, last,
+               static_cast<unsigned long>(feedTotal));
+    } else {
+      snprintf(range, sizeof(range), tr(STR_OPDS_PAGE_RANGE_FORMAT), first, last);
+    }
+    snprintf(headerTitle.data(), headerTitle.size(), "%s  %s", name, range);
+    return headerTitle.data();
+  }
   const unsigned total = queue.total();
   const unsigned current = std::min<unsigned>(queue.done() + queue.failed() + 1, total);
   // The header has room for the position and size, not the server's name too.

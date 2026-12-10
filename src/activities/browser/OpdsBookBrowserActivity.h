@@ -72,8 +72,9 @@ class OpdsBookBrowserActivity final : public Activity {
   BrowserState state = BrowserState::LOADING;
   ScreenTransitionRefresh screenTransitionRefresh;
   std::unique_ptr<OpdsEntry[]> entries;
-  // A full page of entries plus the previous-page, Download all and next-page rows.
-  static constexpr size_t OPDS_BROWSER_ENTRY_CAPACITY = MAX_OPDS_FEED_ENTRIES + 3;
+  // A full page of entries plus the previous-page, Go to page, Download all
+  // and next-page rows.
+  static constexpr size_t OPDS_BROWSER_ENTRY_CAPACITY = MAX_OPDS_FEED_ENTRIES + 4;
   // 848 bytes owned by this activity; reused each render rather than allocated on the task stack.
   std::array<std::array<char, 16>, OPDS_BROWSER_ENTRY_CAPACITY> countLabels{};
   size_t entryCount = 0;
@@ -84,6 +85,32 @@ class OpdsBookBrowserActivity final : public Activity {
   static std::string withSkipMark(const std::string& url, size_t skip);
   bool hasPrevPageRow = false;
   bool hasNextPageRow = false;
+  // Where the shown page sits in a long paged list, for the header's
+  // "51-100 of 1000": the items before it, the items it holds (control rows
+  // excluded), the largest page seen (a step back is one full page), and the
+  // feed's own total, or -1 when it does not say.
+  size_t pageFirstItem = 0;
+  size_t pageItems = 0;
+  size_t fullPageItems = 0;
+  int32_t feedTotal = -1;
+  // Index range of the page's own rows: after a previous-page row and the
+  // Download all row, before the next-page row.
+  int firstContentRow() const;
+  int lastContentRow() const;
+  // Loads the next (or previous) page of the list, selecting its first (or
+  // last) row, so Down/Up run through a long list without wrapping.
+  void turnFeedPage(bool forward);
+  // How "Go to page" reaches page N of the shown list: by cutting it here
+  // (a server that sends the whole list at once), or by Storyteller's
+  // `page=N` parameter. None for other servers' page links.
+  enum class PageJump : uint8_t { None, Skip, PageParam };
+  PageJump pageJump = PageJump::None;
+  int pageCount() const;  // 0 when the list's length is unknown
+  int currentPageNumber() const;
+  bool pageUrl(int page, std::string& url) const;
+  void addGoToPageRow();
+  void launchGoToPage();
+  void goToPage(int page);
   // Each parent feed with the row that was selected in it, so Back returns
   // to the same place in the list.
   struct HistoryEntry {
@@ -93,6 +120,8 @@ class OpdsBookBrowserActivity final : public Activity {
     // The selected row's link: rows can shift (the Storyteller menu gains or
     // loses its download queue row), so Back looks the row up by link first.
     std::string selectedHref;
+    size_t pageFirstItem;
+    size_t fullPageItems;
   };
   std::vector<HistoryEntry> navigationHistory;
   void pushHistory();
