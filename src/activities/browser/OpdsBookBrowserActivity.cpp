@@ -1148,9 +1148,8 @@ std::string OpdsBookBrowserActivity::withSkipMark(const std::string& url, const 
 
 void OpdsBookBrowserActivity::pushHistory() {
   const bool valid = entries && selectorIndex >= 0 && selectorIndex < static_cast<int>(entryCount);
-  navigationHistory.push_back(
-      {currentPath, selectorIndex, topIndex, valid ? entries[selectorIndex].href : std::string(),
-       pageFirstItem, fullPageItems});
+  navigationHistory.push_back({currentPath, selectorIndex, topIndex,
+                               valid ? entries[selectorIndex].href : std::string(), pageFirstItem, fullPageItems});
 }
 
 int OpdsBookBrowserActivity::firstContentRow() const {

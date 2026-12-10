@@ -89,9 +89,9 @@ void formatQueueSize(const OpdsDownloadQueue& queue, char* out, const size_t cap
   const uint32_t done = queue.bytesDone();
   const uint32_t total = queue.bytesTotal();
   char doneText[12];
-  char totalText[12];
   formatMegabytes(done, doneText, sizeof(doneText));
   if (total > 0) {
+    char totalText[12];
     formatMegabytes(total, totalText, sizeof(totalText));
     snprintf(out, capacity, tr(STR_DOWNLOAD_SIZE_MB_FORMAT), doneText, totalText);
   } else if (done > 0) {
