@@ -4789,9 +4789,15 @@ class SimulatorSmokeTest {
     JsonDocument legacy;
     SETTINGS.toJson(legacy);
     legacy.remove("otaUpdatesEnabled");
-    SETTINGS.otaUpdatesEnabled = 1;
+    SETTINGS.otaUpdatesEnabled = 0;
     SETTINGS.fromJson(legacy.as<JsonVariantConst>());
-    if (SETTINGS.otaUpdatesEnabled != 0) fail("Settings without otaUpdatesEnabled must leave online updates off");
+    if (SETTINGS.otaUpdatesEnabled != 1) fail("Settings without otaUpdatesEnabled must default online updates on");
+    // An explicit opt-out is still honored, and is the state the rest of this test starts from.
+    JsonDocument optedOut;
+    SETTINGS.toJson(optedOut);
+    optedOut["otaUpdatesEnabled"] = 0;
+    SETTINGS.fromJson(optedOut.as<JsonVariantConst>());
+    if (SETTINGS.otaUpdatesEnabled != 0) fail("Explicit otaUpdatesEnabled=0 must keep online updates off");
     if (!SETTINGS.saveToFile()) fail("Cannot save online update test settings");
 
     const auto all = getSettingsList();
@@ -4848,7 +4854,7 @@ class SimulatorSmokeTest {
     editor.onExit();
     SETTINGS.fromJson(original.as<JsonVariantConst>());
     if (!SETTINGS.saveToFile()) fail("Cannot restore online update test settings");
-    LOG_INF("SMOKE", "Simulator smoke test passed: online updates default off, toggle reveals Check for Updates");
+    LOG_INF("SMOKE", "Simulator smoke test passed: online updates default on, opt-out hides and toggle reveals Check for Updates");
   }
 
   static void verifyTiltPageTurnSettings() {

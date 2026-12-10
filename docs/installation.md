@@ -54,7 +54,7 @@ The reader returns to the Home screen once the drive is ejected or the cable is 
 3. On the reader, go to **Settings > System > SD Card Firmware Update**, choose the `.bin` file, and confirm the update.
 4. Do not turn the reader off until the update finishes.
 
-If your reader already runs CrossInk, **Settings > System > Check for Updates** can also check for the latest version and install it over Wi-Fi. In this Storyteller build that entry is hidden until you turn on **Settings > System > Advanced > Online Updates** (off by default), because it installs official CrossInk releases over the Storyteller build.
+If your reader already runs CrossInk, **Settings > System > Check for Updates** can also check for the latest version and install it over Wi-Fi. In this Storyteller build it installs this fork's releases, not official CrossInk. The entry shows by default; **Settings > System > Advanced > Online Updates** turns it off and hides it.
 
 ## USB Locked Devices
 

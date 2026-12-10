@@ -7,6 +7,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "OpdsDescriptionText.h"
+
 namespace {
 constexpr size_t MAX_TITLE_CHARS = 160, MAX_AUTHOR_CHARS = 120, MAX_ID_CHARS = 128;
 constexpr size_t MAX_HREF_CHARS = 768, MAX_SEARCH_TEMPLATE_CHARS = 768, MAX_PAGE_URL_CHARS = 768;
@@ -47,6 +49,7 @@ void storePreview(std::array<char, MAX_OPDS_DESCRIPTION_BYTES + 1>& output, cons
     if (used - start < bytes) used = start;
   }
   output[used] = '\0';
+  OpdsDescriptionText::toPlainText(output.data());
 }
 }  // namespace
 

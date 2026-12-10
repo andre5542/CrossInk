@@ -296,8 +296,9 @@ void OpdsBookBrowserActivity::addDownloadAllRow() {
     if (!onCard) ++missing;
   }
   // Later pages may still hold missing books, so offer the row whenever the
-  // feed continues; on a single page, only when it saves a step.
-  if (!hasNextPageRow && missing < 2) return;
+  // feed continues; on a single page, whenever at least one book is neither on
+  // the card nor queued (a queued book must not hide the row for the rest).
+  if (!hasNextPageRow && missing < 1) return;
   if (entryCount >= OPDS_BROWSER_ENTRY_CAPACITY) return;
   const size_t at = hasPrevPageRow ? 1 : 0;  // a previous-page row stays first
   for (size_t i = entryCount; i > at; --i) {
