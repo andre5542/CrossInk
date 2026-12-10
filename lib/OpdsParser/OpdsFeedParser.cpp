@@ -36,7 +36,10 @@ size_t OpdsFeedParser::write(const uint8_t* bytes, size_t length) {
     }
     if (byte == '<') {
       xml = makeUniqueNoThrow<OpdsParser>(entries, capacity);
-      if (xml) xml->setMergeCopies(mergeCopies);
+      if (xml) {
+        xml->setMergeCopies(mergeCopies);
+        xml->setSkipEntries(skipEntries);
+      }
     } else if (byte == '{') {
       json = makeUniqueNoThrow<OpdsJsonParser>(entries, capacity);
       if (json) json->setPreferredLanguage(language);
@@ -55,6 +58,7 @@ size_t OpdsFeedParser::write(const uint8_t* bytes, size_t length) {
 }
 
 void OpdsFeedParser::flush() {
+  if (full()) return;  // stopped on purpose part way: the document is incomplete
   if (xml)
     xml->flush();
   else if (json)

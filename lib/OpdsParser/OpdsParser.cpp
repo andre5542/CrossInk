@@ -178,6 +178,8 @@ bool OpdsParser::error() const { return errorOccured; }
 void OpdsParser::clear() {
   entryCount = 0;
   truncated = false;
+  skippedEntries = 0;
+  lastSkippedId.clear();
   searchTemplate.clear();
   searchDescriptionUrl.clear();
   nextPageUrl.clear();
@@ -369,7 +371,15 @@ void XMLCALL OpdsParser::endElement(void* userData, const XML_Char* name) {
       else
         self->currentEntry.description[0] = '\0';
       OpdsEntry* previous = self->entryCount > 0 ? &self->entries[self->entryCount - 1] : nullptr;
-      if (self->mergeCopies && previous && !self->currentEntry.id.empty() && previous->id == self->currentEntry.id) {
+      const bool copyOfSkipped = self->mergeCopies && !previous && !self->currentEntry.id.empty() &&
+                                 self->currentEntry.id == self->lastSkippedId;
+      if (copyOfSkipped) {
+        // Another copy of a book on an earlier page: already counted there.
+      } else if (!previous && self->skippedEntries < self->skipEntries) {
+        ++self->skippedEntries;
+        self->lastSkippedId = self->currentEntry.id;
+      } else if (self->mergeCopies && previous && !self->currentEntry.id.empty() &&
+                 previous->id == self->currentEntry.id) {
         // Another copy of the previous book: keep the preferred one.
         if (self->mergeCopies(*previous, self->currentEntry)) *previous = std::move(self->currentEntry);
       } else if (self->entryCount < self->entryCapacity) {
