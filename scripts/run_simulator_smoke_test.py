@@ -326,6 +326,14 @@ def run_smoke(args: argparse.Namespace) -> int:
         if args.font_dir:
             shutil.copytree(Path(args.font_dir), temp_root / "fs_" / "fonts", dirs_exist_ok=True)
         env = os.environ.copy()
+        # The smoke test runs inside the firmware and keeps test-only state (copies
+        # of settings lists, JSON documents) alive next to the screens it drives,
+        # which a reader never does. Run it without the X3 heap model unless asked;
+        # use --device-limits (or CROSSPOINT_SIM_DEVICE_LIMITS=1) to keep it on.
+        if args.device_limits:
+            env["CROSSPOINT_SIM_DEVICE_LIMITS"] = "1"
+        else:
+            env.setdefault("CROSSPOINT_SIM_DEVICE_LIMITS", "0")
         if args.ruled_lines:
             env["CROSSINK_SIMULATOR_SMOKE_RULED_LINES"] = "1"
         if args.text_darkness:
@@ -748,8 +756,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--factory-flash", action="store_true",
                         help="Use the reported 80 KiB factory partition; verify it remains unchanged (S3 profiles)")
     parser.add_argument("--book", default=str(DEFAULT_BOOK), help="EPUB fixture to copy into the isolated simulator fs_")
-    parser.add_argument("--env", choices=("simulator", "simulator-X3", "x4-classic-simulator", "sticky-simulator", "x4-pro-simulator"), default="simulator",
+    parser.add_argument("--env", choices=("simulator", "simulator-X3", "simulator-c3", "x4-classic-simulator", "sticky-simulator", "x4-pro-simulator"), default="simulator",
                         help="PlatformIO simulator environment to build and run")
+    parser.add_argument("--device-limits", action="store_true",
+                        help="Keep the simulator's X3/X4 heap limits on (off by default here; see docs/simulator-device-limits.md)")
     parser.add_argument("--status-bar-lifecycle", action="store_true", help="Exercise reader settings return and reflow")
     parser.add_argument("--ota", action="store_true", help="Run the update check, download and sha256 verification on Stable and Nightly against local GitHub-shaped feeds (promoted release listed first)")
     parser.add_argument("--ota-live", action="store_true", help="With --ota, use the real andre5542/CrossInk GitHub releases instead of fixtures")
@@ -843,7 +853,7 @@ def parse_args() -> argparse.Namespace:
         parser.error("--asset-save-failure requires a successful translation stage")
     if args.asset_downloads and args.hyphenation:
         parser.error("--asset-downloads and --hyphenation are separate smoke scenarios")
-    if args.c3_font_sizes and args.env not in ("simulator", "simulator-X3") and not (args.font_dir and args.font_family):
+    if args.c3_font_sizes and args.env not in ("simulator", "simulator-X3", "simulator-c3") and not (args.font_dir and args.font_family):
         parser.error("--bitmap-font-sizes on S3 requires --font-dir and --font-family with cpfont fixtures")
     if args.cpfont_heading_sizes and not (args.c3_font_sizes and args.font_dir and args.font_family):
         parser.error("--cpfont-heading-sizes requires --c3-font-sizes, --font-dir and --font-family")

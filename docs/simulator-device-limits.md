@@ -82,6 +82,12 @@ one from a real reader's serial log (see `tools/device-rig/README.md`).
   download itself is not exercised; the Wi-Fi and network-boot steps before it
   are.
 
+`scripts/run_simulator_smoke_test.py` turns the limits off unless it is given
+`--device-limits`: the smoke test runs inside the firmware and keeps test-only
+copies (settings lists, JSON documents) alive beside the screens it drives,
+which a reader never does. With `--device-limits` the full default smoke run
+passes, with a low-water of about 7 KB.
+
 `CROSSPOINT_SIM_HEAP_LOG=1` prints a `[SIMHEAP] low-water` line each time free
 heap reaches a new low (in 4 KB steps), which is the quickest way to see how
 close a flow comes to the limit.
@@ -95,5 +101,5 @@ close a flow comes to the limit.
 | Check for Updates (network boot, Wi-Fi) | 94 KB free, 64.5 KB largest with Wi-Fi up | - |
 | OPDS: Project Gutenberg over HTTPS, browse and download | 51 KB / 48 KB | - |
 | Settings > Download Languages > German (live GitHub catalog over TLS) | 47 KB / 46 KB | 43 KB / 43 KB |
-| `run_simulator_smoke_test.py --online-updates` | 29 KB | 58 KB |
+| `run_simulator_smoke_test.py --online-updates --device-limits` | 29 KB | 58 KB (failed at 34 KB largest block before the settings-capacity fix) |
 

@@ -35,6 +35,8 @@
 
 ### Fixed
 
+- Opening Settings on the X3/X4 no longer briefly needs a 34 KB block of memory. The settings list reserved room for one setting fewer than it has since `Update Channel` was added, so it doubled its storage on the last one; with Wi-Fi-heavy flows before it, that could fail and restart the reader. Found by the simulator's new X3 memory limits.
+
 - The reader no longer falls asleep while Storyteller books download in the background under a popup (such as `Open the book now?` or the Download all notice). Auto-sleep stopped the downloads and woke to Home.
 - Opening a list in the Storyteller library while books download no longer sits on `Loading` until the book in flight is done (over a minute for a large book on the X3/X4). The download pauses between network buffers, keeping its connection, while the page loads, then carries on. If memory is too low for a second connection, the page still waits for the book as before.
 - The reader never downloads Storyteller read-aloud copies again: they hold the whole narration, often hundreds of MB. A book with only a read-aloud or audio copy is left out of `Download all` and its count, and `Download all` says how many books it skipped and why; picking one says there is no plain ebook to download. This undoes the change in the previous nightly that downloaded such books.
