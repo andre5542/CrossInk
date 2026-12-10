@@ -104,8 +104,8 @@ OpdsDownloadQueue& OpdsDownloadQueue::instance() {
 
 bool OpdsDownloadQueue::append(const std::string& link, const std::string& path, const std::string& title) {
   std::string url = link;
-  if (!StorytellerSync::keepEbookOnly(url)) {
-    LOG_INF(TAG, "Not queued (no plain ebook): %s", title.c_str());
+  if (!StorytellerSync::keepReadableCopy(url)) {
+    LOG_INF(TAG, "Not queued (audio only): %s", title.c_str());
     return false;
   }
   {
@@ -447,7 +447,7 @@ void OpdsDownloadQueue::run() {
     char* title = path ? std::strchr(path + 1, '\t') : nullptr;
     std::string ebookUrl;
     if (path) ebookUrl.assign(url, static_cast<size_t>(path - url));
-    if (!path || !title || url[0] == '#' || !StorytellerSync::keepEbookOnly(ebookUrl)) {
+    if (!path || !title || url[0] == '#' || !StorytellerSync::keepReadableCopy(ebookUrl)) {
       offset = next;  // cancelled, malformed or overlong line
       if (remaining_.load() > 0) remaining_.fetch_sub(1);
       continue;

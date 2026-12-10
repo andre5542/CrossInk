@@ -1210,8 +1210,8 @@ void OpdsBookBrowserActivity::requestDownload(const OpdsEntry& selectedBook) {
   }
   const std::string feedUrl = UrlUtils::buildUrl(server.url, currentPath);
   DownloadRequest request{UrlUtils::resolveReference(feedUrl, book.href), book.title, std::move(path), book.author};
-  if (storytellerLibrary && !StorytellerSync::keepEbookOnly(request.url)) {
-    // Read-aloud or audio only: nothing the reader should download.
+  if (storytellerLibrary && !StorytellerSync::keepReadableCopy(request.url)) {
+    // Audio only: nothing the reader can open.
     RenderLock lock;
     state = BrowserState::ERROR;
     errorMessage = tr(STR_STORYTELLER_NO_EBOOK);
