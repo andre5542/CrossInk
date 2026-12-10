@@ -4854,7 +4854,9 @@ class SimulatorSmokeTest {
     editor.onExit();
     SETTINGS.fromJson(original.as<JsonVariantConst>());
     if (!SETTINGS.saveToFile()) fail("Cannot restore online update test settings");
-    LOG_INF("SMOKE", "Simulator smoke test passed: online updates default on, opt-out hides and toggle reveals Check for Updates");
+    LOG_INF(
+        "SMOKE",
+        "Simulator smoke test passed: online updates default on, opt-out hides and toggle reveals Check for Updates");
   }
 
   static void verifyTiltPageTurnSettings() {

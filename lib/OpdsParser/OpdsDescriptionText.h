@@ -77,7 +77,8 @@ inline void decodeEntitiesInPlace(char* text) {
         const bool hex = read[2] == 'x' || read[2] == 'X';
         char* end = nullptr;
         const unsigned long cp = strtoul(read + (hex ? 3 : 2), &end, hex ? 16 : 10);
-        if (end == semi && semi > read + (hex ? 3 : 2)) decodedLen = appendCodePoint(decoded, static_cast<uint32_t>(cp));
+        if (end == semi && semi > read + (hex ? 3 : 2))
+          decodedLen = appendCodePoint(decoded, static_cast<uint32_t>(cp));
       }
     }
     if (decodedLen) {
