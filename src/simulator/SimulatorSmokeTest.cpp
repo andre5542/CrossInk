@@ -4842,7 +4842,8 @@ class SimulatorSmokeTest {
     editor.render(std::move(lock));
     captureStatusBarScreen("update-channel-stable");
     press(MappedInputManager::Button::Confirm);
-    if (SETTINGS.otaChannel != CrossPointSettings::OTA_CHANNEL_NIGHTLY) fail("Update Channel did not switch to Nightly");
+    if (SETTINGS.otaChannel != CrossPointSettings::OTA_CHANNEL_NIGHTLY)
+      fail("Update Channel did not switch to Nightly");
     editor.render(std::move(lock));
     captureStatusBarScreen("update-channel-nightly");
     if (!SETTINGS.saveToFile()) fail("Cannot save Update Channel");
