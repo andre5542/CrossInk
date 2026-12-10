@@ -10,6 +10,13 @@
 #ifndef CROSSINK_OTA_RELEASE_URL
 #define CROSSINK_OTA_RELEASE_URL "https://api.github.com/repos/andre5542/CrossInk/releases/latest"
 #endif
+// Nightly channel: the newest release, pre-releases included. GitHub does not
+// list releases by version (a promoted Latest release can come before newer
+// pre-releases), so fetch a page and let ReleaseJsonParser keep the highest
+// version. The workflow keeps 5 releases (KEEP_RELEASES), so 10 covers them.
+#ifndef CROSSINK_OTA_NIGHTLY_RELEASE_URL
+#define CROSSINK_OTA_NIGHTLY_RELEASE_URL "https://api.github.com/repos/andre5542/CrossInk/releases?per_page=10"
+#endif
 
 class OtaUpdater {
   bool updateAvailable = false;

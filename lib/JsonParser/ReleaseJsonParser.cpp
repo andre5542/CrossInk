@@ -22,10 +22,11 @@ void copyGithubSha256Digest(char* dst, size_t dstSize, const char* value, size_t
 
 }  // namespace
 
-ReleaseJsonParser::ReleaseJsonParser(AssetMatcher assetMatcher)
+ReleaseJsonParser::ReleaseJsonParser(AssetMatcher assetMatcher, TagComparator tagComparator)
     : parser(JsonCallbacks{this, sOnKey, sOnString, sOnNumber, sOnBool, sOnNull, sOnObjectStart, sOnObjectEnd,
                            sOnArrayStart, sOnArrayEnd}),
-      assetMatcher(assetMatcher) {
+      assetMatcher(assetMatcher),
+      tagComparator(tagComparator) {
   reset();
 }
 
@@ -40,7 +41,9 @@ void ReleaseJsonParser::reset() {
   firmwareSha256[0] = '\0';
   firmwareSize = 0;
   tagFound = false;
+  rootListSeen = false;
   firmwareFound = false;
+  beginRelease();
   currentAssetName[0] = '\0';
   currentAssetUrl[0] = '\0';
   currentAssetSha256[0] = '\0';
@@ -56,14 +59,39 @@ const char* ReleaseJsonParser::getFirmwareUrl() const { return firmwareUrl; }
 size_t ReleaseJsonParser::getFirmwareSize() const { return firmwareSize; }
 const char* ReleaseJsonParser::getFirmwareSha256() const { return firmwareSha256; }
 
+void ReleaseJsonParser::beginRelease() {
+  releaseTag[0] = '\0';
+  releaseFirmwareUrl[0] = '\0';
+  releaseFirmwareSha256[0] = '\0';
+  releaseFirmwareSize = 0;
+  releaseTagFound = false;
+  releaseFirmwareFound = false;
+}
+
+void ReleaseJsonParser::commitRelease() {
+  if (releaseFirmwareFound) {
+    const bool better =
+        !firmwareFound || (tagComparator != nullptr && releaseTagFound && tagComparator(releaseTag, tagName) > 0);
+    if (better) {
+      memcpy(tagName, releaseTag, sizeof(tagName));
+      tagFound = releaseTagFound || tagFound;
+      memcpy(firmwareUrl, releaseFirmwareUrl, sizeof(firmwareUrl));
+      memcpy(firmwareSha256, releaseFirmwareSha256, sizeof(firmwareSha256));
+      firmwareSize = releaseFirmwareSize;
+      firmwareFound = true;
+    }
+  }
+  beginRelease();
+}
+
 void ReleaseJsonParser::commitAsset() {
   const bool matchesFirmware =
       assetMatcher != nullptr ? assetMatcher(currentAssetName) : strcmp(currentAssetName, "firmware.bin") == 0;
-  if (!firmwareFound && matchesFirmware) {
-    memcpy(firmwareUrl, currentAssetUrl, sizeof(firmwareUrl));
-    memcpy(firmwareSha256, currentAssetSha256, sizeof(firmwareSha256));
-    firmwareSize = currentAssetSize;
-    firmwareFound = true;
+  if (!releaseFirmwareFound && matchesFirmware) {
+    memcpy(releaseFirmwareUrl, currentAssetUrl, sizeof(releaseFirmwareUrl));
+    memcpy(releaseFirmwareSha256, currentAssetSha256, sizeof(releaseFirmwareSha256));
+    releaseFirmwareSize = currentAssetSize;
+    releaseFirmwareFound = true;
   }
   currentAssetName[0] = '\0';
   currentAssetUrl[0] = '\0';
@@ -114,8 +142,13 @@ void ReleaseJsonParser::sOnString(void* ctx, const char* value, size_t len) {
   switch (self->lastKey) {
     case LastKey::TAG_NAME:
       if (self->position == Position::TOP_LEVEL && self->depth == 1) {
-        safeCopy(self->tagName, sizeof(self->tagName), value, len);
-        self->tagFound = true;
+        if (!self->releaseTagFound) safeCopy(self->releaseTag, sizeof(self->releaseTag), value, len);
+        self->releaseTagFound = true;
+        // Report the first tag at once, so a truncated body still names it.
+        if (!self->tagFound) {
+          memcpy(self->tagName, self->releaseTag, sizeof(self->tagName));
+          self->tagFound = true;
+        }
       }
       break;
     case LastKey::ASSET_NAME:
@@ -184,7 +217,11 @@ void ReleaseJsonParser::sOnObjectEnd(void* ctx) {
 
   switch (self->position) {
     case Position::TOP_LEVEL:
-      if (self->depth > 0) self->depth--;
+      if (self->depth > 0) {
+        self->depth--;
+        // A release object closed (the root object, or one entry of a list).
+        if (self->depth == 0) self->commitRelease();
+      }
       break;
     case Position::IN_ASSET_OBJECT:
       self->assetDepth--;
@@ -206,6 +243,9 @@ void ReleaseJsonParser::sOnArrayStart(void* ctx) {
     case Position::TOP_LEVEL:
       if (self->lastKey == LastKey::ASSETS && self->depth == 1) {
         self->position = Position::IN_ASSETS_ARRAY;
+      } else if (self->depth == 0 && !self->rootListSeen) {
+        // /releases?per_page=N wraps the release objects in a list.
+        self->rootListSeen = true;
       } else {
         self->depth++;
       }

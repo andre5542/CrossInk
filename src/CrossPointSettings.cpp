@@ -561,6 +561,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc, bool importingCrossPoint
   wifiTransmitPower = 0;
   // Settings files without the option (older versions) get the default: on.
   otaUpdatesEnabled = 1;
+  otaChannel = OTA_CHANNEL_STABLE;
   bool needsResave = false;
   auto clamp = [](const uint8_t value, const uint8_t maxValue, const uint8_t fallback) {
     return value < maxValue ? value : fallback;

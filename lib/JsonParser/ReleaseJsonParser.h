@@ -8,8 +8,15 @@
 class ReleaseJsonParser {
  public:
   using AssetMatcher = bool (*)(const char* assetName);
+  // Returns >0 when candidateTag is newer than currentTag.
+  using TagComparator = int (*)(const char* candidateTag, const char* currentTag);
 
-  explicit ReleaseJsonParser(AssetMatcher assetMatcher = nullptr);
+  // A body may be one release object (/releases/latest) or a list of them
+  // (/releases?per_page=N). For a list, the result is the release with the
+  // highest tag (by tagComparator) that has a matching firmware asset; GitHub
+  // does not order that list by version. Without a comparator the first
+  // release with firmware wins.
+  explicit ReleaseJsonParser(AssetMatcher assetMatcher = nullptr, TagComparator tagComparator = nullptr);
 
   ReleaseJsonParser(const ReleaseJsonParser&) = delete;
   ReleaseJsonParser& operator=(const ReleaseJsonParser&) = delete;
@@ -53,9 +60,12 @@ class ReleaseJsonParser {
   static void sOnArrayEnd(void* ctx);
 
   void commitAsset();
+  void beginRelease();
+  void commitRelease();
 
   StreamingJsonParser parser;
   AssetMatcher assetMatcher;
+  TagComparator tagComparator;
 
   Position position;
   LastKey lastKey;
@@ -67,7 +77,16 @@ class ReleaseJsonParser {
   char firmwareSha256[65];
   size_t firmwareSize;
   bool tagFound;
+  bool rootListSeen;
   bool firmwareFound;
+
+  // The release being parsed; committed into the fields above at its end.
+  char releaseTag[32];
+  char releaseFirmwareUrl[512];
+  char releaseFirmwareSha256[65];
+  size_t releaseFirmwareSize;
+  bool releaseTagFound;
+  bool releaseFirmwareFound;
 
   char currentAssetName[96];
   char currentAssetUrl[512];
