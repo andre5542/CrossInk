@@ -1,3 +1,5 @@
+/* Two-Level Segregated Fit allocator, vendored from https://github.com/mattconte/tlsf
+ * (BSD license, see the notice in tlsf.h). Unmodified apart from this comment. */
 #include <assert.h>
 #include <limits.h>
 #include <stddef.h>
