@@ -22,7 +22,7 @@ TEST_F(OpdsJsonTest, SniffsBothFormatsAndKeepsDescriptionsAndPaging) {
   ASSERT_EQ(parser.getEntryCount(), 1u);
   EXPECT_EQ(entries[0].title, "Book");
   EXPECT_EQ(entries[0].author, "Writer");
-  EXPECT_STREQ(entries[0].description.data(), "A story ");
+  EXPECT_STREQ(entries[0].description.data(), "A story");
   EXPECT_EQ(entries[0].href, "book.epub");
   EXPECT_EQ(parser.getNextPageUrl(), "?page=2");
   EXPECT_EQ(parser.getPrevPageUrl(), "?page=0");

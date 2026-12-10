@@ -6,6 +6,8 @@
 #include <cstring>
 #include <utility>
 
+#include "OpdsDescriptionText.h"
+
 namespace {
 constexpr size_t MAX_TITLE_CHARS = 160;
 constexpr size_t MAX_AUTHOR_CHARS = 120;
@@ -77,8 +79,13 @@ void storeDescription(std::array<char, MAX_OPDS_DESCRIPTION_BYTES + 1>& out, std
   }
   memcpy(out.data(), text.data(), length);
   out[length] = '\0';
+  // Servers often send HTML inside plain-text summaries: drop tags, decode entities.
+  OpdsDescriptionText::toPlainText(out.data());
+  const size_t plainLength = strlen(out.data());
+  const bool wasCapped = text.size() == MAX_OPDS_DESCRIPTION_BYTES;
+  length = plainLength;
   // Make a bounded preview visibly different from a complete short summary.
-  if (text.size() == MAX_OPDS_DESCRIPTION_BYTES && length >= 3) {
+  if (wasCapped && length >= 3) {
     while (length > MAX_OPDS_DESCRIPTION_BYTES - 3) {
       --length;
       while (length && (static_cast<unsigned char>(out[length]) & 0xC0) == 0x80) --length;

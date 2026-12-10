@@ -193,6 +193,17 @@ TEST(OpdsParserTest, EscapedHtmlAcrossSingleByteChunks) {
   EXPECT_STREQ(entries[0].description.data(), "One Two & three");
 }
 
+TEST(OpdsParserTest, HtmlInPlainTextSummaryIsStripped) {
+  OpdsEntry entries[1];
+  OpdsParser parser(entries);
+  // No type attribute (plain text) but the server put HTML and entities in it.
+  const auto xml = descriptionFeed(
+      "<summary>&lt;p&gt;It&amp;#39;s a &lt;b&gt;tale&lt;/b&gt;&lt;br/&gt;of two&amp;nbsp;cities &amp;amp; "
+      "more&lt;/p&gt;</summary>");
+  ASSERT_TRUE(parser.parse(xml.c_str(), xml.size()));
+  EXPECT_STREQ(entries[0].description.data(), "It's a tale of two cities & more");
+}
+
 TEST(OpdsParserTest, PlainTextKeepsAngleBrackets) {
   OpdsEntry entries[1];
   OpdsParser parser(entries);
