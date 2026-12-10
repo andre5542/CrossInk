@@ -613,9 +613,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t sleepTimeoutMinutes = 10;
   // Quarter-dBm ceiling; 0 preserves the driver's default transmit power.
   uint8_t wifiTransmitPower = 0;
-  // Online (OTA) firmware updates. Off by default: this build is a Storyteller
-  // fork, and upstream release checks would replace it with stock CrossInk.
-  uint8_t otaUpdatesEnabled = 0;
+  // Online (OTA) firmware updates. On by default: this fork's releases are the
+  // update source, and the reader only checks when Check for Updates is opened
+  // and installs nothing without a confirm.
+  uint8_t otaUpdatesEnabled = 1;
   // Which GitHub releases Check for Updates offers: Stable (the latest full
   // release) or Nightly (the newest release, including untested pre-releases).
   enum OtaChannel : uint8_t { OTA_CHANNEL_STABLE = 0, OTA_CHANNEL_NIGHTLY = 1, OTA_CHANNEL_COUNT };

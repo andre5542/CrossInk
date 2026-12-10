@@ -559,8 +559,8 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc, bool importingCrossPoint
   std::lock_guard<std::mutex> lock(_mutex);
   // Old settings files must not retain a previously selected runtime override.
   wifiTransmitPower = 0;
-  // Online updates stay off unless the file explicitly opted in.
-  otaUpdatesEnabled = 0;
+  // Settings files without the option (older versions) get the default: on.
+  otaUpdatesEnabled = 1;
   otaChannel = OTA_CHANNEL_STABLE;
   bool needsResave = false;
   auto clamp = [](const uint8_t value, const uint8_t maxValue, const uint8_t fallback) {

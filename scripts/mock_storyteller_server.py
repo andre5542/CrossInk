@@ -429,6 +429,9 @@ class Handler(BaseHTTPRequestHandler):
             books = books[start:start + ARGS.page_size]
         first = next(iter(BOOKS.values()))
         summary = escape("A long description of the book, as Storyteller sends it. " * 14)
+        if ARGS.html_summaries:
+            # Storyteller stores some synopses as HTML: tags and entities inside a plain-text summary.
+            summary = escape("<p>Tom &amp; Jerry's <b>big</b> adventure.</p><p>Second&nbsp;paragraph<br/>after a break.</p>")
         parts = []
         for title, kind in books:
             uid = book_uuid("big:" + title)
@@ -536,6 +539,8 @@ def main():
                         help="seconds each book download takes (sent in 20 chunks)")
     parser.add_argument("--virtual", type=int, default=0,
                         help="extra books 'Virtual NNNNN - Mock' that all serve the first file")
+    parser.add_argument("--html-summaries", action="store_true",
+                        help="--collection books carry HTML in their summaries (tags and entities)")
     parser.add_argument("--collection", type=int, default=0,
                         help="serve a 'Big collection' of this many books (Storyteller's feed shape)")
     parser.add_argument("--audio-only", type=int, default=0,
