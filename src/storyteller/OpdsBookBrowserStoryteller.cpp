@@ -64,8 +64,16 @@ void OpdsBookBrowserActivity::buildStorytellerMenu() {
   auto& queue = OpdsDownloadQueue::instance();
   char queueLabel[64] = {};
   if (queue.running()) {
-    snprintf(queueLabel, sizeof(queueLabel), tr(STR_DOWNLOADS_PROGRESS_FORMAT),
-             static_cast<int>(queue.done() + queue.failed()), static_cast<int>(queue.total()));
+    // Counts the book in flight, so the first book reads "1 of N".
+    const int current = std::min<int>(queue.done() + queue.failed() + 1, queue.total());
+    const int percent = queue.bookPercent();
+    if (percent >= 0) {
+      snprintf(queueLabel, sizeof(queueLabel), tr(STR_DOWNLOADS_PROGRESS_PERCENT_FORMAT), current,
+               static_cast<int>(queue.total()), percent);
+    } else {
+      snprintf(queueLabel, sizeof(queueLabel), tr(STR_DOWNLOADS_PROGRESS_FORMAT), current,
+               static_cast<int>(queue.total()));
+    }
   } else if (const size_t left = queue.remaining()) {
     snprintf(queueLabel, sizeof(queueLabel), tr(STR_RESUME_DOWNLOADS_FORMAT), static_cast<int>(left));
   }
@@ -221,6 +229,7 @@ void OpdsBookBrowserActivity::markDownloadedEntries() {
   // checks the file; a deleted book then downloads again.
   downloaded.reset();
   queued.reset();
+  queuedKeys.fill(0);
   if (server.useServerFilename) return;  // the name is only known after download
   refreshMappedBooks();
   // Queued rows are matched by book, not by file name: a different book with
@@ -250,13 +259,17 @@ void OpdsBookBrowserActivity::markDownloadedEntries() {
     const std::vector<uint32_t>& books;
     const std::bitset<OPDS_BROWSER_ENTRY_CAPACITY>& missing;
     std::bitset<OPDS_BROWSER_ENTRY_CAPACITY>& queued;
-  } marks{books, missing, queued};
+    std::array<uint32_t, OPDS_BROWSER_ENTRY_CAPACITY>& keys;
+  } marks{books, missing, queued, queuedKeys};
   OpdsDownloadQueue::instance().forEachQueued(
       [](const char* url, const size_t urlLength, const char*, size_t, void* context) {
         auto& m = *static_cast<Marks*>(context);
         const uint32_t book = bookKeyForUrl(std::string_view(url, urlLength));
         for (size_t i = 0; i < m.books.size(); ++i) {
-          if (m.missing.test(i) && m.books[i] == book) m.queued.set(i);
+          if (m.missing.test(i) && m.books[i] == book) {
+            m.queued.set(i);
+            m.keys[i] = OpdsDownloadQueue::keyFor(url, urlLength);
+          }
         }
       },
       &marks);
@@ -616,8 +629,43 @@ void OpdsBookBrowserActivity::startQueue() {
   auto& queue = OpdsDownloadQueue::instance();
   if (queue.running()) return;
   linkExpiredShown = false;
-  if (!queue.start(server)) LOG_ERR("OPDS", "Download queue did not start");
+  bool started = queue.start(server);
+  if (!started && queue.remaining() > 0) {
+    // The worker's stack needs one free 10 KB block. On the C3 the covers and
+    // the catalog's kept-alive connection can leave none: free both (covers
+    // reload from the SD cache, the connection reopens) and try once more.
+    LOG_ERR("OPDS", "Download queue did not start; freeing covers and the catalog connection");
+    catalogClient.reset();
+#if CROSSINK_OPDS_COVERS
+    {
+      RenderLock lock;
+      resetCovers();
+      coverPixels.reset();
+    }
+#endif
+    started = queue.start(server);
+  }
   shownQueueRunning = !queue.running();  // force pollQueue() to refresh
+  if (started || queue.remaining() == 0) return;
+  // Say so instead of leaving every book on "Queued" with nothing moving.
+  LOG_ERR("OPDS", "Download queue did not start");
+  // The numbers make a report from the device diagnosable without a serial log.
+  char body[192];
+  snprintf(body, sizeof(body), tr(STR_DOWNLOADS_START_FAILED_BODY_FORMAT),
+           static_cast<int>(ESP.getMaxAllocHeap() / 1024), static_cast<int>(ESP.getFreeHeap() / 1024),
+           static_cast<int>(OpdsDownloadQueue::TASK_STACK_BYTES / 1024));
+  auto dialog = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_DOWNLOADS_START_FAILED), body);
+  if (!dialog) return;
+  dialog->setOptionLabels(StrId::STR_CANCEL, StrId::STR_RETRY);
+  startActivityForResult(std::move(dialog), [this](const ActivityResult& result) {
+    if (!result.isCancelled) {
+      startQueue();
+    } else {
+      RenderLock lock;
+      if (currentPath.empty()) buildStorytellerMenu();
+    }
+    requestUpdate();
+  });
 }
 
 void OpdsBookBrowserActivity::pollQueue() {
@@ -636,7 +684,15 @@ void OpdsBookBrowserActivity::pollQueue() {
     return;
   }
   const uint32_t generation = queue.generation();
-  if (running == shownQueueRunning && generation == shownQueueGeneration) return;
+  // The book in flight and its progress count as changes too, so the screen
+  // shows a download moving (10% steps; each redraw is an e-ink update).
+  const uint32_t book = running ? queue.currentBook() : 0;
+  const int percent = running ? queue.bookPercent() : -1;
+  const int percentStep = percent < 0 ? -1 : percent / 10;
+  if (running == shownQueueRunning && generation == shownQueueGeneration && book == shownQueueBook &&
+      percentStep == shownQueuePercentStep) {
+    return;
+  }
   // Start, stop and finish show at once; progress waits for a quiet moment.
   const unsigned long now = millis();
   if (running == shownQueueRunning &&
@@ -645,6 +701,9 @@ void OpdsBookBrowserActivity::pollQueue() {
   }
   queueRefreshedMs = now;
   shownQueueRunning = running;
+  shownQueueBook = book;
+  shownQueuePercentStep = percentStep;
+  const bool listChanged = generation != shownQueueGeneration;
   shownQueueGeneration = generation;
   RenderLock lock;
   if (state != BrowserState::BROWSING) {
@@ -655,8 +714,8 @@ void OpdsBookBrowserActivity::pollQueue() {
     const int keep = selectorIndex;
     buildStorytellerMenu();
     selectorIndex = std::clamp(keep, 0, static_cast<int>(entryCount) - 1);
-  } else {
-    markDownloadedEntries();
+  } else if (listChanged || !running) {
+    markDownloadedEntries();  // progress alone only redraws the badge and header
   }
   requestUpdate();
 }
@@ -665,8 +724,14 @@ const char* OpdsBookBrowserActivity::headerText() {
   const char* name = !server.name.empty() ? server.name.c_str() : tr(STR_OPDS_BROWSER);
   const auto& queue = OpdsDownloadQueue::instance();
   if (!storytellerLibrary || !queue.running()) return name;
-  snprintf(headerTitle.data(), headerTitle.size(), "%s  %u/%u", name,
-           static_cast<unsigned>(queue.done() + queue.failed()), static_cast<unsigned>(queue.total()));
+  const unsigned total = queue.total();
+  const unsigned current = std::min<unsigned>(queue.done() + queue.failed() + 1, total);
+  const int percent = queue.bookPercent();
+  if (percent >= 0) {
+    snprintf(headerTitle.data(), headerTitle.size(), "%s  %u/%u %d%%", name, current, total, percent);
+  } else {
+    snprintf(headerTitle.data(), headerTitle.size(), "%s  %u/%u", name, current, total);
+  }
   return headerTitle.data();
 }
 
