@@ -28,6 +28,11 @@ constexpr size_t LINE_CAP = 640;
 // TLS handshakes need the headroom.
 constexpr uint32_t TASK_STACK_BYTES = OpdsDownloadQueue::TASK_STACK_BYTES;
 constexpr size_t DOWNLOAD_BUFFER_SIZE = 2048;
+// Heap a page load needs beside a paused book: a second socket, the feed
+// parser's buffers and, for an https catalog, a TLS session whose 16 KB
+// record buffer must be one block.
+constexpr uint32_t CATALOG_YIELD_MIN_FREE = 56 * 1024;
+constexpr uint32_t CATALOG_YIELD_MIN_BLOCK = 24 * 1024;
 
 bool appendLine(const char* path, const std::string& a, const std::string& b, const std::string& c) {
   if (!Storage.ensureDirectoryExists("/.crosspoint")) return false;
@@ -104,8 +109,8 @@ OpdsDownloadQueue& OpdsDownloadQueue::instance() {
 
 bool OpdsDownloadQueue::append(const std::string& link, const std::string& path, const std::string& title) {
   std::string url = link;
-  if (!StorytellerSync::keepReadableCopy(url)) {
-    LOG_INF(TAG, "Not queued (audio only): %s", title.c_str());
+  if (!StorytellerSync::keepEbookOnly(url)) {
+    LOG_INF(TAG, "Not queued (no plain ebook): %s", title.c_str());
     return false;
   }
   {
@@ -376,8 +381,37 @@ bool OpdsDownloadQueue::cancel(const std::string& url) {
 
 bool OpdsDownloadQueue::lockNetwork() {
   if (!running_.load() || !netMutex_) return false;
+  // Ask the worker to pause between buffers instead of making the page wait
+  // for the rest of the book (minutes for a large one on the C3's Wi-Fi).
+  catalogWaiting_.fetch_add(1);
+  const unsigned long waitStart = millis();
   xSemaphoreTake(netMutex_, portMAX_DELAY);
+  catalogWaiting_.fetch_sub(1);
+  const unsigned long waited = millis() - waitStart;
+  if (waited >= 100) LOG_DBG(TAG, "Page load waited %lu ms for the download", waited);
   return true;
+}
+
+void OpdsDownloadQueue::yieldToCatalog() {
+  if (catalogWaiting_.load() == 0) return;
+  // The paused book keeps its socket and buffers, so the page needs room for
+  // a second connection (a TLS handshake for an https catalog). Without it,
+  // keep the network: the page loads after this book, as before.
+  const uint32_t freeHeap = ESP.getFreeHeap();
+  const uint32_t largest = ESP.getMaxAllocHeap();
+  if (freeHeap < CATALOG_YIELD_MIN_FREE || largest < CATALOG_YIELD_MIN_BLOCK) {
+    if (!catalogYieldRefused_) {
+      LOG_INF(TAG, "Page load waits for this book (free=%u, largest block=%u)", static_cast<unsigned>(freeHeap),
+              static_cast<unsigned>(largest));
+      catalogYieldRefused_ = true;
+    }
+    return;
+  }
+  xSemaphoreGive(netMutex_);
+  // Giving a mutex wakes the waiter but doesn't switch to it at equal
+  // priority: pause so it takes the network before this task asks again.
+  vTaskDelay(20 / portTICK_PERIOD_MS);
+  xSemaphoreTake(netMutex_, portMAX_DELAY);
 }
 
 bool OpdsDownloadQueue::tryLockNetwork(bool& busy) {
@@ -447,7 +481,7 @@ void OpdsDownloadQueue::run() {
     char* title = path ? std::strchr(path + 1, '\t') : nullptr;
     std::string ebookUrl;
     if (path) ebookUrl.assign(url, static_cast<size_t>(path - url));
-    if (!path || !title || url[0] == '#' || !StorytellerSync::keepReadableCopy(ebookUrl)) {
+    if (!path || !title || url[0] == '#' || !StorytellerSync::keepEbookOnly(ebookUrl)) {
       offset = next;  // cancelled, malformed or overlong line
       if (remaining_.load() > 0) remaining_.fetch_sub(1);
       continue;
@@ -465,11 +499,14 @@ void OpdsDownloadQueue::run() {
     currentBook_.store(book);
     HttpDownloader::DownloadOptions options;
     uint8_t polls = 0;
-    options.shouldCancel = [this, book, &polls] {
+    bool holdsNetwork = false;
+    catalogYieldRefused_ = false;
+    options.shouldCancel = [this, book, &polls, &holdsNetwork] {
       // Polled between network buffers. Every few buffers, give the main and
       // render tasks a tick: on the single-core C3 a busy download at equal
       // priority otherwise leaves the screen slow to answer buttons.
       if (++polls % 4 == 0) vTaskDelay(1);
+      if (holdsNetwork) yieldToCatalog();
       return stopRequested_.load() || skipBook_.load() == book;
     };
     options.bufferSize = DOWNLOAD_BUFFER_SIZE;
@@ -490,6 +527,7 @@ void OpdsDownloadQueue::run() {
       workerWaiting_.store(true);
       const bool locked = netMutex_ && xSemaphoreTake(netMutex_, portMAX_DELAY) == pdTRUE;
       workerWaiting_.store(false);
+      holdsNetwork = locked;
       result = HttpDownloader::downloadToFile(
           url, path,
           [this](const size_t downloaded, const size_t total) {

@@ -12,7 +12,7 @@ uint8_t CrossPointSettings::defaultUiScale() { return 1; }
 bool CrossPointSettings::saveToFile() const { return true; }
 
 namespace {
-// A fresh card starts with KOReader's catalogs; most tests want an empty list.
+// Most tests want an empty list (a fresh card starts with one too).
 void loadEmptyStore(OpdsServerStore& store) {
   Storage.reset();
   store.release();
@@ -21,39 +21,33 @@ void loadEmptyStore(OpdsServerStore& store) {
 }
 }  // namespace
 
-TEST(OpdsServerStoreTest, FreshCardStartsWithKOReaderCatalogsOnce) {
+TEST(OpdsServerStoreTest, FreshCardStartsEmptyAndStaysEmpty) {
   Storage.reset();
   auto& store = OPDS_STORE;
   store.release();
   ASSERT_TRUE(store.loadFromFile());
-  size_t seeded = 0;
-  for (const auto& preset : OPDS_PRESETS) {
-    ASSERT_LT(seeded, store.getCount());
-    EXPECT_EQ(store.getServer(seeded)->name, preset.name);
-    EXPECT_EQ(store.getServer(seeded)->url, preset.url);
-    EXPECT_TRUE(store.getServer(seeded)->username.empty());
-    ++seeded;
-  }
-  EXPECT_EQ(store.getCount(), seeded);
-  EXPECT_EQ(seeded, 7u);  // all of KOReader's defaults
+  EXPECT_EQ(store.getCount(), 0u);
+  EXPECT_EQ(OPDS_PRESET_COUNT, 7u);  // KOReader's catalogs stay in Add Server
   EXPECT_LT(OPDS_PRESET_COUNT, OpdsServerStore::MAX_SERVERS);
 
-  // Removing every catalog is kept: the defaults are not added back.
-  while (store.getCount() > 0) ASSERT_TRUE(store.removeServer(0));
+  // The empty list is saved: the next boot does not seed anything either.
   store.release();
   ASSERT_TRUE(store.loadFromFile());
   EXPECT_EQ(store.getCount(), 0u);
 }
 
-// A card seeded by an earlier build, then cut down to three catalogs by the
-// build after it, gets the removed KOReader catalogs back once.
-TEST(OpdsServerStoreTest, SeededCardGetsRemovedDefaultsBackOnce) {
+// A card seeded by an earlier build loses the KOReader catalogs once; the
+// reader's own servers and catalogs with a login stay.
+TEST(OpdsServerStoreTest, EarlierCardDropsUnusedDefaultsOnce) {
   JsonDocument doc;
+  doc["catalogs"] = 2;
   auto arr = doc["servers"].to<JsonArray>();
   const char* old[][2] = {{"Project Gutenberg", "https://m.gutenberg.org/ebooks.opds/?format=opds"},
                           {"My Calibre", "http://calibre.local/opds"},
                           {"Fireside Folio", "https://firesidefolio.com/opds/catalog/v2"},
-                          {"ManyBooks", "http://manybooks.net/opds/index.php"}};
+                          {"ManyBooks", "http://manybooks.net/opds/index.php"},
+                          {"Internet Archive", "https://bookserver.archive.org/"},
+                          {"Gallica (French)", "https://gallica.bnf.fr/opds"}};
   for (const auto& entry : old) {
     auto obj = arr.add<JsonObject>();
     obj["name"] = entry[0];
@@ -68,22 +62,19 @@ TEST(OpdsServerStoreTest, SeededCardGetsRemovedDefaultsBackOnce) {
   auto& store = OPDS_STORE;
   loadEmptyStore(store);
   ASSERT_TRUE(store.fromJson(doc));
-  ASSERT_EQ(store.getCount(), 8u);
-  EXPECT_EQ(store.getServer(0)->url, "https://www.gutenberg.org/ebooks.opds/");
-  EXPECT_EQ(store.getServer(1)->name, "My Calibre");
-  EXPECT_EQ(store.getServer(3)->url, "https://manybooks.net/opds/index.php");
-  EXPECT_EQ(store.getServer(4)->username, "patron@example.org");
-  EXPECT_EQ(store.getServer(5)->name, "Internet Archive");
-  EXPECT_EQ(store.getServer(6)->name, "textos.info (Spanish)");
-  EXPECT_EQ(store.getServer(7)->name, "Gallica (French)");
+  ASSERT_EQ(store.getCount(), 2u);
+  EXPECT_EQ(store.getServer(0)->name, "My Calibre");
+  EXPECT_EQ(store.getServer(1)->username, "patron@example.org");
 
-  // Saved with the catalog version: removing one now is kept.
+  // Saved with the catalog version: a catalog added again now is kept.
   JsonDocument saved;
   store.toJson(saved);
-  EXPECT_EQ(saved["catalogs"].as<int>(), 2);
-  saved["servers"].as<JsonArray>().remove(7);
+  EXPECT_EQ(saved["catalogs"].as<int>(), 3);
+  auto again = saved["servers"].as<JsonArray>().add<JsonObject>();
+  again["name"] = "Fireside Folio";
+  again["url"] = "https://firesidefolio.com/opds/catalog/v2";
   ASSERT_TRUE(store.fromJson(saved));
-  EXPECT_EQ(store.getCount(), 7u);
+  EXPECT_EQ(store.getCount(), 3u);
 }
 
 // A list with only the user's own servers is not given the catalogs.

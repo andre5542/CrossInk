@@ -14,7 +14,8 @@ It covers the parts of the Storyteller API that CrossInk uses:
                                              Storyteller's shape (an ebook and a
                                              readaloud entry per book, summaries,
                                              thumbnails, thr:count on the folder row);
-                                             --audio-only K adds K audiobook-only books
+                                             --audio-only K adds K audiobook-only books,
+                                             --readaloud-only K adds K read-aloud-only books
   POST /api/v2/device/start, /device/token   "Link with code" (approved at once;
                                              --pending-polls N waits N polls first;
                                              --lose-link-replies N drops the approving reply)
@@ -394,7 +395,7 @@ class Handler(BaseHTTPRequestHandler):
   </entry>""" for n, name in enumerate(names))
         if kind == "collections" and ARGS.collection and page == 1:
             # Storyteller's count includes books in formats the feed leaves out.
-            total = ARGS.collection + ARGS.audio_only
+            total = ARGS.collection + ARGS.audio_only + ARGS.readaloud_only
             entries = f"""  <entry>
     <title>Big collection</title>
     <id>/opds/v1/collections/big/books</id>
@@ -419,6 +420,7 @@ class Handler(BaseHTTPRequestHandler):
         now = iso_now()
         books = [(f"Collected {i:04d}", "ebook") for i in range(ARGS.collection)]
         books += [(f"Listened {i:04d}", "audiobook") for i in range(ARGS.audio_only)]
+        books += [(f"Narrated {i:04d}", "readaloud") for i in range(ARGS.readaloud_only)]
         books.sort()
         next_link = ""
         if ARGS.page_size:
@@ -437,7 +439,7 @@ class Handler(BaseHTTPRequestHandler):
             uid = book_uuid("big:" + title)
             BOOKS.setdefault(uid, {"uuid": uid, "title": title, "author": "Mock", "path": first["path"],
                                    "stem": title + " - Mock"})
-            formats = ["ebook", "readaloud"] if kind == "ebook" else ["audiobook"]
+            formats = {"ebook": ["ebook", "readaloud"], "readaloud": ["readaloud"]}.get(kind, ["audiobook"])
             for fmt in formats:
                 suffix = "" if fmt == "ebook" else f" ({fmt})"
                 mime = "application/audiobook+zip" if fmt == "audiobook" else "application/epub+zip"
@@ -545,6 +547,8 @@ def main():
                         help="serve a 'Big collection' of this many books (Storyteller's feed shape)")
     parser.add_argument("--audio-only", type=int, default=0,
                         help="audiobook-only books in the big collection (counted, not readable)")
+    parser.add_argument("--readaloud-only", type=int, default=0,
+                        help="read-aloud-only books in the big collection (never downloaded)")
     ARGS = parser.parse_args()
     load_books(ARGS.books)
     if BOOKS and ARGS.virtual:

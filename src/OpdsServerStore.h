@@ -30,8 +30,9 @@ struct OpdsServer {
 };
 
 // KOReader's default OPDS catalogs (plugins/opds.koplugin/main.lua), in its
-// order. A fresh card starts with all of them; "Add Server" offers any that
-// are missing. Names are the catalogs' own and are not translated.
+// order. "Add Server" offers any that are missing; none is listed until the
+// reader adds it (none has worked reliably on the X3/X4 yet). Names are the
+// catalogs' own and are not translated.
 struct OpdsPreset {
   const char* name;
   const char* url;
@@ -66,8 +67,8 @@ class OpdsServerStore : public PersistableStore<OpdsServerStore> {
 
   OpdsServerStore() = default;
   bool migrateFromSettings();
-  bool seedDefaults();
-  void restoreDefaults(bool& changed);
+  bool saveEmptyList();
+  void pruneDefaults(bool& changed);
 
   friend class PersistableStore<OpdsServerStore>;
 
