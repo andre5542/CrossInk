@@ -5,7 +5,7 @@ It covers the parts of the Storyteller API that CrossInk uses:
 
   POST /api/v2/token                         form login -> bearer token
   GET  /api/v2/books?search=&limit=&offset=  library list (JSON)
-  GET  /api/v2/books/<uuid>/files?format=    book download (--slow-download S spreads it over S seconds)
+  GET  /api/v2/books/<uuid>/files?format=    book download, Range/If-Range aware (--slow-download S spreads it over S seconds)
   GET  /api/v3/books/<uuid>/progress?format= reading position (404 when none)
   POST /api/v3/books/<uuid>/progress?format= save a reading position
   GET  /opds/v1, /opds/v1/books              OPDS 1.2 Atom feeds (Basic or bearer)
@@ -314,9 +314,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(404, {"message": "Not found"})
             with open(book["path"], "rb") as f:
                 data = f.read()
-            self.send_response(200)
+            # Single byte ranges with an ETag/If-Range, as Storyteller's files route serves them.
+            stat = os.stat(book["path"])
+            etag = '"%x-%x"' % (int(stat.st_mtime), stat.st_size)
+            start = 0
+            ranged = re.fullmatch(r"bytes=(\d+)-", self.headers.get("Range", "").strip())
+            if_range = self.headers.get("If-Range")
+            if ranged and (not if_range or if_range == etag):
+                start = int(ranged.group(1))
+                if start >= len(data):
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{len(data)}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+            total = len(data)
+            data = data[start:]
+            self.send_response(206 if start else 200)
             self.send_header("Content-Type", "application/epub+zip")
             self.send_header("Content-Disposition", f'attachment; filename="{book["stem"]}.epub"')
+            self.send_header("ETag", etag)
+            self.send_header("Accept-Ranges", "bytes")
+            if start:
+                self.send_header("Content-Range", f"bytes {start}-{total - 1}/{total}")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             if ARGS.slow_download > 0:

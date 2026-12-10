@@ -34,7 +34,9 @@
  * A catalog request does not wait for the whole book: between network buffers
  * the worker hands the lock over and pauses (its connection stays open) until
  * the page has loaded, as long as the heap has room for a second connection
- * (see CATALOG_YIELD_MIN_*); otherwise the page waits for the book as before.
+ * (see CATALOG_YIELD_MIN_*). Without that room it closes its connection
+ * instead, keeps the part of the book already on the card, and continues it
+ * with a Range request once the page has loaded.
  *
  * Cancelling a book overwrites the first byte of its line with '#', which
  * every reader of the queue skips; the book in flight is aborted.
@@ -90,6 +92,11 @@ class OpdsDownloadQueue {
   }
   // Key of the book in flight (keyFor() of its queued URL), 0 when idle.
   uint32_t currentBook() const { return currentBook_.load(); }
+  // Title of the book in flight ("" when idle), copied into `out`.
+  void currentTitle(char* out, size_t capacity);
+  // Average speed of the book in flight since it (re)connected, in bytes per
+  // second; 0 until a second of data has arrived.
+  uint32_t bytesPerSecond() const;
   static uint32_t keyFor(const char* url, size_t length);
   static uint32_t keyFor(const char* url) { return keyFor(url, std::strlen(url)); }
 
@@ -143,8 +150,8 @@ class OpdsDownloadQueue {
   // between buffers of a book (pausing its own connection) while this is set.
   std::atomic<uint8_t> catalogWaiting_{0};
   // Called by the worker between buffers while it holds netMutex_.
-  void yieldToCatalog();
-  bool catalogYieldRefused_ = false;  // worker only: logged once per book
+  // False when the page needs the book to close its connection first.
+  bool yieldToCatalog();
   // FNV-1a of the URL in flight (0 when idle), and of a book to abort.
   std::atomic<uint32_t> currentBook_{0};
   std::atomic<uint32_t> skipBook_{0};
@@ -158,6 +165,13 @@ class OpdsDownloadQueue {
   std::atomic<uint32_t> generation_{0};
   std::atomic<uint32_t> bytesDone_{0};
   std::atomic<uint32_t> bytesTotal_{0};
+  // Speed: bytes and time of the first progress report of this connection.
+  std::atomic<uint32_t> rateStartBytes_{0};
+  std::atomic<uint32_t> rateStartMs_{0};
+  // Guarded by fileMutex_ (FileLock).
+  char currentTitle_[96] = {};
+  // Books since the last free-space check (a FAT scan that can take seconds).
+  uint8_t booksSinceSpaceCheck_ = 0;
   // Books not yet attempted, or -1 until counted: counting reads the whole
   // queue, which the menu and badges would otherwise do on every refresh.
   std::atomic<int32_t> remaining_{-1};

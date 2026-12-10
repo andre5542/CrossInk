@@ -788,6 +788,84 @@ void rememberDownload(const std::string& url, const std::string& path) {
   LOG_INF(TAG, "Remembered %s as Storyteller book %s (%s)", baseName(path), ref.uuid, ref.format);
 }
 
+namespace {
+// Calls `visit` with each complete map line (no newline), in file order.
+template <typename Visit>
+bool forEachMapLine(Visit&& visit) {
+  FsFile file;
+  if (!Storage.exists(MAP_PATH)) return true;
+  if (!Storage.openFileForRead(TAG, MAP_PATH, file)) return false;
+  const auto line = makeUniqueNoThrow<char[]>(MAP_LINE_CAP);
+  if (!line) {
+    LOG_ERR(TAG, "Cannot allocate %u bytes for the book map", static_cast<unsigned>(MAP_LINE_CAP));
+    file.close();
+    return false;
+  }
+  size_t length = 0;
+  bool overflow = false;
+  char chunk[64];
+  int read;
+  while ((read = file.read(chunk, sizeof(chunk))) > 0) {
+    for (int i = 0; i < read; ++i) {
+      if (chunk[i] == '\n') {
+        line[length] = '\0';
+        if (!overflow) visit(line.get(), length);
+        length = 0;
+        overflow = false;
+      } else if (length + 1 < MAP_LINE_CAP) {
+        line[length++] = chunk[i];
+      } else {
+        overflow = true;
+      }
+    }
+  }
+  return file.close();
+}
+
+// "uuid\tformat" of a map line, or empty when the line is not one.
+std::string mapLineBook(const char* line) {
+  const char* tab = std::strchr(line, '\t');
+  if (!tab || tab - line != static_cast<ptrdiff_t>(UUID_LEN) || !isUuid(line, UUID_LEN)) return {};
+  const char* end = std::strchr(tab + 1, '\t');
+  return end ? std::string(line, static_cast<size_t>(end - line)) : std::string{};
+}
+}  // namespace
+
+size_t forgetDownloads(const std::vector<std::string>& fileNames) {
+  if (fileNames.empty() || !Storage.exists(MAP_PATH)) return 0;
+  // Pass 1: the books saved under these names.
+  std::vector<std::string> books;
+  const bool read = forEachMapLine([&](const char* line, size_t) {
+    const char* name = std::strrchr(line, '\t');
+    if (!name || !*++name) return;
+    if (std::find(fileNames.begin(), fileNames.end(), name) == fileNames.end()) return;
+    std::string book = mapLineBook(line);
+    if (!book.empty() && std::find(books.begin(), books.end(), book) == books.end()) books.push_back(std::move(book));
+  });
+  if (!read || books.empty()) return 0;
+  // Pass 2: copy every other line, then replace the map.
+  static constexpr const char* TMP_PATH = "/.crosspoint/storyteller_books.tsv.tmp";
+  Storage.remove(TMP_PATH);
+  HalFile out = Storage.open(TMP_PATH, O_WRONLY | O_CREAT | O_TRUNC);
+  if (!out) {
+    LOG_ERR(TAG, "Cannot rewrite the book map");
+    return 0;
+  }
+  bool ok = true;
+  const bool copied = forEachMapLine([&](const char* line, const size_t length) {
+    const std::string book = mapLineBook(line);
+    if (!book.empty() && std::find(books.begin(), books.end(), book) != books.end()) return;
+    ok = ok && out.write(line, length) == length && out.write("\n", 1) == 1;
+  });
+  ok = out.close() && copied && ok;
+  if (!ok || !Storage.remove(MAP_PATH) || !Storage.rename(TMP_PATH, MAP_PATH)) {
+    LOG_ERR(TAG, "Cannot replace the book map");
+    return 0;
+  }
+  LOG_INF(TAG, "Forgot %u deleted Storyteller books", static_cast<unsigned>(books.size()));
+  return books.size();
+}
+
 size_t forEachMappedBook(const size_t offset,
                          void (*visit)(const char* uuid, const char* format, const char* fileName, void* context),
                          void* context) {

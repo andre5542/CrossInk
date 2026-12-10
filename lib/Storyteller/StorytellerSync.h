@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "KOReaderSyncClient.h"
 
@@ -61,6 +62,12 @@ Error updateProgress(const KOReaderProgress& progress);
 // Remembers the Storyteller book behind a downloaded file when `url` is a
 // Storyteller download link (/api/v2/books/<uuid>/files?format=...).
 void rememberDownload(const std::string& url, const std::string& path);
+
+// Forgets the Storyteller books saved under these file names (base names, as
+// rememberDownload records them) after the files were deleted, so lists stop
+// showing them as downloaded. Drops every map line of those books (any name
+// or format line they had). Returns how many books were forgotten.
+size_t forgetDownloads(const std::vector<std::string>& fileNames);
 
 // Room for a download format ("ebook", "readaloud") plus its terminator.
 constexpr size_t DOWNLOAD_FORMAT_LEN = 12;

@@ -26,6 +26,7 @@ Result AssetCompanionStore::prepare(const AssetCatalog::Metadata&, const AssetCa
   assert(downloads == 0 || companionResult == Result::Ok);
   return companionResult;
 }
+const char* HttpDownloader::lastFileErrorStep() { return ""; }
 HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& url, const std::string& destination,
                                                              ProgressCallback progress, bool*, const std::string&,
                                                              const std::string&, DownloadOptions options) {

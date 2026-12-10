@@ -56,4 +56,8 @@ Result discover(AssetCatalog::Kind kind, const AssetCatalog::Entry& entry, Sourc
 Result download(const AssetCatalog::Metadata& catalog, const AssetCatalog::Entry& entry, const Endpoints& endpoints,
                 bool overwriteApproved, const Callbacks& callbacks = {});
 const char* resultName(Result result);
+// Where the last download() failed, for example "payload/write" or
+// "licenses/open" (phase, then the SD step when the downloader reported one).
+// Shown next to the error on screen.
+const char* lastFailureStep();
 }  // namespace AssetDownloadService
