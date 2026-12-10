@@ -54,3 +54,7 @@ Refer to https://freeink.org/llms.txt for guidance.
 
 - OTA reads `andre5542/CrossInk` `/releases/latest` (`src/network/OtaUpdater.h`), which skips pre-releases. `.github/workflows/storyteller-firmware.yml` publishes each `main` push as `v<base>.<run number>` with `firmware-x3-x4.bin` / `firmware-x4-classic.bin`; the four-part version is what makes each build compare newer.
 - GitHub disables Actions on forks until re-enabled in the repo settings; with them off, pushes create no check suites at all. Workflow dispatch is refused from cloud sessions (403), so a build is started by merging a commit into `main`.
+
+## Simulator heap model
+
+- `simulator` enforces the X3/X4 heap, Wi-Fi/TLS costs and task stacks by default (`src/simulator/DeviceLimits.cpp`, wired by `scripts/simulator_device_limits.py`, which patches the `uxjulia/crossink-simulator` libdep at build time; andre5542/crosspoint-simulator is not what builds use). `CROSSPOINT_SIM_DEVICE_LIMITS=0` turns it off. A `[SIMHEAP] ... failed` line is a device-level OOM; on the 64-bit build confirm pointer-heavy cases with `pio run -e simulator-c3` (32-bit) before fixing. Docs: `docs/simulator-device-limits.md`.

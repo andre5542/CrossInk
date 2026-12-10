@@ -1,0 +1,24 @@
+# Heap calibration log for calibrate_heap.py.
+# Needs a Wi-Fi network already saved on the reader.
+# Run:  rig.py run scenarios/calibrate.txt --out rig-out
+#       calibrate_heap.py rig-out/serial.log --sim .pio/build/simulator/program
+
+reboot
+wait \[MEM\] Boot 20
+wait Entering activity: Home 20
+# Two idle [MEM] Periodic samples on the home screen (one every 10 s).
+sleep 25
+
+# File Transfer (Home row 3), then the first network mode joins saved Wi-Fi.
+key DOWN
+key DOWN
+key CONFIRM
+sleep 2
+key CONFIRM
+wait STA event: got IP 40
+# Two [MEM] samples with Wi-Fi up.
+sleep 25
+shot calibrate-wifi
+key BACK
+sleep 2
+key BACK
