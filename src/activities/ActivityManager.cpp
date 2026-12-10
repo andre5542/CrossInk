@@ -1297,7 +1297,15 @@ void ActivityManager::popActivity() {
   pendingAction = PendingAction::Pop;
 }
 
-bool ActivityManager::preventAutoSleep() const { return currentActivity && currentActivity->preventAutoSleep(); }
+bool ActivityManager::preventAutoSleep() const {
+  if (currentActivity && currentActivity->preventAutoSleep()) return true;
+  // A popup over a screen that is still working (the Storyteller library
+  // downloading in the background under "Open the book now?") must not let
+  // the reader fall asleep and drop that work.
+  return std::any_of(stackActivities.begin(), stackActivities.end(), [](const std::unique_ptr<Activity>& activity) {
+    return activity && activity->preventAutoSleep();
+  });
+}
 
 bool ActivityManager::requiresExclusiveStorageLoop() const {
   return currentActivity && currentActivity->requiresExclusiveStorageLoop();

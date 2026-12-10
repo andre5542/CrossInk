@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <utility>
 
 #include "CrossPointSettings.h"
@@ -16,9 +17,9 @@ constexpr char FILENAME_FORMAT_AUTHOR_TITLE[] = "author_title";
 constexpr char FILENAME_FORMAT_TITLE_AUTHOR[] = "title_author";
 constexpr char FILENAME_FORMAT_SERVER[] = "server_filename";
 
-// Version 3 (\"catalogs\": 3): only Project Gutenberg is listed by default.
-// A card from an earlier version loses the other KOReader catalogs once,
-// unless the reader signed in to one or changed its address.
+// Version 3 (\"catalogs\": 3): no catalog is listed by default. A card from
+// an earlier version loses the KOReader catalogs it was given once, unless the
+// reader signed in to one or changed its address.
 constexpr int CATALOGS_VERSION = 3;
 
 // Addresses an earlier build wrote for a preset. Matching one marks the card
@@ -168,44 +169,33 @@ bool OpdsServerStore::loadFromFile() {
     return true;
   }
 
-  // First run: start with KOReader's catalogs, as KOReader does. Once
-  // opds.json exists (even with every server removed) this never runs again.
-  return seedDefaults();
+  // First run: an empty list. "Add Server" offers KOReader's catalogs.
+  return saveEmptyList();
 }
 
 // A card whose list still holds one of the catalogs a fresh card starts with
 // was seeded by an earlier build: add back the catalogs it is missing. A card
 // that only holds the user's own servers is left alone.
 void OpdsServerStore::pruneDefaults(bool& changed) {
-  const auto unseeded = [](const OpdsServer& server) {
+  const auto untouchedPreset = [](const OpdsServer& server) {
     if (!server.username.empty() || !server.password.empty()) return false;  // the reader's own login
-    for (size_t i = OPDS_SEEDED_PRESET_COUNT; i < OPDS_PRESET_COUNT; ++i) {
-      if (server.name == OPDS_PRESETS[i].name && server.url == OPDS_PRESETS[i].url) return true;
-    }
-    return false;
+    return std::any_of(std::begin(OPDS_PRESETS), std::end(OPDS_PRESETS), [&server](const OpdsPreset& preset) {
+      return server.name == preset.name && server.url == preset.url;
+    });
   };
   const auto before = servers.size();
-  servers.erase(std::remove_if(servers.begin(), servers.end(), unseeded), servers.end());
+  servers.erase(std::remove_if(servers.begin(), servers.end(), untouchedPreset), servers.end());
   if (servers.size() != before) {
     LOG_INF("OPS", "Removed %zu default catalogs", before - servers.size());
     changed = true;
   }
 }
 
-bool OpdsServerStore::seedDefaults() {
-  servers.reserve(OPDS_SEEDED_PRESET_COUNT);
-  for (size_t i = 0; i < OPDS_SEEDED_PRESET_COUNT; ++i) {
-    OpdsServer server;
-    server.name = OPDS_PRESETS[i].name;
-    server.url = OPDS_PRESETS[i].url;
-    servers.push_back(std::move(server));
-  }
-  if (saveToFile()) {
-    LOG_INF("OPS", "Added %zu default OPDS catalogs", servers.size());
-    return true;
-  }
-  LOG_ERR("OPS", "Cannot save default OPDS catalogs");
-  servers.clear();
+bool OpdsServerStore::saveEmptyList() {
+  // Records the catalog version, so a later build does not treat this card
+  // as one from before the defaults were removed.
+  if (saveToFile()) return true;
+  LOG_ERR("OPS", "Cannot save the OPDS server list");
   return false;
 }
 

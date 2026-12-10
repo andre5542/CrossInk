@@ -12,7 +12,7 @@ uint8_t CrossPointSettings::defaultUiScale() { return 1; }
 bool CrossPointSettings::saveToFile() const { return true; }
 
 namespace {
-// A fresh card starts with KOReader's catalogs; most tests want an empty list.
+// Most tests want an empty list (a fresh card starts with one too).
 void loadEmptyStore(OpdsServerStore& store) {
   Storage.reset();
   store.release();
@@ -21,27 +21,23 @@ void loadEmptyStore(OpdsServerStore& store) {
 }
 }  // namespace
 
-TEST(OpdsServerStoreTest, FreshCardStartsWithGutenbergOnlyOnce) {
+TEST(OpdsServerStoreTest, FreshCardStartsEmptyAndStaysEmpty) {
   Storage.reset();
   auto& store = OPDS_STORE;
   store.release();
   ASSERT_TRUE(store.loadFromFile());
-  ASSERT_EQ(store.getCount(), OPDS_SEEDED_PRESET_COUNT);
-  EXPECT_EQ(store.getServer(0)->name, "Project Gutenberg");
-  EXPECT_EQ(store.getServer(0)->url, OPDS_PRESETS[0].url);
-  EXPECT_TRUE(store.getServer(0)->username.empty());
-  EXPECT_EQ(OPDS_PRESET_COUNT, 7u);  // all of KOReader's defaults stay in Add Server
+  EXPECT_EQ(store.getCount(), 0u);
+  EXPECT_EQ(OPDS_PRESET_COUNT, 7u);  // KOReader's catalogs stay in Add Server
   EXPECT_LT(OPDS_PRESET_COUNT, OpdsServerStore::MAX_SERVERS);
 
-  // Removing every catalog is kept: the defaults are not added back.
-  while (store.getCount() > 0) ASSERT_TRUE(store.removeServer(0));
+  // The empty list is saved: the next boot does not seed anything either.
   store.release();
   ASSERT_TRUE(store.loadFromFile());
   EXPECT_EQ(store.getCount(), 0u);
 }
 
-// A card seeded by an earlier build loses the unused KOReader catalogs once;
-// the reader's own servers and catalogs with a login stay.
+// A card seeded by an earlier build loses the KOReader catalogs once; the
+// reader's own servers and catalogs with a login stay.
 TEST(OpdsServerStoreTest, EarlierCardDropsUnusedDefaultsOnce) {
   JsonDocument doc;
   doc["catalogs"] = 2;
@@ -66,10 +62,9 @@ TEST(OpdsServerStoreTest, EarlierCardDropsUnusedDefaultsOnce) {
   auto& store = OPDS_STORE;
   loadEmptyStore(store);
   ASSERT_TRUE(store.fromJson(doc));
-  ASSERT_EQ(store.getCount(), 3u);
-  EXPECT_EQ(store.getServer(0)->url, "https://www.gutenberg.org/ebooks.opds/");
-  EXPECT_EQ(store.getServer(1)->name, "My Calibre");
-  EXPECT_EQ(store.getServer(2)->username, "patron@example.org");
+  ASSERT_EQ(store.getCount(), 2u);
+  EXPECT_EQ(store.getServer(0)->name, "My Calibre");
+  EXPECT_EQ(store.getServer(1)->username, "patron@example.org");
 
   // Saved with the catalog version: a catalog added again now is kept.
   JsonDocument saved;
@@ -79,7 +74,7 @@ TEST(OpdsServerStoreTest, EarlierCardDropsUnusedDefaultsOnce) {
   again["name"] = "Fireside Folio";
   again["url"] = "https://firesidefolio.com/opds/catalog/v2";
   ASSERT_TRUE(store.fromJson(saved));
-  EXPECT_EQ(store.getCount(), 4u);
+  EXPECT_EQ(store.getCount(), 3u);
 }
 
 // A list with only the user's own servers is not given the catalogs.
