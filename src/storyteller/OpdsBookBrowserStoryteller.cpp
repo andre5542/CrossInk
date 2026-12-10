@@ -34,6 +34,16 @@
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
 #include "activities/browser/OpdsBookBrowserActivity.h"
+
+namespace {
+// Only Storyteller's plain ebook is downloaded: a read-aloud copy carries the
+// whole narration (often hundreds of MB), too much for the reader's Wi-Fi and
+// card, and an audiobook is not readable.
+bool hasPlainEbook(const std::string& href) {
+  std::string url = href;
+  return StorytellerSync::keepEbookOnly(url);
+}
+}  // namespace
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
@@ -301,6 +311,7 @@ void OpdsBookBrowserActivity::addDownloadAllRow() {
   size_t missing = 0;
   for (size_t i = 0; i < entryCount; ++i) {
     if (preferredCopy(i) != static_cast<int>(i)) continue;  // not a book, or another copy of one
+    if (!hasPlainEbook(entries[i].href)) continue;          // read-aloud or audio only: never downloaded
     bool onCard = downloaded.test(i) || queued.test(i);
     for (size_t j = 0; j < entryCount && !onCard; ++j) {
       onCard = j != i && entries[j].type == OpdsEntryType::BOOK && !entries[j].id.empty() &&
@@ -473,8 +484,14 @@ void OpdsBookBrowserActivity::startDownloadAll() {
     return;
   }
   size_t added = 0;
+  size_t noEbook = 0;  // books with only a read-aloud or audio copy, skipped
   auto flush = [&]() {
-    if (pending->set && queueBook(pending->book, pending->feedUrl)) ++added;
+    if (pending->set && !hasPlainEbook(pending->book.href)) {
+      LOG_INF("OPDS", "Download all: no plain ebook for %s", pending->book.title.c_str());
+      ++noEbook;
+    } else if (pending->set && queueBook(pending->book, pending->feedUrl)) {
+      ++added;
+    }
     pending->set = false;
   };
   refreshMappedBooks();
@@ -588,7 +605,10 @@ void OpdsBookBrowserActivity::startDownloadAll() {
   showLoadingBeforeFetch();
   fetchFeed(currentPath);
   if (OpdsDownloadQueue::instance().remaining() > 0) startQueue();
-  if (failure == HttpDownloader::OK && !queueFull) return;
+  if (failure == HttpDownloader::OK && !queueFull) {
+    if (noEbook > 0) showSkippedNoEbook(noEbook);
+    return;
+  }
   RenderLock lock;
   if (failure == HttpDownloader::UNAUTHORIZED && linkedAccount()) {
     state = BrowserState::ERROR;
@@ -624,6 +644,20 @@ void OpdsBookBrowserActivity::startDownloadAll() {
     }
     startDownloadAll();
   });
+}
+
+void OpdsBookBrowserActivity::showSkippedNoEbook(const size_t count) {
+  RenderLock lock;
+  if (state != BrowserState::BROWSING) return;  // the list did not reload; its error shows instead
+  char heading[64];
+  snprintf(heading, sizeof(heading), tr(STR_DOWNLOAD_ALL_SKIPPED_FORMAT), static_cast<int>(count));
+  auto dialog = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, heading, tr(STR_DOWNLOAD_ALL_NO_EBOOK));
+  if (!dialog) {
+    LOG_ERR("OPDS", "Cannot allocate the skipped-books notice");
+    return;
+  }
+  dialog->setOptionLabels(StrId::STR_OK, StrId::STR_OK);
+  startActivityForResult(std::move(dialog), [this](const ActivityResult&) { requestUpdate(); });
 }
 
 void OpdsBookBrowserActivity::startQueue() {

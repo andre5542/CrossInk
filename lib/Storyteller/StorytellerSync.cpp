@@ -767,11 +767,11 @@ bool parseDownloadLink(const std::string_view url, char* uuid, char* format) {
   return true;
 }
 
-bool keepReadableCopy(std::string& url) {
+bool keepEbookOnly(std::string& url) {
   char uuid[UUID_LEN + 1];
   char format[DOWNLOAD_FORMAT_LEN];
   if (!parseDownloadLink(url, uuid, format)) return true;
-  if (std::strcmp(format, "ebook") != 0 && std::strcmp(format, "readaloud") != 0) return false;
+  if (std::strcmp(format, "ebook") != 0) return false;
   if (url.find("format=") == std::string::npos) {
     const size_t hash = url.find('#');
     const std::string add = std::string(url.find('?') == std::string::npos ? "?" : "&") + "format=ebook";

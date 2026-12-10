@@ -30,8 +30,9 @@ struct OpdsServer {
 };
 
 // KOReader's default OPDS catalogs (plugins/opds.koplugin/main.lua), in its
-// order. A fresh card starts with all of them; "Add Server" offers any that
-// are missing. Names are the catalogs' own and are not translated.
+// order. "Add Server" offers any that are missing; a fresh card starts with
+// Project Gutenberg only (the first). Names are the catalogs' own and are not
+// translated.
 struct OpdsPreset {
   const char* name;
   const char* url;
@@ -50,6 +51,10 @@ inline constexpr OpdsPreset OPDS_PRESETS[] = {
     {"Gallica (French)", "https://gallica.bnf.fr/opds"},
 };
 inline constexpr size_t OPDS_PRESET_COUNT = sizeof(OPDS_PRESETS) / sizeof(OPDS_PRESETS[0]);
+// Seeded on a fresh card. Standard Ebooks, ManyBooks, Gallica and Internet
+// Archive answer CrossInk with a login page or an error, and the rest are
+// rarely wanted, so they are offered by "Add Server" rather than listed.
+inline constexpr size_t OPDS_SEEDED_PRESET_COUNT = 1;
 
 // Missing fields preserve current values; legacy server_filename enables the toggle.
 bool applyOpdsFilenameSettings(JsonVariantConst object, OpdsServer& server);
@@ -67,7 +72,7 @@ class OpdsServerStore : public PersistableStore<OpdsServerStore> {
   OpdsServerStore() = default;
   bool migrateFromSettings();
   bool seedDefaults();
-  void restoreDefaults(bool& changed);
+  void pruneDefaults(bool& changed);
 
   friend class PersistableStore<OpdsServerStore>;
 

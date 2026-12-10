@@ -16,10 +16,10 @@ constexpr char FILENAME_FORMAT_AUTHOR_TITLE[] = "author_title";
 constexpr char FILENAME_FORMAT_TITLE_AUTHOR[] = "title_author";
 constexpr char FILENAME_FORMAT_SERVER[] = "server_filename";
 
-// Version 2 (\"catalogs\": 2): every KOReader catalog is in OPDS_PRESETS.
-// A card seeded by version 1 had ManyBooks, Gallica and Standard Ebooks
-// removed by the build that followed it; they are offered back once.
-constexpr int CATALOGS_VERSION = 2;
+// Version 3 (\"catalogs\": 3): only Project Gutenberg is listed by default.
+// A card from an earlier version loses the other KOReader catalogs once,
+// unless the reader signed in to one or changed its address.
+constexpr int CATALOGS_VERSION = 3;
 
 // Addresses an earlier build wrote for a preset. Matching one marks the card
 // as seeded with defaults, and the address moves to the current one.
@@ -32,12 +32,6 @@ constexpr EarlierPreset EARLIER_PRESETS[] = {
     {"Project Gutenberg", "https://m.gutenberg.org/ebooks.opds/?format=opds", "https://www.gutenberg.org/ebooks.opds/"},
     {"ManyBooks", "http://manybooks.net/opds/index.php", "https://manybooks.net/opds/index.php"},
 };
-
-bool isDefaultCatalog(const OpdsServer& server) {
-  for (const auto& preset : OPDS_PRESETS)
-    if (server.name == preset.name && server.url == preset.url) return true;
-  return false;
-}
 
 // Moves an earlier preset address to the current one. Entries with a login
 // are the user's own and stay as they are.
@@ -147,7 +141,7 @@ bool OpdsServerStore::fromJson(JsonVariantConst doc) {
   }
 
   if ((doc["catalogs"] | 0) < CATALOGS_VERSION) {
-    restoreDefaults(needsResave);
+    pruneDefaults(needsResave);
     needsResave = true;  // record the version so this runs once
   }
 
@@ -182,28 +176,28 @@ bool OpdsServerStore::loadFromFile() {
 // A card whose list still holds one of the catalogs a fresh card starts with
 // was seeded by an earlier build: add back the catalogs it is missing. A card
 // that only holds the user's own servers is left alone.
-void OpdsServerStore::restoreDefaults(bool& changed) {
-  if (std::none_of(servers.begin(), servers.end(), isDefaultCatalog)) return;
-  for (const auto& preset : OPDS_PRESETS) {
-    if (servers.size() >= MAX_SERVERS) break;
-    const bool present = std::any_of(servers.begin(), servers.end(),
-                                     [&preset](const OpdsServer& server) { return server.url == preset.url; });
-    if (present) continue;
-    OpdsServer server;
-    server.name = preset.name;
-    server.url = preset.url;
-    servers.push_back(std::move(server));
+void OpdsServerStore::pruneDefaults(bool& changed) {
+  const auto unseeded = [](const OpdsServer& server) {
+    if (!server.username.empty() || !server.password.empty()) return false;  // the reader's own login
+    for (size_t i = OPDS_SEEDED_PRESET_COUNT; i < OPDS_PRESET_COUNT; ++i) {
+      if (server.name == OPDS_PRESETS[i].name && server.url == OPDS_PRESETS[i].url) return true;
+    }
+    return false;
+  };
+  const auto before = servers.size();
+  servers.erase(std::remove_if(servers.begin(), servers.end(), unseeded), servers.end());
+  if (servers.size() != before) {
+    LOG_INF("OPS", "Removed %zu default catalogs", before - servers.size());
     changed = true;
-    LOG_INF("OPS", "Restored default catalog: %s", preset.name);
   }
 }
 
 bool OpdsServerStore::seedDefaults() {
-  servers.reserve(OPDS_PRESET_COUNT);
-  for (const auto& preset : OPDS_PRESETS) {
+  servers.reserve(OPDS_SEEDED_PRESET_COUNT);
+  for (size_t i = 0; i < OPDS_SEEDED_PRESET_COUNT; ++i) {
     OpdsServer server;
-    server.name = preset.name;
-    server.url = preset.url;
+    server.name = OPDS_PRESETS[i].name;
+    server.url = OPDS_PRESETS[i].url;
     servers.push_back(std::move(server));
   }
   if (saveToFile()) {

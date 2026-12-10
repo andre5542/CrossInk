@@ -96,7 +96,7 @@ struct CatalogDouble {
 struct OpdsBookBrowserActivity {
   CatalogDouble catalogClient;
   enum class BrowserState { ERROR, BROWSING };
-  static constexpr size_t OPDS_BROWSER_ENTRY_CAPACITY = MAX_OPDS_FEED_ENTRIES + 2;
+  static constexpr size_t OPDS_BROWSER_ENTRY_CAPACITY = MAX_OPDS_FEED_ENTRIES + 3;
   std::unique_ptr<OpdsEntry[]> entries;
   size_t entryCount = 0;
   bool uiReady = true, hasPrevPageRow = false, hasNextPageRow = false;
