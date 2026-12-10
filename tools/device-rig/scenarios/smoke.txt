@@ -1,0 +1,40 @@
+# Smoke test for an X3/X4 running the device-rig build.
+# Key sequences were worked out in the simulator (same home-screen layout).
+# Run:  rig.py run scenarios/smoke.txt --out rig-out [--camera 0]
+
+reboot
+wait \[MEM\] Boot 20
+wait Entering activity: Home 20
+sleep 2
+shot 01-home
+
+# Settings: Home row 4, tabs cycle with Right
+key DOWN
+key DOWN
+key DOWN
+key CONFIRM
+wait Entering activity: Settings 10
+sleep 1
+shot 02-settings
+key RIGHT
+key RIGHT
+key RIGHT
+sleep 1
+shot 03-settings-system
+key BACK
+wait Entering activity: Home 10
+
+# Library (file browser): Home row 2
+key DOWN
+key CONFIRM
+wait Entering activity: FileBrowser 10
+sleep 1
+shot 04-library
+key BACK
+wait Entering activity: Home 10
+
+# Wait for two memory samples on the home screen, then check the floors.
+sleep 21
+heap-min-free 60000
+heap-min-block 40000
+expect-no Guru Meditation|abort\(\)|PANIC|SIMHEAP
