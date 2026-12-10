@@ -76,6 +76,9 @@ class HttpDownloader {
           transport(transport) {}
 
     Session* session = nullptr;       // Borrowed; default preserves one-request lifetime.
+    // Connect, header and idle-read timeout for one request; 0 keeps the
+    // default (60 s). Catalog pages use less so a dead server fails sooner.
+    uint32_t timeoutMs = 0;
     std::string* finalUrl = nullptr;  // Receives only a successful final response URL.
     uint8_t maxAttempts = 20;         // File reconnect budget, clamped to [1, 20].
     // Borrowed for the synchronous call; never forwarded to a different origin.

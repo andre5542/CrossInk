@@ -104,7 +104,13 @@ class OpdsDownloadQueue {
   // while the worker is idle; releases only what it took.
   class NetworkGuard {
    public:
-    NetworkGuard() : taken_(instance().lockNetwork()) {}
+    NetworkGuard() : taken_(instance().lockNetwork(nullptr, nullptr, cancelled_)) {}
+    // Waits like the default guard, but asks `cancel` every 100 ms while the
+    // worker holds the network: a page load the reader backs out of stops
+    // waiting (cancelled() is then true and nothing was taken).
+    using CancelPoll = bool (*)(void* context);
+    NetworkGuard(CancelPoll cancel, void* context) : taken_(instance().lockNetwork(cancel, context, cancelled_)) {}
+    bool cancelled() const { return cancelled_; }
     // Does not wait: busy() is true when the worker holds the network, so
     // optional work (covers) can try again later instead of stalling the UI
     // for a whole book download.
@@ -119,13 +125,14 @@ class OpdsDownloadQueue {
 
    private:
     bool busy_ = false;
+    bool cancelled_ = false;  // before taken_: lockNetwork() sets it while taken_ is initialized
     bool taken_;
   };
 
  private:
   OpdsDownloadQueue() = default;
 
-  bool lockNetwork();
+  bool lockNetwork(NetworkGuard::CancelPoll cancel, void* context, bool& cancelled);
   bool tryLockNetwork(bool& busy);
   void unlockNetwork();
   static void taskEntry(void* context);

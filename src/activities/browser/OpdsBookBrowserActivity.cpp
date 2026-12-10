@@ -5,6 +5,7 @@
 #include <FreeInkUIIcon.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
+#include <HalDisplay.h>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <LibraryBuilder.h>
@@ -19,6 +20,7 @@
 #include <strings.h>
 
 #include <algorithm>
+#include <optional>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -300,6 +302,13 @@ void OpdsBookBrowserActivity::loop() {
     } else if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
       navigateBack();
     }
+    return;
+  }
+
+  if (backAfterCancel) {
+    backAfterCancel = false;
+    loadCancelled = false;
+    navigateBack();
     return;
   }
 
@@ -693,6 +702,17 @@ void OpdsBookBrowserActivity::buildStatusScreen(UiApp::ScreenType& screen) {
     return;
   }
   // CHECK_WIFI / LOADING (and the brief child-activity handoff states).
+  if (state == BrowserState::LOADING) {
+    // "Loading", "Loading.", "Loading..", "Loading...": moves about once a
+    // second while a request runs, so a slow server does not look frozen.
+    std::string text = statusMessage;
+    while (!text.empty() && (text.back() == '.' || text.back() == ' ')) text.pop_back();
+    const uint8_t dots = loadingTick.load() % 4;
+    text.append(dots, '.');
+    text.append(3 - dots, ' ');  // keeps the centred text from shifting
+    screen.centeredText(text.c_str(), centered);
+    return;
+  }
   screen.centeredText(statusMessage.c_str(), centered);
 }
 
@@ -739,6 +759,42 @@ void OpdsBookBrowserActivity::render(RenderLock&&) {
   renderer.displayBuffer(screenTransitionRefresh.modeFor(static_cast<uint8_t>(state)));
 }
 
+bool OpdsBookBrowserActivity::pollLoading() {
+  if (loadCancelled) return true;
+  // The main loop is inside this request, so read the buttons here. Only a
+  // release counts: the press and its release are then both used up, and the
+  // list that loads next does not see a stray Back.
+  mappedInput.update();
+#ifdef SIMULATOR
+  // The simulator shows frames (and takes screenshots) on this thread, which
+  // the request is holding: show the Loading dots as the reader would see them.
+  display.presentIfNeeded();
+#endif
+  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+    LOG_INF("OPDS", "Back pressed while loading; stopping the request");
+    loadCancelled = true;
+    return true;
+  }
+  const unsigned long now = millis();
+  if (now - loadingTickMs >= LOADING_TICK_MS) {
+    loadingTickMs = now;
+    loadingTick.fetch_add(1);
+    // Immediate: a deferred update would wait for this loop() pass to end.
+    if (state == BrowserState::LOADING) requestUpdate(true);
+  }
+  return false;
+}
+
+HttpDownloader::DownloadOptions OpdsBookBrowserActivity::catalogRequestOptions(const std::string& authorizationOrigin) {
+  HttpDownloader::DownloadOptions options;
+  options.transport = HttpDownloader::Transport::WOLFSSL;
+  options.authorizationOrigin = authorizationOrigin;
+  options.headers = authHeaders.get();
+  options.timeoutMs = CATALOG_TIMEOUT_MS;
+  options.shouldCancel = [this] { return pollLoading(); };
+  return options;
+}
+
 void OpdsBookBrowserActivity::showLoadingBeforeFetch() {
   {
     RenderLock lock;
@@ -746,6 +802,7 @@ void OpdsBookBrowserActivity::showLoadingBeforeFetch() {
     statusMessage = tr(STR_LOADING);
     clearEntries();
     selectorIndex = 0;
+    loadingTickMs = millis();
   }
   if (requestUpdateAndWait() != RequestUpdateResult::Rendered) {
     LOG_ERR("OPDS", "Loading screen could not be rendered before feed fetch");
@@ -754,7 +811,12 @@ void OpdsBookBrowserActivity::showLoadingBeforeFetch() {
 }
 
 void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
-  RenderLock lock;  // Loading is visible; publish the new feed and final state together.
+  // Loading is visible; publish the new feed and final state together. The
+  // lock is let go while the network request runs (see below), so the
+  // Loading screen can still be redrawn.
+  std::optional<RenderLock> lock;
+  lock.emplace();
+  loadCancelled = false;
   if (!ensureEntryBuffer()) {
     state = BrowserState::ERROR;
     errorMessage = tr(STR_MEMORY_ERROR);
@@ -822,20 +884,35 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
   std::string finalFeedUrl;
   auto result = HttpDownloader::OK;
   if (parser) {
-    HttpDownloader::DownloadOptions downloadOptions;
-    downloadOptions.transport = HttpDownloader::Transport::WOLFSSL;
-    downloadOptions.authorizationOrigin = authorizationOrigin;
-    downloadOptions.headers = authHeaders.get();
+    HttpDownloader::DownloadOptions downloadOptions = catalogRequestOptions(authorizationOrigin);
     downloadOptions.session = &requestSession;
     downloadOptions.finalUrl = &finalFeedUrl;
-    OpdsDownloadQueue::NetworkGuard guard;
-    // Stop once the page is full: the rest is fetched again, page by page.
-    result = catalogClient.get(
-        url,
-        [&parser](const uint8_t* data, const size_t len) { return parser.write(data, len) == len && !parser.full(); },
-        server.username, server.password, std::move(downloadOptions), &diagnostics);
+    // The render task only draws the Loading screen in this state and does
+    // not read the entry array the parser fills, so the request runs without
+    // the lock: the dots move and the screen is never stuck mid-request.
+    lock.reset();
+    {
+      OpdsDownloadQueue::NetworkGuard guard{&OpdsBookBrowserActivity::pollLoadingThunk, this};
+      // Stop once the page is full: the rest is fetched again, page by page.
+      result = guard.cancelled()
+                   ? HttpDownloader::ABORTED
+                   : catalogClient.get(
+                         url,
+                         [&parser](const uint8_t* data, const size_t len) {
+                           return parser.write(data, len) == len && !parser.full();
+                         },
+                         server.username, server.password, std::move(downloadOptions), &diagnostics);
+    }
+    lock.emplace();
   }
   parser.flush();  // Finalize before publishing or discarding the bounded entry array.
+  if (loadCancelled) {
+    // Back during the request: nothing to show here. loop() leaves the list.
+    clearEntries();
+    requestSession.reset();
+    backAfterCancel = true;
+    return;
+  }
   if (result != HttpDownloader::OK && parser && parser.full()) {
     LOG_INF("OPDS", "Page full after %zu entries; stopped reading the feed", parser.getEntryCount());
     result = HttpDownloader::OK;
@@ -900,19 +977,23 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
         HttpRedirectPolicy::parseUrl(descriptionUrl, descriptionOrigin) &&
         HttpRedirectPolicy::isAllowedRedirect(feedOrigin, descriptionOrigin)) {
       OpenSearchDescParser description;
-      HttpDownloader::DownloadOptions options;
-      options.transport = HttpDownloader::Transport::WOLFSSL;
-      options.authorizationOrigin = authorizationOrigin;
-      options.headers = authHeaders.get();
+      HttpDownloader::DownloadOptions options = catalogRequestOptions(authorizationOrigin);
       options.session = &requestSession;
       options.maxBytes = 16 * 1024;
       std::string finalDescriptionUrl;
       options.finalUrl = &finalDescriptionUrl;
-      OpdsDownloadQueue::NetworkGuard guard;
-      const auto fetched = catalogClient.get(
-          descriptionUrl,
-          [&description](const uint8_t* bytes, size_t size) { return description.write(bytes, size) == size; },
-          server.username, server.password, options);
+      auto fetched = HttpDownloader::ABORTED;
+      lock.reset();  // still the Loading screen: let it redraw (see above)
+      {
+        OpdsDownloadQueue::NetworkGuard guard{&OpdsBookBrowserActivity::pollLoadingThunk, this};
+        if (!guard.cancelled()) {
+          fetched = catalogClient.get(
+              descriptionUrl,
+              [&description](const uint8_t* bytes, size_t size) { return description.write(bytes, size) == size; },
+              server.username, server.password, options);
+        }
+      }
+      lock.emplace();
       description.flush();
       if (fetched == HttpDownloader::OK && !description.error() && !description.getTemplate().empty()) {
         const std::string& descriptionBase = finalDescriptionUrl.empty() ? descriptionUrl : finalDescriptionUrl;
@@ -929,6 +1010,11 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
     }
   }
   requestSession.reset();
+  if (loadCancelled) {
+    clearEntries();
+    backAfterCancel = true;
+    return;
+  }
   std::string nextUrl = parser.getNextPageUrl();
   std::string prevUrl = parser.getPrevPageUrl();
   entryCount = parser.getEntryCount();
@@ -1325,14 +1411,13 @@ bool OpdsBookBrowserActivity::loadPublication(OpdsEntry& book, const std::string
     return false;
   }
   parser->setPreferredLanguage(I18n::getInstance().getCode());
-  HttpDownloader::DownloadOptions options;
-  options.transport = HttpDownloader::Transport::WOLFSSL;
   const std::string authorizationOrigin = UrlUtils::ensureProtocol(server.url);
-  options.authorizationOrigin = authorizationOrigin;
-  options.headers = authHeaders.get();
+  HttpDownloader::DownloadOptions options = catalogRequestOptions(authorizationOrigin);
   size_t received = 0;
-  OpdsDownloadQueue::NetworkGuard guard;
-  const auto result = catalogClient.get(
+  loadCancelled = false;
+  OpdsDownloadQueue::NetworkGuard guard{&OpdsBookBrowserActivity::pollLoadingThunk, this};
+  // Back stops the request; the details screen then shows what the list had.
+  const auto result = guard.cancelled() ? HttpDownloader::ABORTED : catalogClient.get(
       url,
       [&](const uint8_t* data, size_t length) {
         // A metadata document is small; do not accept an unbounded mistaken download.
@@ -1342,6 +1427,7 @@ bool OpdsBookBrowserActivity::loadPublication(OpdsEntry& book, const std::string
       },
       server.username, server.password, std::move(options));
   parser->flush();
+  loadCancelled = false;
   if (result != HttpDownloader::OK || parser->error() || parser->getEntryCount() != 1) {
     LOG_ERR("OPDS", "Failed to load publication details");
     return false;
@@ -1368,8 +1454,7 @@ void OpdsBookBrowserActivity::openPublication(OpdsEntry& book) {
       uiReady = false;
     }
     requestUpdateAndWait();
-    RenderLock lock;
-    loadPublication(book, url);
+    loadPublication(book, url);  // without the lock, so Loading can redraw
   }
   RenderLock lock;
   descriptionLines.clear();

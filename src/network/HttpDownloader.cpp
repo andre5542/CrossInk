@@ -384,7 +384,7 @@ HttpDownloader::DownloadError runGetWolfSsl(const std::string& url, const std::s
     auto* retained = sink.options->session ? sink.options->session->acquire(currentUrl) : nullptr;
     auto& http = retained ? *retained : localHttp;
     http.setReuse(retained != nullptr);
-    http.setTimeout(HTTP_TIMEOUT_MS);
+    http.setTimeout(sink.options->timeoutMs ? sink.options->timeoutMs : HTTP_TIMEOUT_MS);
     http.setReserveFullRecord(sink.options->reserveFullRecord);
     // SecureNet does not yet expose ESP-IDF's CA bundle. This matches the
     // existing KOSync transport; cross-origin hops omit Basic credentials.
@@ -580,7 +580,7 @@ HttpDownloader::DownloadError runGetDefault(const std::string& url, const std::s
     config.url = currentUrl.c_str();
     config.buffer_size = sink.options->httpReceiveBufferSize ? sink.options->httpReceiveBufferSize : HTTP_RX_BUF;
     config.buffer_size_tx = HTTP_TX_BUF;
-    config.timeout_ms = HTTP_TIMEOUT_MS;
+    config.timeout_ms = sink.options->timeoutMs ? static_cast<int>(sink.options->timeoutMs) : HTTP_TIMEOUT_MS;
     config.crt_bundle_attach = esp_crt_bundle_attach;
     config.keep_alive_enable = false;
     config.event_handler = captureLocationHeader;
