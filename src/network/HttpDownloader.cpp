@@ -607,6 +607,12 @@ HttpDownloader::DownloadError runGetDefault(const std::string& url, const std::s
     if (err != ESP_OK) {
       LOG_ERR("HTTP", "Open failed: %s", esp_err_to_name(err));
       sink.retryable = true;
+      if (sink.diagnostics) {
+        int tlsErr = 0, tlsFlags = 0;
+        esp_http_client_get_and_clear_last_tls_error(client, &tlsErr, &tlsFlags);
+        sink.diagnostics->openError = static_cast<int>(err);
+        sink.diagnostics->tlsError = tlsErr < 0 ? -tlsErr : tlsErr;
+      }
       logTlsError(client, "Open failure");
       logNetworkState("Open failure");
       esp_http_client_cleanup(client);
