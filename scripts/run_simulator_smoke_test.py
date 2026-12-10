@@ -222,6 +222,79 @@ def prepare_asset_mock(temp_root: Path, snapshot: str | None, hyphenation_only: 
     return mock
 
 
+def start_ota_fixture_server(root: Path):
+    """Serve GitHub-shaped release feeds for the OTA smoke stage.
+
+    Mirrors andre5542/CrossInk on 2026-12-10: the list endpoint returned the
+    promoted (Latest) v2.0.0.23 ahead of the newer pre-releases v2.0.0.25 and
+    v2.0.0.24. Asset downloads answer with a 302 to another path, as GitHub
+    redirects release downloads to its object store.
+    """
+    import http.server
+    import threading
+
+    images = {}
+    for run in (18, 23, 24, 25):
+        body = b"\xe9" + hashlib.sha256(str(run).encode()).digest() * (65536 // 32 * 4 + run)
+        images[f"v2.0.0.{run}"] = body
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler)
+    port = server.server_address[1]
+
+    def release(tag: str, prerelease: bool) -> dict:
+        data = images[tag]
+        return {
+            "tag_name": tag, "name": tag, "draft": False, "prerelease": prerelease,
+            "assets": [
+                {"name": "crossink-storyteller-x3x4-app.bin", "size": 1,
+                 "browser_download_url": f"http://127.0.0.1:{port}/missing.bin"},
+                {"name": "firmware-x4-classic.bin", "size": 1,
+                 "browser_download_url": f"http://127.0.0.1:{port}/missing.bin"},
+                {"name": "firmware-x3-x4.bin", "size": len(data),
+                 "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
+                 "browser_download_url": f"http://127.0.0.1:{port}/releases/download/{tag}/firmware-x3-x4.bin"},
+            ],
+        }
+
+    feeds = {
+        "/releases/latest": json.dumps(release("v2.0.0.23", False)).encode(),
+        "/releases?per_page=10": json.dumps([release("v2.0.0.23", False), release("v2.0.0.18", False),
+                                             release("v2.0.0.25", True), release("v2.0.0.24", True)]).encode(),
+    }
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if self.path in feeds:
+                body, kind = feeds[self.path], "application/json"
+            elif self.path.startswith("/releases/download/"):
+                tag = self.path.split("/")[3]
+                self.send_response(302)
+                self.send_header("Location", f"/objects/{tag}.bin?X-Amz-Signature=" + "a" * 400)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            elif self.path.startswith("/objects/"):
+                body, kind = images.get(self.path[len("/objects/"):].split(".bin")[0], b""), "application/octet-stream"
+                if not body:
+                    self.send_error(404)
+                    return
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server.RequestHandlerClass = Handler
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{port}"
+
+
 def run_smoke(args: argparse.Namespace) -> int:
     book = Path(args.book).resolve()
     if not book.exists():
@@ -519,6 +592,25 @@ def run_smoke(args: argparse.Namespace) -> int:
             env["CROSSINK_SIMULATOR_SMOKE_THEME"] = str(THEMES[args.theme])
         if args.headless:
             env.setdefault("SDL_VIDEODRIVER", "dummy")
+        ota_server = None
+        if args.ota:
+            env["CROSSINK_SIMULATOR_SMOKE_OTA"] = "1"
+            env["CROSSINK_OTA_SMOKE_INSTALL"] = "1"
+            if args.ota_live:
+                # The real feeds: Stable must offer GitHub's Latest release and
+                # Nightly the highest version on the first page.
+                env.pop("CROSSINK_SIM_OTA_STABLE_URL", None)
+                env.pop("CROSSINK_SIM_OTA_NIGHTLY_URL", None)
+                if args.ota_expect_stable:
+                    env["CROSSINK_OTA_SMOKE_EXPECT_STABLE"] = args.ota_expect_stable
+                if args.ota_expect_nightly:
+                    env["CROSSINK_OTA_SMOKE_EXPECT_NIGHTLY"] = args.ota_expect_nightly
+            else:
+                ota_server, base = start_ota_fixture_server(temp_root)
+                env["CROSSINK_SIM_OTA_STABLE_URL"] = base + "/releases/latest"
+                env["CROSSINK_SIM_OTA_NIGHTLY_URL"] = base + "/releases?per_page=10"
+                env["CROSSINK_OTA_SMOKE_EXPECT_STABLE"] = "v2.0.0.23"
+                env["CROSSINK_OTA_SMOKE_EXPECT_NIGHTLY"] = "v2.0.0.25"
 
         print(f"Running simulator smoke test with isolated fs_: {temp_root / 'fs_'}", flush=True)
         proc = subprocess.run(
@@ -528,8 +620,11 @@ def run_smoke(args: argparse.Namespace) -> int:
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            timeout=args.timeout if args.timeout is not None else (300 if args.asset_downloads or args.frontlight_layout else 180 if args.about or args.support_export or args.filename_font_family else 120),
+            timeout=args.timeout if args.timeout is not None else (300 if args.asset_downloads or args.frontlight_layout or args.ota_live else 180 if args.about or args.support_export or args.filename_font_family else 120),
         )
+
+        if ota_server:
+            ota_server.shutdown()
 
         if factory_flash and factory_flash.read_bytes() != b"\xa5" * 0x14000:
             raise AssertionError("Factory partition was modified")
@@ -551,6 +646,10 @@ def run_smoke(args: argparse.Namespace) -> int:
 
     if "Simulator smoke test passed" not in proc.stdout:
         print("Simulator smoke test did not print its success marker", file=sys.stderr)
+        return 2
+
+    if args.ota and "Simulator smoke test passed: OTA update flow" not in proc.stdout:
+        print("Simulator did not complete the OTA update flow", file=sys.stderr)
         return 2
 
     if args.text_darkness and "Simulator smoke test passed: text darkness" not in proc.stdout:
@@ -652,6 +751,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--env", choices=("simulator", "simulator-X3", "x4-classic-simulator", "sticky-simulator", "x4-pro-simulator"), default="simulator",
                         help="PlatformIO simulator environment to build and run")
     parser.add_argument("--status-bar-lifecycle", action="store_true", help="Exercise reader settings return and reflow")
+    parser.add_argument("--ota", action="store_true", help="Run the update check, download and sha256 verification on Stable and Nightly against local GitHub-shaped feeds (promoted release listed first)")
+    parser.add_argument("--ota-live", action="store_true", help="With --ota, use the real andre5542/CrossInk GitHub releases instead of fixtures")
+    parser.add_argument("--ota-expect-stable", help="With --ota-live, the tag Stable must offer")
+    parser.add_argument("--ota-expect-nightly", help="With --ota-live, the tag Nightly must offer")
     parser.add_argument("--online-updates", action="store_true", help="Check online updates are on by default and the toggle reveals Check for Updates")
     parser.add_argument("--wifi-transmit-power", action="store_true", help="Check Wi-Fi power defaults, device picker and persistence")
     parser.add_argument("--image-display", action="store_true", help="Check combined image choices and saved preference compatibility")
