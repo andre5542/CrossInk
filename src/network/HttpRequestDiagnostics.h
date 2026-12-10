@@ -10,4 +10,7 @@ struct HttpRequestDiagnostics {
   bool challengeComplete = false;
   bool authorizationWithheld = false;
   bool callbackRejected = false;
+  // Why a connection failed to open: the ESP error and, for TLS, the mbedTLS code (0 when none).
+  int openError = 0;
+  int tlsError = 0;
 };

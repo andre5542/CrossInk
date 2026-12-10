@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string>
 
 #include "OpdsServerStore.h"
@@ -38,6 +39,9 @@
  */
 class OpdsDownloadQueue {
  public:
+  // Heap stack of the worker, allocated for each run.
+  static constexpr uint32_t TASK_STACK_BYTES = 10 * 1024;
+
   static OpdsDownloadQueue& instance();
 
   // --- Queue file (main task) ---
@@ -74,6 +78,18 @@ class OpdsDownloadQueue {
   uint32_t generation() const { return generation_.load(); }
   uint32_t bytesDone() const { return bytesDone_.load(); }
   uint32_t bytesTotal() const { return bytesTotal_.load(); }
+  // Percent of the book in flight, or -1 before its size is known (still
+  // connecting, or the server sent no length).
+  int bookPercent() const {
+    const uint32_t total = bytesTotal_.load();
+    if (total == 0) return -1;
+    const uint64_t done = bytesDone_.load();
+    return static_cast<int>(done >= total ? 100 : done * 100 / total);
+  }
+  // Key of the book in flight (keyFor() of its queued URL), 0 when idle.
+  uint32_t currentBook() const { return currentBook_.load(); }
+  static uint32_t keyFor(const char* url, size_t length);
+  static uint32_t keyFor(const char* url) { return keyFor(url, std::strlen(url)); }
 
   // Serializes TLS use between the worker and catalog requests. A no-op for
   // plain-HTTP servers and while the worker is idle; releases only what it took.
@@ -118,6 +134,9 @@ class OpdsDownloadQueue {
   std::atomic<bool> running_{false};
   std::atomic<bool> stopRequested_{false};
   std::atomic<bool> authRejected_{false};
+  // The worker is blocked on netMutex_: optional work (covers) must not take
+  // the network ahead of it, or on one core it never gets a turn.
+  std::atomic<bool> workerWaiting_{false};
   // FNV-1a of the URL in flight (0 when idle), and of a book to abort.
   std::atomic<uint32_t> currentBook_{0};
   std::atomic<uint32_t> skipBook_{0};
