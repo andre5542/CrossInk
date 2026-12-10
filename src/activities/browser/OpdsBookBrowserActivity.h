@@ -84,12 +84,29 @@ class OpdsBookBrowserActivity final : public Activity {
   static std::string withSkipMark(const std::string& url, size_t skip);
   bool hasPrevPageRow = false;
   bool hasNextPageRow = false;
+  // Where the shown page sits in a long paged list, for the header's
+  // "51-100 of 1000": the items before it, the items it holds (control rows
+  // excluded), the largest page seen (a step back is one full page), and the
+  // feed's own total, or -1 when it does not say.
+  size_t pageFirstItem = 0;
+  size_t pageItems = 0;
+  size_t fullPageItems = 0;
+  int32_t feedTotal = -1;
+  // Index range of the page's own rows: after a previous-page row and the
+  // Download all row, before the next-page row.
+  int firstContentRow() const;
+  int lastContentRow() const;
+  // Loads the next (or previous) page of the list, selecting its first (or
+  // last) row, so Down/Up run through a long list without wrapping.
+  void turnFeedPage(bool forward);
   // Each parent feed with the row that was selected in it, so Back returns
   // to the same place in the list.
   struct HistoryEntry {
     std::string path;
     int selectorIndex;
     int topIndex;
+    size_t pageFirstItem;
+    size_t fullPageItems;
   };
   std::vector<HistoryEntry> navigationHistory;
   void pushHistory();

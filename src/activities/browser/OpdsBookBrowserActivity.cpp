@@ -371,16 +371,37 @@ void OpdsBookBrowserActivity::loop() {
         topIndex = followListSelection(selectorIndex, topIndex, visibleRows, static_cast<int>(entryCount));
         requestUpdate();
       };
-      buttonNavigator.onNextRelease(
-          [this, &moveSelection] { moveSelection(ButtonNavigator::nextIndex(selectorIndex, entryCount)); });
-      buttonNavigator.onPreviousRelease(
-          [this, &moveSelection] { moveSelection(ButtonNavigator::previousIndex(selectorIndex, entryCount)); });
-      buttonNavigator.onNextContinuous([this, &moveSelection] {
-        moveSelection(ButtonNavigator::nextPageIndex(selectorIndex, entryCount, visibleRows));
+      // In a paged list, moving past either end loads the neighbouring page
+      // instead of wrapping around this one: a long library otherwise looks
+      // like it ends after one page.
+      const int lastRow = static_cast<int>(entryCount) - 1;
+      int turn = 0;  // +1 next page, -1 previous page
+      buttonNavigator.onNextRelease([this, &moveSelection, &turn, lastRow] {
+        if (hasNextPageRow && selectorIndex == lastRow) {
+          turn = 1;
+          return;
+        }
+        moveSelection(ButtonNavigator::nextIndex(selectorIndex, entryCount));
+      });
+      buttonNavigator.onPreviousRelease([this, &moveSelection, &turn] {
+        if (hasPrevPageRow && selectorIndex == 0) {
+          turn = -1;
+          return;
+        }
+        moveSelection(ButtonNavigator::previousIndex(selectorIndex, entryCount));
+      });
+      buttonNavigator.onNextContinuous([this, &moveSelection, lastRow] {
+        // Holding stops on the next-page row; the next release goes on.
+        int next = ButtonNavigator::nextPageIndex(selectorIndex, entryCount, visibleRows);
+        if (hasNextPageRow && next <= selectorIndex) next = lastRow;
+        moveSelection(next);
       });
       buttonNavigator.onPreviousContinuous([this, &moveSelection] {
-        moveSelection(ButtonNavigator::previousPageIndex(selectorIndex, entryCount, visibleRows));
+        int previous = ButtonNavigator::previousPageIndex(selectorIndex, entryCount, visibleRows);
+        if (hasPrevPageRow && previous >= selectorIndex) previous = 0;
+        moveSelection(previous);
       });
+      if (turn != 0) turnFeedPage(turn > 0);
     }
   }
 }
@@ -898,6 +919,16 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
   if (parser.wasTruncated()) {
     LOG_DBG("OPDS", "Feed truncated to %zu entries", entryCount);
   }
+  pageItems = entryCount;
+  feedTotal = parser.getTotalResults();
+  if (skip > 0) {
+    pageFirstItem = skip;  // a page this reader cut from one long list: exact
+  } else if (prevUrl.empty()) {
+    pageFirstItem = 0;
+  }
+  if (!nextUrl.empty()) fullPageItems = std::max(fullPageItems, pageItems);
+  LOG_INF("OPDS", "Page: items %zu-%zu of %ld%s", pageFirstItem + 1, pageFirstItem + pageItems,
+          static_cast<long>(feedTotal), nextUrl.empty() ? " (last)" : "");
 
   if (!prevUrl.empty()) {
     hasPrevPageRow = true;
@@ -1028,13 +1059,35 @@ void OpdsBookBrowserActivity::navigateToEntry(const OpdsEntry& entry, const bool
     return;
   }
   // Pagination stays in the same catalog; Back should return to its parent.
-  if (!pageLink) pushHistory();
+  const bool forward = pageLink && hasNextPageRow && selectorIndex == static_cast<int>(entryCount) - 1;
+  if (pageLink) {
+    // The page's place in the list, for the header; fetchFeed() corrects it
+    // when the page says (a first page, or a page this reader cut).
+    if (forward) {
+      pageFirstItem += pageItems;
+    } else {
+      const size_t step = fullPageItems ? fullPageItems : MAX_OPDS_FEED_ENTRIES;
+      pageFirstItem = pageFirstItem > step ? pageFirstItem - step : 0;
+    }
+  } else {
+    pushHistory();
+    pageFirstItem = 0;
+    fullPageItems = 0;
+  }
   // Resolve to a full URL so sub-sub-navigation retains parent path context
   const std::string feedUrl = UrlUtils::buildUrl(server.url, currentPath);
   currentPath = UrlUtils::resolveReference(feedUrl, entry.href);
 
   showLoadingBeforeFetch();
   fetchFeed(currentPath);
+  if (!pageLink) return;
+  RenderLock lock;
+  if (state != BrowserState::BROWSING || entryCount == 0) return;
+  // Down from the end of a page continues on the next one's first row; Up
+  // from the top of a page continues on the previous one's last row.
+  selectorIndex = forward ? firstContentRow() : lastContentRow();
+  topIndex = followListSelection(selectorIndex, 0, visibleRows, static_cast<int>(entryCount));
+  requestUpdate();
 }
 
 size_t OpdsBookBrowserActivity::takeSkipMark(std::string& url) {
@@ -1052,7 +1105,29 @@ std::string OpdsBookBrowserActivity::withSkipMark(const std::string& url, const 
   return url + mark;
 }
 
-void OpdsBookBrowserActivity::pushHistory() { navigationHistory.push_back({currentPath, selectorIndex, topIndex}); }
+void OpdsBookBrowserActivity::pushHistory() {
+  navigationHistory.push_back({currentPath, selectorIndex, topIndex, pageFirstItem, fullPageItems});
+}
+
+int OpdsBookBrowserActivity::firstContentRow() const {
+  int row = hasPrevPageRow ? 1 : 0;
+  if (row < static_cast<int>(entryCount) && entries[row].href == DOWNLOAD_ALL_HREF) ++row;
+  return std::min(row, std::max(0, static_cast<int>(entryCount) - 1));
+}
+
+int OpdsBookBrowserActivity::lastContentRow() const {
+  const int row = static_cast<int>(entryCount) - (hasNextPageRow ? 2 : 1);
+  return std::max(row, firstContentRow());
+}
+
+void OpdsBookBrowserActivity::turnFeedPage(const bool forward) {
+  if (forward ? !hasNextPageRow : !hasPrevPageRow) return;
+  const int row = forward ? static_cast<int>(entryCount) - 1 : 0;
+  // Copy: loading the page clears the entry it came from.
+  const OpdsEntry link = entries[row];
+  selectorIndex = row;
+  navigateToEntry(link, true);
+}
 
 void OpdsBookBrowserActivity::navigateBack() {
   catalogReleasedForDownload = false;
@@ -1063,6 +1138,8 @@ void OpdsBookBrowserActivity::navigateBack() {
     HistoryEntry parent = std::move(navigationHistory.back());
     navigationHistory.pop_back();
     currentPath = std::move(parent.path);
+    pageFirstItem = parent.pageFirstItem;
+    fullPageItems = parent.fullPageItems;
     showLoadingBeforeFetch();
     fetchFeed(currentPath);
     RenderLock lock;

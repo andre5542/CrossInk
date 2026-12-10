@@ -185,6 +185,8 @@ bool OpdsParser::error() const { return errorOccured; }
 void OpdsParser::clear() {
   entryCount = 0;
   truncated = false;
+  totalResults = -1;
+  inTotalResults = false;
   skippedEntries = 0;
   lastSkippedId.clear();
   searchTemplate.clear();
@@ -254,6 +256,12 @@ void XMLCALL OpdsParser::startElement(void* userData, const XML_Char* name, cons
         self->currentText.size() < MAX_OPDS_DESCRIPTION_BYTES)
       self->currentText += ' ';
     return;  // XHTML descendants must never overwrite Atom title/author/link fields.
+  }
+
+  if (!self->inEntry && strcmp(localName(name), "totalResults") == 0) {
+    self->inTotalResults = true;
+    self->totalResults = 0;
+    return;
   }
 
   if (strcmp(name, "link") == 0 || strstr(name, ":link") != nullptr) {
@@ -353,6 +361,10 @@ void XMLCALL OpdsParser::startElement(void* userData, const XML_Char* name, cons
 
 void XMLCALL OpdsParser::endElement(void* userData, const XML_Char* name) {
   auto* self = static_cast<OpdsParser*>(userData);
+  if (self->inTotalResults) {
+    self->inTotalResults = false;
+    return;
+  }
   if (self->inSummary) {
     if (self->descriptionDepth) {
       --self->descriptionDepth;
@@ -416,6 +428,19 @@ void XMLCALL OpdsParser::endElement(void* userData, const XML_Char* name) {
 
 void XMLCALL OpdsParser::characterData(void* userData, const XML_Char* s, const int len) {
   auto* self = static_cast<OpdsParser*>(userData);
+  if (self->inTotalResults) {
+    for (int i = 0; i < len; ++i) {
+      const char c = s[i];
+      if (c >= '0' && c <= '9' && self->totalResults < 100000000) {
+        self->totalResults = self->totalResults * 10 + (c - '0');
+      } else if (c != ' ' && c != '\n' && c != '\r' && c != '\t') {
+        self->totalResults = -1;  // not a plain count
+        self->inTotalResults = false;
+        return;
+      }
+    }
+    return;
+  }
   if (self->inTitle) {
     appendBounded(self->currentText, s, len, MAX_TITLE_CHARS);
   } else if (self->inAuthorName) {

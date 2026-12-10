@@ -18,6 +18,10 @@ class OpdsFeedParser final : public Print {
   OpdsParserError getErrorReason() const;
   size_t getEntryCount() const { return xml ? xml->getEntryCount() : json ? json->getEntryCount() : 0; }
   bool wasTruncated() const { return xml ? xml->wasTruncated() : json && json->truncated(); }
+  // Items in the whole list across all pages, or -1 when the feed does not say.
+  int32_t getTotalResults() const {
+    return xml ? xml->getTotalResults() : json ? json->totalItems() : -1;
+  }
   const std::string& getSearchDescriptionUrl() const;
   const std::string& getSearchTemplate() const;
   const std::string& getNextPageUrl() const;
