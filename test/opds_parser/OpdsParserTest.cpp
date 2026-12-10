@@ -351,3 +351,26 @@ TEST(OpdsParserTest, MergeHookFoldsCopiesIntoPreferredEntry) {
   EXPECT_EQ(parser.getEntry(1)->title, "Solo (readaloud)");
   EXPECT_EQ(parser.getEntry(2)->title, "Third");
 }
+
+TEST(OpdsParserTest, SkipEntriesPagesThroughMergedCopies) {
+  // A server that sends a whole long list at once is read a page at a time:
+  // each later request skips the books already shown, copies included.
+  OpdsEntry entries[1];
+  OpdsParser parser(entries, 1);
+  parser.setMergeCopies(preferEbook);
+  parser.setSkipEntries(1);
+  ASSERT_TRUE(parser.parse(kCopiesFeed, sizeof(kCopiesFeed) - 1));
+  ASSERT_EQ(parser.getEntryCount(), 1u);
+  EXPECT_EQ(parser.getEntry(0)->title, "Solo (readaloud)");
+  EXPECT_TRUE(parser.wasTruncated());
+
+  parser.setSkipEntries(2);
+  ASSERT_TRUE(parser.parse(kCopiesFeed, sizeof(kCopiesFeed) - 1));
+  ASSERT_EQ(parser.getEntryCount(), 1u);
+  EXPECT_EQ(parser.getEntry(0)->title, "Third");
+  EXPECT_FALSE(parser.wasTruncated());
+
+  parser.setSkipEntries(3);
+  ASSERT_TRUE(parser.parse(kCopiesFeed, sizeof(kCopiesFeed) - 1));
+  EXPECT_EQ(parser.getEntryCount(), 0u);
+}
