@@ -328,6 +328,24 @@ void OpdsBookBrowserActivity::loop() {
       navigateBack();
       return;
     }
+    if (confirmLongPressCaptured) {
+      // The hold already opened Delete downloaded; its release is not a tap.
+      if (!mappedInput.isPressed(MappedInputManager::Button::Confirm)) {
+        (void)mappedInput.wasReleased(MappedInputManager::Button::Confirm);
+        confirmLongPressCaptured = false;
+      }
+      return;
+    }
+    // Holding Select on Download all deletes this list's downloaded books. It
+    // fires once the hold is long enough, so there is no need to guess when
+    // to let go.
+    if (storytellerLibrary && mappedInput.isPressed(MappedInputManager::Button::Confirm) &&
+        mappedInput.getHeldTime() >= DELETE_ALL_HOLD_MS && entries && selectorIndex >= 0 &&
+        selectorIndex < static_cast<int>(entryCount) && entries[selectorIndex].href == DOWNLOAD_ALL_HREF) {
+      confirmLongPressCaptured = true;
+      confirmDeleteDownloaded();
+      return;
+    }
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       activateSelected();
     } else if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
@@ -1008,6 +1026,10 @@ void OpdsBookBrowserActivity::navigateToEntry(const OpdsEntry& entry, const bool
   }
   if (storytellerLibrary && entry.href == DOWNLOAD_ALL_HREF) {
     startDownloadAll();
+    return;
+  }
+  if (storytellerLibrary && entry.href == DELETE_DOWNLOADED_HREF) {
+    confirmDeleteDownloaded();
     return;
   }
   if (storytellerLibrary && entry.href == STORYTELLER_SEARCH_HREF) {

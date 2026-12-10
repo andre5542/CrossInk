@@ -2,6 +2,7 @@
 
 ### Added
 
+- Hold Select for a second on a Storyteller list's `Download all` row to delete that list's downloaded books. It counts them first and asks `Delete 12 downloaded books?`; only books from that list that are on the reader are deleted, never other books. When every book of a one-page list is already downloaded, the list also shows a `Delete downloaded (N)` row.
 - While `Download all` runs, the Storyteller menu's download row shows the book in flight, its size and the speed (for example `Book Title · 1.2 of 3.4 MB · 52 KB/s`), and the header shows the queue position and size (`2/12 · 1.2 of 3.4 MB`), so a large book or a slow connection is easy to tell apart. Each saved book is also logged with its size, time and KB/s.
 - `Update Channel` in `Settings > System > Advanced` (next to `Online Updates`): `Stable` or `Nightly (untested)`. Stable offers only the release marked Latest, as before. Nightly offers the newest release including untested pre-releases, which is what each build of `main` is published as until it is promoted. Stable is the default, so nothing changes until you switch. See `docs/release-channels.md`.
 - `Auto Sync` in `Settings > System > Sync Server` syncs a book automatically: `Book Open`, `Book Close`, `Open and Close`, or `Off`. Opening syncs the book once its first chapter is laid out; leaving it for Home sends your position if you turned a page since. It only uses a Wi-Fi network the reader already knows: no network list, and it gives up quietly when that network is out of range. Closing a book never moves your position and never asks: it always sends yours. Off by default; setups that had the earlier on/off switch on keep `Open and Close`.
@@ -34,6 +35,7 @@
 
 ### Fixed
 
+- Deleting a Storyteller book from Library or Browse Files now clears its `Downloaded` badge in the Storyteller lists, so `Download all` fetches it again.
 - Opening a list in the Storyteller library while books download no longer waits for the book in flight on the X3/X4. When the reader has no memory for a second connection, the book now pauses: it closes its connection, keeps what is already on the card, and continues from there (a Range request) once the page has loaded. Before, the page stayed on `Loading` with no button answering until the book finished, which looked like a crash with large books or a slow connection.
 - `Download all` no longer counts the card's free space before every book. On a large card that check reads the whole FAT over SPI, several seconds per book; it now runs before the first book of a run and then every eighth book (and after a failed one).
 - `Download Languages`: an SD error during a download (seen once for French on an X3, then the same language installed fine) is retried once automatically, starting the transfer over. If it fails again, the message names the step, for example `Download failed SD error: licenses/write`, instead of memory figures, and no longer repeats `Download`.

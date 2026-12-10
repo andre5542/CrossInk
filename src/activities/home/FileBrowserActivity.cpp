@@ -10,6 +10,7 @@
 #include <LibraryBuilder.h>
 #include <Memory.h>
 #include <SdCardFontSystem.h>
+#include <StorytellerSync.h>
 #include <Txt.h>
 #include <Utf8.h>
 #include <Xtc.h>
@@ -502,6 +503,8 @@ void FileBrowserActivity::promptDeleteFile(const std::string& fullPath, const st
     // A deleted book has nothing left to upload or pull.
     SyncPending::removePath(fullPath);
     BookSyncFile::onDeleted(fullPath);
+    // Storyteller lists stop showing the book as downloaded.
+    StorytellerSync::forgetDownloads({fullPath.substr(fullPath.find_last_of('/') + 1)});
     ImageFolderIndex::invalidateForPath(fullPath.c_str());
     sdFontSystem.markRegistryDirtyForPath(fullPath.c_str());
 
