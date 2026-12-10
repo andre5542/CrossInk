@@ -175,6 +175,28 @@ class HalGPIO {
 
   WakeupReason getWakeupReason() const;
 
+#if CROSSINK_SERIAL_TEST_INPUT
+  // Test rig only (tools/device-rig): press one button for holdMs as if a
+  // finger did, fed through update() like a real press. Driven by the
+  // CMD:KEY serial command; compiled only into the device-rig firmware.
+  void injectButton(uint8_t buttonIndex, uint16_t holdMs);
+
+ private:
+  struct InjectedButton {
+    uint8_t index = 0;
+    uint16_t holdMs = 0;
+    uint32_t startMs = 0;
+    bool pending = false;
+    bool active = false;
+    bool pressedEdge = false;
+    bool releasedEdge = false;
+  } injected;
+  void updateInjectedButton();
+  unsigned long injectedHeldMs() const;
+
+ public:
+#endif
+
   // Button indices
   static constexpr uint8_t BTN_BACK = 0;
   static constexpr uint8_t BTN_CONFIRM = 1;

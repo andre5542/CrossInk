@@ -18,6 +18,9 @@ extern GfxRenderer renderer;
 #include <BookKey.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
+#if CROSSINK_SERIAL_TEST_INPUT && !defined(SIMULATOR)
+#include <HalGPIO.h>
+#endif
 #include <LibraryBuilder.h>
 #include <Logging.h>
 #include <SdCardFontSystem.h>
@@ -935,6 +938,25 @@ ProcessResult handleLine() {
   if (strcmp(lineBuffer, "CMD:SCREENSHOT") == 0) {
     return ProcessResult::ScreenshotRequested;
   }
+#if CROSSINK_SERIAL_TEST_INPUT && !defined(SIMULATOR)
+  // Device-rig firmware only: "CMD:KEY:<BACK|CONFIRM|LEFT|RIGHT|UP|DOWN|POWER>[:<holdMs>]".
+  if (strncmp(lineBuffer, "CMD:KEY:", 8) == 0) {
+    static constexpr const char* NAMES[] = {"BACK", "CONFIRM", "LEFT", "RIGHT", "UP", "DOWN", "POWER"};
+    const char* name = lineBuffer + 8;
+    const char* colon = strchr(name, ':');
+    const size_t nameLen = colon ? static_cast<size_t>(colon - name) : strlen(name);
+    const unsigned long hold = colon ? strtoul(colon + 1, nullptr, 10) : 80;
+    for (uint8_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); ++i) {
+      if (strlen(NAMES[i]) == nameLen && strncmp(name, NAMES[i], nameLen) == 0) {
+        gpio.injectButton(i, static_cast<uint16_t>(std::min<unsigned long>(hold, 10000)));
+        LOG_INF("RIG", "key %s %lums", NAMES[i], hold);
+        writeLine("OK:KEY\n");
+        return ProcessResult::None;
+      }
+    }
+    writeLine("ERR:KEY\n");
+  }
+#endif
   return ProcessResult::None;
 }
 
