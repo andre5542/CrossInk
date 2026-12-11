@@ -601,14 +601,13 @@ void OpdsBookBrowserActivity::startDownloadAll() {
     if (parser) {
       HttpDownloader::DownloadOptions options = catalogRequestOptions(authorizationOrigin);
       OpdsDownloadQueue::NetworkGuard guard{&OpdsBookBrowserActivity::pollLoadingThunk, this};
-      result = guard.cancelled()
-                   ? HttpDownloader::ABORTED
-                   : catalogClient.get(
-                         url,
-                         [&parser](const uint8_t* data, const size_t len) {
-                           return parser.write(data, len) == len && !parser.full();
-                         },
-                         server.username, server.password, std::move(options));
+      result = guard.cancelled() ? HttpDownloader::ABORTED
+                                 : catalogClient.get(
+                                       url,
+                                       [&parser](const uint8_t* data, const size_t len) {
+                                         return parser.write(data, len) == len && !parser.full();
+                                       },
+                                       server.username, server.password, std::move(options));
     }
     parser.flush();
     if (loadCancelled) {
@@ -772,14 +771,13 @@ bool OpdsBookBrowserActivity::walkDownloadedBooks(const bool remove, size_t& cou
     if (parser) {
       HttpDownloader::DownloadOptions options = catalogRequestOptions(authorizationOrigin);
       OpdsDownloadQueue::NetworkGuard guard{&OpdsBookBrowserActivity::pollLoadingThunk, this};
-      result = guard.cancelled()
-                   ? HttpDownloader::ABORTED
-                   : catalogClient.get(
-                         url,
-                         [&parser](const uint8_t* data, const size_t len) {
-                           return parser.write(data, len) == len && !parser.full();
-                         },
-                         server.username, server.password, std::move(options));
+      result = guard.cancelled() ? HttpDownloader::ABORTED
+                                 : catalogClient.get(
+                                       url,
+                                       [&parser](const uint8_t* data, const size_t len) {
+                                         return parser.write(data, len) == len && !parser.full();
+                                       },
+                                       server.username, server.password, std::move(options));
     }
     parser.flush();
     if (loadCancelled) {
@@ -801,8 +799,8 @@ bool OpdsBookBrowserActivity::walkDownloadedBooks(const bool remove, size_t& cou
       std::string path;
       if (!findDownloadedPath(entry, path)) {
         std::string name;
-        if (mappedFileName(entry, name) &&
-            std::find(elsewhere.begin(), elsewhere.end(), name) == elsewhere.end() && reserveOneMore(elsewhere)) {
+        if (mappedFileName(entry, name) && std::find(elsewhere.begin(), elsewhere.end(), name) == elsewhere.end() &&
+            reserveOneMore(elsewhere)) {
           elsewhere.push_back(std::move(name));
         }
         continue;

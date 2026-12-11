@@ -6,6 +6,9 @@
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalDisplay.h>
+#ifdef SIMULATOR
+#include <HalGPIO.h>
+#endif
 #include <HalStorage.h>
 #include <I18n.h>
 #include <LibraryBuilder.h>
@@ -20,10 +23,10 @@
 #include <strings.h>
 
 #include <algorithm>
-#include <optional>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <utility>
 
 #include "CrossPointSettings.h"
@@ -255,6 +258,12 @@ void OpdsBookBrowserActivity::loop() {
 #endif
   if (state == BrowserState::WIFI_SELECTION || state == BrowserState::SEARCH_INPUT) {
     return;
+  }
+
+  if (backReleaseUsed) {
+    // The Back release that stopped a request is not a second Back here.
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) return;
+    backReleaseUsed = false;
   }
 
   if (state == BrowserState::DESCRIPTION) {
@@ -764,14 +773,27 @@ bool OpdsBookBrowserActivity::pollLoading() {
   // The main loop is inside this request, so read the buttons here. Only a
   // release counts: the press and its release are then both used up, and the
   // list that loads next does not see a stray Back.
+#ifdef SIMULATOR
+  // The simulator keeps button edges for a whole main-loop pass; the device
+  // clears them on every update(). This request is inside one long pass, so
+  // start a new input frame here as the device would.
+  gpio.beginFrame();
+#endif
   mappedInput.update();
 #ifdef SIMULATOR
   // The simulator shows frames (and takes screenshots) on this thread, which
   // the request is holding: show the Loading dots as the reader would see them.
   display.presentIfNeeded();
 #endif
-  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+  // One release stops one request: the same release can still read as fresh
+  // on the next poll (a follow-up page load) or on the next loop() pass, and
+  // would then also leave the list. backReleaseUsed swallows it until Back is
+  // seen released-and-idle.
+  const bool backReleased = mappedInput.wasReleased(MappedInputManager::Button::Back);
+  if (!backReleased) backReleaseUsed = false;
+  if (backReleased && !backReleaseUsed) {
     LOG_INF("OPDS", "Back pressed while loading; stopping the request");
+    backReleaseUsed = true;
     loadCancelled = true;
     return true;
   }
@@ -894,14 +916,13 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
     {
       OpdsDownloadQueue::NetworkGuard guard{&OpdsBookBrowserActivity::pollLoadingThunk, this};
       // Stop once the page is full: the rest is fetched again, page by page.
-      result = guard.cancelled()
-                   ? HttpDownloader::ABORTED
-                   : catalogClient.get(
-                         url,
-                         [&parser](const uint8_t* data, const size_t len) {
-                           return parser.write(data, len) == len && !parser.full();
-                         },
-                         server.username, server.password, std::move(downloadOptions), &diagnostics);
+      result = guard.cancelled() ? HttpDownloader::ABORTED
+                                 : catalogClient.get(
+                                       url,
+                                       [&parser](const uint8_t* data, const size_t len) {
+                                         return parser.write(data, len) == len && !parser.full();
+                                       },
+                                       server.username, server.password, std::move(downloadOptions), &diagnostics);
     }
     lock.emplace();
   }
@@ -1417,15 +1438,17 @@ bool OpdsBookBrowserActivity::loadPublication(OpdsEntry& book, const std::string
   loadCancelled = false;
   OpdsDownloadQueue::NetworkGuard guard{&OpdsBookBrowserActivity::pollLoadingThunk, this};
   // Back stops the request; the details screen then shows what the list had.
-  const auto result = guard.cancelled() ? HttpDownloader::ABORTED : catalogClient.get(
-      url,
-      [&](const uint8_t* data, size_t length) {
-        // A metadata document is small; do not accept an unbounded mistaken download.
-        if (length > 256 * 1024 - received) return false;
-        received += length;
-        return parser->write(data, length) == length;
-      },
-      server.username, server.password, std::move(options));
+  const auto result = guard.cancelled() ? HttpDownloader::ABORTED
+                                        : catalogClient.get(
+                                              url,
+                                              [&](const uint8_t* data, size_t length) {
+                                                // A metadata document is small; do not accept an unbounded mistaken
+                                                // download.
+                                                if (length > 256 * 1024 - received) return false;
+                                                received += length;
+                                                return parser->write(data, length) == length;
+                                              },
+                                              server.username, server.password, std::move(options));
   parser->flush();
   loadCancelled = false;
   if (result != HttpDownloader::OK || parser->error() || parser->getEntryCount() != 1) {

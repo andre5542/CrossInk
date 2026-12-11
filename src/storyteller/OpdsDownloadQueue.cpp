@@ -7,9 +7,8 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <StorytellerSync.h>
-#include <ZipFile.h>
-
 #include <WiFi.h>
+#include <ZipFile.h>
 
 #include <algorithm>
 #include <cstdarg>

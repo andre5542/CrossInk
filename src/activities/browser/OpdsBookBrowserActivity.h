@@ -285,6 +285,7 @@ class OpdsBookBrowserActivity final : public Activity {
   // the page loaded) once the request has unwound.
   bool loadCancelled = false;
   bool backAfterCancel = false;
+  bool backReleaseUsed = false;
   std::atomic<uint8_t> loadingTick{0};
   unsigned long loadingTickMs = 0;
   static constexpr unsigned long LOADING_TICK_MS = 1200;
