@@ -21,8 +21,8 @@ shot page1
 key DOWN 4000
 key DOWN
 # Page 2 starts at book 51 (6 fixture books + Virtual 00044). Its header
-# still says 1-50 with the mock feed (no opensearch:startIndex): check on a real server.
-screen Go to page \| Virtual 0004[4-9] 60
+# reads 51-100: the mock sends opensearch:itemsPerPage as Storyteller does.
+screen Go to page[^|]* \| Virtual 0004[4-9] 60
 shot page2
 heap-min-free 40000
 heap-min-block 30000

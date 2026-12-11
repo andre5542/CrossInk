@@ -3,7 +3,6 @@
 # Download all again.
 @tags gate
 @storyteller --virtual 2
-@known-issue Delete dialog shows "OK" twice; being fixed in the Delete all thread
 screen What's New 30
 key BACK
 screen Browse Files
