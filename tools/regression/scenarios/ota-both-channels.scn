@@ -1,0 +1,6 @@
+# Check for Updates on Stable and Nightly against GitHub-shaped feeds
+# (promoted release listed first), download and sha256 check. Runs the
+# firmware's built-in OTA smoke stage.
+@tags gate
+@timeout 240
+@smoke --ota --device-limits

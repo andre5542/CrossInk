@@ -21,6 +21,10 @@
 #include "FontCacheManager.h"
 #include "GlyphBitmap.h"
 
+#if defined(SIMULATOR)
+#include "simulator/SimTestHooks.h"
+#endif
+
 namespace {
 
 /**
@@ -1293,6 +1297,9 @@ void GfxRenderer::endTextClip() const {
 void GfxRenderer::drawText(const int fontId, const int x, const int y, const char* text, const bool black,
                            const EpdFontFamily::Style style, const BidiUtils::BidiBaseDir baseDir,
                            const int8_t characterSpacing) const {
+#if defined(SIMULATOR)
+  simTestScreenText(text);
+#endif
   drawOrMeasureText(fontId, x, y, text, black, style, baseDir, characterSpacing, nullptr);
 }
 
@@ -2502,6 +2509,9 @@ void GfxRenderer::clearScreen(const uint8_t color) const {
     memset(_stripBuf, color, static_cast<size_t>(panelWidthBytes) * _stripRows);
     return;
   }
+#if defined(SIMULATOR)
+  simTestScreenCleared();
+#endif
   display.clearScreen(color);
 }
 
@@ -2635,6 +2645,9 @@ void GfxRenderer::displayBuffer(const HalDisplay::RefreshMode refreshMode, const
 #if defined(CROSSINK_LANGUAGE_BENCHMARK)
   language_benchmark::DisplayScope timing;
 #endif
+#if defined(SIMULATOR)
+  simTestFrameShown(frameBuffer, panelWidth, panelHeight, orientation);
+#endif
   display.displayBuffer(refreshMode, fadingFix || turnOffScreen);
 }
 
@@ -2677,6 +2690,9 @@ void GfxRenderer::displayBufferAsync(const HalDisplay::RefreshMode refreshMode) 
 #endif
   // The async path has no turn-off-screen hook, which the sunlight fading fix
   // relies on; keep those users on the blocking path.
+#if defined(SIMULATOR)
+  simTestFrameShown(frameBuffer, panelWidth, panelHeight, orientation);
+#endif
   if (fadingFix) {
     display.displayBuffer(refreshMode, fadingFix);
     return;
