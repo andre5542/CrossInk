@@ -118,6 +118,7 @@ class Simulator:
         self.cond = threading.Condition()
         self.seq = 0
         self.loading_limit = loading_limit
+        self.health_checks = True  # off while taking the failure screenshot
         self.log = log_path.open("w", encoding="utf-8", errors="replace")
         self.started = time.monotonic()
         env = dict(env)
@@ -156,6 +157,8 @@ class Simulator:
 
     def check_health(self) -> None:
         """Raise if the firmware crashed, ran out of heap or sat on Loading."""
+        if not self.health_checks:
+            return
         with self.cond:
             for line in self.lines[-400:]:
                 for pattern in FATAL_PATTERNS:
@@ -574,6 +577,7 @@ def run_scenario(sc: Scenario, args, program: Path, out_root: Path) -> Result:
         except StepFailure as exc:
             result.status, result.detail = "FAIL", str(exc)
             if sim is not None and sim.alive:
+                sim.health_checks = False
                 try:
                     sim.shot(out / "failure.png")
                 except Exception:  # noqa: BLE001 - best effort
