@@ -75,6 +75,14 @@ class OpdsBookBrowserActivity final : public Activity {
   // A full page of entries plus the previous-page, Go to page, Download all
   // and next-page rows.
   static constexpr size_t OPDS_BROWSER_ENTRY_CAPACITY = MAX_OPDS_FEED_ENTRIES + 4;
+  // Storyteller lists show 25 books a page whatever the server's page size
+  // (Storyteller's default is 50): a server page is cut into parts here, so
+  // the entry array, its strings and the covers of one page take about half
+  // the heap, and a page read stops once 25 books are in.
+  static constexpr size_t STORYTELLER_PAGE_ROWS = 25;
+  // Books a page shows (the parser's capacity) and the entry array's size.
+  size_t pageRows() const { return storytellerLibrary ? STORYTELLER_PAGE_ROWS : MAX_OPDS_FEED_ENTRIES; }
+  size_t entryCapacity() const { return pageRows() + 4; }
   // 848 bytes owned by this activity; reused each render rather than allocated on the task stack.
   std::array<std::array<char, 16>, OPDS_BROWSER_ENTRY_CAPACITY> countLabels{};
   size_t entryCount = 0;
@@ -95,6 +103,12 @@ class OpdsBookBrowserActivity final : public Activity {
   int32_t feedTotal = -1;
   // The server's own page size when it says (opensearch:itemsPerPage), else 0.
   size_t serverPageSize = 0;
+  // Storyteller: the server page (its `page=N`) the shown page is cut from.
+  int serverPage = 1;
+  // Pages of pageRows() one server page is cut into (1 when it fits).
+  size_t partsPerServerPage() const {
+    return serverPageSize > pageRows() ? (serverPageSize + pageRows() - 1) / pageRows() : 1;
+  }
   static int pageNumberIn(const std::string& url);
   // Index range of the page's own rows: after a previous-page row and the
   // Download all row, before the next-page row.
@@ -308,6 +322,8 @@ class OpdsBookBrowserActivity final : public Activity {
   void buildStorytellerMenu();
   void markDownloadedEntries();
   void addDownloadAllRow();
+  // After queue changes: re-mark the rows and rebuild the Download all row.
+  void refreshDownloadAllRow();
   // Index of the copy Download all takes for the book at `index` (the plain
   // ebook when Storyteller lists both formats), or -1 to skip the row.
   int preferredCopy(size_t index) const;

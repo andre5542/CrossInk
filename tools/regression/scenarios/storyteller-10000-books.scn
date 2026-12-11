@@ -16,13 +16,13 @@ key DOWN
 key DOWN
 key DOWN
 key ENTER
-screen Storyteller  1-50.*Go to page 60
+screen Storyteller  1-25 of 10006.*Go to page \(1 of 401\) 60
 shot page1
 key DOWN 4000
 key DOWN
-# Page 2 starts at book 51 (6 fixture books + Virtual 00044). Its header
-# reads 51-100: the mock sends opensearch:itemsPerPage as Storyteller does.
-screen Go to page[^|]* \| Virtual 0004[4-9] 60
+# Page 2 is the second half of the server's first 50-book page: it starts at
+# book 26 (6 fixture books + Virtual 00019) and its header reads 26-50.
+screen Storyteller  26-50 of 10006.*Go to page \(2 of 401\) \| Virtual 000(19|2[0-4]) 60
 shot page2
 heap-min-free 40000
 heap-min-block 30000

@@ -15,7 +15,8 @@ It covers the parts of the Storyteller API that CrossInk uses:
                                              readaloud entry per book, summaries,
                                              thumbnails, thr:count on the folder row);
                                              --audio-only K adds K audiobook-only books,
-                                             --readaloud-only K adds K read-aloud-only books
+                                             --readaloud-only K adds K read-aloud-only books,
+                                             --covers serves a JPEG thumbnail per book
   POST /api/v2/device/start, /device/token   "Link with code" (approved at once;
                                              --pending-polls N waits N polls first;
                                              --lose-link-replies N drops the approving reply)
@@ -61,6 +62,27 @@ DEVICE_CODES = set()
 USED_DEVICE_CODES = set()
 PENDING_POLLS = {}  # device code -> polls answered "authorization_pending"
 ARGS = None
+
+
+COVER_CACHE = {}
+
+
+def cover_jpeg(uid):
+    """A 147x225 baseline JPEG that differs per book, as a cover thumbnail."""
+    data = COVER_CACHE.get(uid)
+    if data is None:
+        import io
+        from PIL import Image, ImageDraw
+        shade = int(uid[:2], 16)
+        image = Image.new("RGB", (147, 225), (shade, 255 - shade, (shade * 7) % 256))
+        draw = ImageDraw.Draw(image)
+        for y in range(0, 225, 12):
+            draw.line([(0, y), (146, (y * 3) % 225)], fill=(255 - shade, shade, 90), width=3)
+        draw.text((10, 100), uid[:8], fill=(0, 0, 0))
+        out = io.BytesIO()
+        image.save(out, "JPEG", quality=80)
+        data = COVER_CACHE[uid] = out.getvalue()
+    return data
 
 
 def log(msg):
@@ -304,6 +326,18 @@ class Handler(BaseHTTPRequestHandler):
             offset = int((query.get("offset") or ["0"])[0])
             limit = int((query.get("limit") or ["0"])[0]) or len(books)
             return self.send_json(200, [book_json(b) for b in books[offset:offset + limit]])
+
+        match = re.fullmatch(r"/api/v2/books/([0-9a-f-]{36})/cover", url.path)
+        if match and ARGS.covers:
+            if not self.require_auth():
+                return
+            data = cover_jpeg(match.group(1))
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
 
         match = re.fullmatch(r"/api/v2/books/([0-9a-f-]{36})/files", url.path)
         if match:
@@ -577,6 +611,8 @@ def main():
                         help="--collection books carry HTML in their summaries (tags and entities)")
     parser.add_argument("--collection", type=int, default=0,
                         help="serve a 'Big collection' of this many books (Storyteller's feed shape)")
+    parser.add_argument("--covers", action="store_true",
+                        help="serve a 147x225 JPEG cover per book (Storyteller's format=jpeg thumbnails)")
     parser.add_argument("--audio-only", type=int, default=0,
                         help="audiobook-only books in the big collection (counted, not readable)")
     parser.add_argument("--readaloud-only", type=int, default=0,

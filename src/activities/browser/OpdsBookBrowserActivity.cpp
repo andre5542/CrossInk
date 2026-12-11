@@ -897,7 +897,7 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
   // HttpDownloader can scope Basic auth even for legacy scheme-less entries.
   const std::string authorizationOrigin = UrlUtils::ensureProtocol(server.url);
   LOG_DBG("OPDS", "Fetching: %s", UrlUtils::forLog(url).c_str());
-  OpdsFeedParser parser(entries.get(), MAX_OPDS_FEED_ENTRIES);
+  OpdsFeedParser parser(entries.get(), pageRows());
   if (storytellerLibrary) parser.setMergeCopies(preferStorytellerEbook);
   parser.setSkipEntries(skip);
   parser.setPreferredLanguage(I18n::getInstance().getCode());
@@ -978,9 +978,20 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
       case OpdsFeedError::Unreachable:
         errorMessage = tr(STR_FEED_UNREACHABLE);
         break;
-      default:
+      default: {
+        // The numbers make a report from the device diagnosable without a
+        // serial log: the request's result and HTTP status, then the heap
+        // (largest free block / free, KB) right after the failure.
+        char detail[64];
+        snprintf(detail, sizeof(detail), " (%d/%d, %d/%d KB)", static_cast<int>(result), diagnostics.status,
+                 static_cast<int>(ESP.getMaxAllocHeap() / 1024), static_cast<int>(ESP.getFreeHeap() / 1024));
         errorMessage = tr(STR_FETCH_FEED_FAILED);
+        errorMessage += detail;
+        LOG_ERR("OPDS", "Feed failed: result %d, HTTP %d, open %d, tls %d, free %u, largest %u",
+                static_cast<int>(result), diagnostics.status, diagnostics.openError, diagnostics.tlsError,
+                static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
         break;
+      }
     }
     requestUpdate();
     return;
@@ -1039,9 +1050,22 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
   std::string nextUrl = parser.getNextPageUrl();
   std::string prevUrl = parser.getPrevPageUrl();
   entryCount = parser.getEntryCount();
+  const size_t rows = pageRows();
+  const int32_t perPage = parser.getItemsPerPage();
+  const bool serverPages = !parser.getNextPageUrl().empty() || !parser.getPrevPageUrl().empty();
+  // Storyteller pages larger than ours are cut into parts of `rows` books;
+  // `page=N` still picks the server page, so any page can be reached.
+  const bool storytellerParts = storytellerLibrary && serverPages && perPage > static_cast<int32_t>(rows);
   // A feed longer than one page of entries, from a server that sent it all
   // at once (or a server page larger than ours): page through it here.
-  if (skip > 0) prevUrl = withSkipMark(url, skip > MAX_OPDS_FEED_ENTRIES ? skip - MAX_OPDS_FEED_ENTRIES : 0);
+  if (skip > 0) {
+    prevUrl = withSkipMark(url, skip > rows ? skip - rows : 0);
+  } else if (storytellerParts && !prevUrl.empty()) {
+    // Back from a server page's first part goes to the last part of the
+    // page before it, which is a full page of perPage books.
+    const size_t lastPart = (static_cast<size_t>(perPage) - 1) / rows * rows;
+    prevUrl = withSkipMark(UrlUtils::resolveReference(feedBase, prevUrl), lastPart);
+  }
   if (parser.full()) nextUrl = withSkipMark(url, skip + entryCount);
   for (size_t i = 0; i < entryCount; ++i) {
     if (entries[i].type == OpdsEntryType::NAVIGATION) replaceFolderEmoji(entries[i].title);
@@ -1054,8 +1078,9 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
   // A page cut here can be reached directly only when the server sent the
   // whole list; Storyteller's own pages by their page number.
   const bool cutHere = skip > 0 || parser.full();
-  const bool serverPages = !parser.getNextPageUrl().empty() || !parser.getPrevPageUrl().empty();
-  if (cutHere) {
+  if (storytellerLibrary && serverPages && (!cutHere || storytellerParts)) {
+    pageJump = PageJump::PageParam;
+  } else if (cutHere) {
     pageJump = serverPages ? PageJump::None : PageJump::Skip;
   } else {
     pageJump = storytellerLibrary && serverPages ? PageJump::PageParam : PageJump::None;
@@ -1071,11 +1096,12 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
   // than the server's items (books this reader leaves out or merges), which
   // made page 2 of 994 read "50-98" and the page count 21 instead of 20.
   serverPageSize = 0;
-  const int32_t perPage = parser.getItemsPerPage();
-  if (skip == 0 && serverPages && perPage > 0) {
+  serverPage = 1;
+  if ((skip == 0 || storytellerParts) && serverPages && perPage > 0) {
     serverPageSize = static_cast<size_t>(perPage);
-    fullPageItems = serverPageSize;
-    pageFirstItem = static_cast<size_t>(pageNumberIn(url) - 1) * serverPageSize;
+    serverPage = pageNumberIn(url);
+    fullPageItems = std::min(serverPageSize, rows);
+    pageFirstItem = static_cast<size_t>(serverPage - 1) * serverPageSize + skip;
   }
   LOG_INF("OPDS", "Page: items %zu-%zu of %ld%s", pageFirstItem + 1, pageFirstItem + pageItems,
           static_cast<long>(feedTotal), nextUrl.empty() ? " (last)" : "");
@@ -1129,8 +1155,8 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
 
 bool OpdsBookBrowserActivity::ensureEntryBuffer() {
   if (entries) return true;
-  entries = makeUniqueNoThrow<OpdsEntry[]>(OPDS_BROWSER_ENTRY_CAPACITY);
-  if (!entries) LOG_ERR("OPDS", "Cannot allocate catalog (%zu bytes)", sizeof(OpdsEntry) * OPDS_BROWSER_ENTRY_CAPACITY);
+  entries = makeUniqueNoThrow<OpdsEntry[]>(entryCapacity());
+  if (!entries) LOG_ERR("OPDS", "Cannot allocate catalog (%zu bytes)", sizeof(OpdsEntry) * entryCapacity());
   return entries != nullptr;
 }
 
@@ -1140,7 +1166,14 @@ void OpdsBookBrowserActivity::clearEntries() {
   uiReady = false;
   // A failed fetch can populate slots before entryCount is published. Clear
   // the full bounded array so partial-feed strings cannot survive a retry.
-  for (size_t i = 0; entries && i < OPDS_BROWSER_ENTRY_CAPACITY; ++i) {
+  // Assigning an empty entry would keep each string's heap buffer (a move
+  // from an empty, inline string copies into the old buffer), so the
+  // largest title, link and id ever read stayed allocated in every slot.
+  // Moving the entry out first hands those buffers to `gone`, which frees them.
+  for (size_t i = 0; entries && i < entryCapacity(); ++i) {
+    {
+      const OpdsEntry gone = std::move(entries[i]);
+    }
     entries[i] = OpdsEntry{};
   }
   entryCount = 0;
@@ -1154,7 +1187,7 @@ void OpdsBookBrowserActivity::clearEntries() {
 }
 
 bool OpdsBookBrowserActivity::appendEntry(OpdsEntry&& entry) {
-  if (!entries || entryCount >= OPDS_BROWSER_ENTRY_CAPACITY) return false;
+  if (!entries || entryCount >= entryCapacity()) return false;
   entries[entryCount++] = std::move(entry);
   return true;
 }
@@ -1225,7 +1258,7 @@ void OpdsBookBrowserActivity::navigateToEntry(const OpdsEntry& entry, const bool
     if (forward) {
       pageFirstItem += pageItems;
     } else {
-      const size_t step = fullPageItems ? fullPageItems : MAX_OPDS_FEED_ENTRIES;
+      const size_t step = fullPageItems ? fullPageItems : pageRows();
       pageFirstItem = pageFirstItem > step ? pageFirstItem - step : 0;
     }
   } else {
@@ -1273,7 +1306,8 @@ void OpdsBookBrowserActivity::pushHistory() {
 int OpdsBookBrowserActivity::firstContentRow() const {
   int row = hasPrevPageRow ? 1 : 0;
   while (row < static_cast<int>(entryCount) &&
-         (entries[row].href == DOWNLOAD_ALL_HREF || entries[row].href == GOTO_PAGE_HREF)) {
+         (entries[row].href == DOWNLOAD_ALL_HREF || entries[row].href == DELETE_DOWNLOADED_HREF ||
+          entries[row].href == GOTO_PAGE_HREF)) {
     ++row;
   }
   return std::min(row, std::max(0, static_cast<int>(entryCount) - 1));
@@ -1281,11 +1315,23 @@ int OpdsBookBrowserActivity::firstContentRow() const {
 
 int OpdsBookBrowserActivity::pageCount() const {
   if (feedTotal < 0 || fullPageItems == 0) return 0;
+  if (pageJump == PageJump::PageParam && serverPageSize > 0) {
+    // Full server pages give partsPerServerPage() pages each; the last one
+    // only as many as its books fill.
+    const size_t total = static_cast<size_t>(feedTotal);
+    const size_t rest = total % serverPageSize;
+    const size_t pages = total / serverPageSize * partsPerServerPage() + (rest + pageRows() - 1) / pageRows();
+    return static_cast<int>(std::max<size_t>(pages, 1));
+  }
   const size_t pages = (static_cast<size_t>(feedTotal) + fullPageItems - 1) / fullPageItems;
   return static_cast<int>(std::max<size_t>(pages, 1));
 }
 
 int OpdsBookBrowserActivity::currentPageNumber() const {
+  if (pageJump == PageJump::PageParam && serverPageSize > 0) {
+    const size_t part = (pageFirstItem - static_cast<size_t>(serverPage - 1) * serverPageSize) / pageRows();
+    return static_cast<int>(static_cast<size_t>(serverPage - 1) * partsPerServerPage() + part) + 1;
+  }
   return fullPageItems ? static_cast<int>(pageFirstItem / fullPageItems) + 1 : 1;
 }
 
@@ -1297,15 +1343,21 @@ bool OpdsBookBrowserActivity::pageUrl(const int page, std::string& url) const {
     case PageJump::Skip:
       url = currentPath;
       takeSkipMark(url);
-      url = withSkipMark(url, static_cast<size_t>(page - 1) * MAX_OPDS_FEED_ENTRIES);
+      url = withSkipMark(url, static_cast<size_t>(page - 1) * pageRows());
       return true;
     case PageJump::PageParam: {
       // Storyteller's page links differ only in `page=N` (none on page 1).
       if (!hasNextPageRow && !hasPrevPageRow) return false;
       const std::string& link = hasNextPageRow ? entries[entryCount - 1].href : entries[0].href;
       url = UrlUtils::resolveReference(UrlUtils::buildUrl(server.url, currentPath), link);
+      takeSkipMark(url);
+      // Page N of this reader is a part of server page S when the server's
+      // pages are larger than ours.
+      const size_t parts = serverPageSize > 0 ? partsPerServerPage() : 1;
+      const int serverPageNumber = static_cast<int>(static_cast<size_t>(page - 1) / parts) + 1;
+      const size_t partSkip = static_cast<size_t>(page - 1) % parts * pageRows();
       char number[12];
-      snprintf(number, sizeof(number), "%d", page);
+      snprintf(number, sizeof(number), "%d", serverPageNumber);
       size_t at = url.find("?page=");
       if (at == std::string::npos) at = url.find("&page=");
       if (at != std::string::npos) {
@@ -1319,6 +1371,7 @@ bool OpdsBookBrowserActivity::pageUrl(const int page, std::string& url) const {
         const bool hasQuery = url.find('?') < insertAt;
         url.insert(insertAt, std::string(hasQuery ? "&page=" : "?page=") + number);
       }
+      url = withSkipMark(url, partSkip);
       return true;
     }
   }
@@ -1327,7 +1380,7 @@ bool OpdsBookBrowserActivity::pageUrl(const int page, std::string& url) const {
 
 void OpdsBookBrowserActivity::addGoToPageRow() {
   if (pageJump == PageJump::None || (!hasPrevPageRow && !hasNextPageRow)) return;
-  if (entryCount >= OPDS_BROWSER_ENTRY_CAPACITY) return;
+  if (entryCount >= entryCapacity()) return;
   char label[64];
   const int pages = pageCount();
   if (pages > 0) {
@@ -1377,7 +1430,7 @@ void OpdsBookBrowserActivity::goToPage(int page) {
     requestUpdate();
     return;
   }
-  const size_t step = fullPageItems ? fullPageItems : MAX_OPDS_FEED_ENTRIES;
+  const size_t step = fullPageItems ? fullPageItems : pageRows();
   pageFirstItem = static_cast<size_t>(page - 1) * step;
   LOG_INF("OPDS", "Go to page %d of %d", page, pages);
   currentPath = std::move(url);

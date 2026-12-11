@@ -356,6 +356,31 @@ int OpdsBookBrowserActivity::preferredCopy(const size_t index) const {
   return static_cast<int>(index);
 }
 
+void OpdsBookBrowserActivity::refreshDownloadAllRow() {
+  // Marks the page's downloaded and queued rows, then rebuilds its Download
+  // all / Delete downloaded row from them; the selection stays on its row.
+  for (size_t i = 0; i < entryCount; ++i) {
+    if (entries[i].href != DOWNLOAD_ALL_HREF && entries[i].href != DELETE_DOWNLOADED_HREF) continue;
+    {
+      const OpdsEntry gone = std::move(entries[i]);
+    }
+    for (size_t j = i + 1; j < entryCount; ++j) entries[j - 1] = std::move(entries[j]);
+    entries[--entryCount] = OpdsEntry{};
+    if (selectorIndex > static_cast<int>(i)) --selectorIndex;
+    if (topIndex > static_cast<int>(i)) --topIndex;
+    break;
+  }
+  markDownloadedEntries();
+  const size_t before = entryCount;
+  addDownloadAllRow();
+  if (entryCount > before) {
+    const int at = hasPrevPageRow ? 1 : 0;  // where addDownloadAllRow() puts it
+    if (selectorIndex >= at) ++selectorIndex;
+    if (topIndex > at) ++topIndex;
+  }
+  selectorIndex = std::clamp(selectorIndex, 0, std::max(0, static_cast<int>(entryCount) - 1));
+}
+
 void OpdsBookBrowserActivity::addDownloadAllRow() {
   // Author, collection and series lists hold only folders; their later pages
   // do too, so there is nothing to download from them.
@@ -375,14 +400,13 @@ void OpdsBookBrowserActivity::addDownloadAllRow() {
     }
     if (!onCard) ++missing;
   }
-  // Later pages may still hold missing books, so offer the row whenever the
-  // feed continues; on a single page, whenever at least one book is neither on
-  // the card nor queued (a queued book must not hide the row for the rest).
-  // With every book on the card, the row offers to delete them instead
-  // (Delete all is also a long press on Download all).
-  const bool deleteRow = !hasNextPageRow && missing < 1;
+  // Download all takes this page's books: offer it whenever at least one of
+  // them is neither on the card nor queued (a queued book must not hide the
+  // row for the rest). With every book on the card, the row offers to delete
+  // them instead (Delete all is also a long press on Download all).
+  const bool deleteRow = missing < 1;
   if (deleteRow && onReader == 0) return;
-  if (entryCount >= OPDS_BROWSER_ENTRY_CAPACITY) return;
+  if (entryCount >= entryCapacity()) return;
   const size_t at = hasPrevPageRow ? 1 : 0;  // a previous-page row stays first
   for (size_t i = entryCount; i > at; --i) {
     entries[i] = std::move(entries[i - 1]);
@@ -392,8 +416,6 @@ void OpdsBookBrowserActivity::addDownloadAllRow() {
   char label[64];
   if (deleteRow) {
     snprintf(label, sizeof(label), tr(STR_DELETE_DOWNLOADED_FORMAT), static_cast<int>(onReader));
-  } else if (hasNextPageRow) {
-    snprintf(label, sizeof(label), "%s", tr(STR_DOWNLOAD_ALL));
   } else {
     snprintf(label, sizeof(label), tr(STR_DOWNLOAD_ALL_FORMAT), static_cast<int>(missing));
   }
@@ -532,31 +554,16 @@ void OpdsBookBrowserActivity::readTopFolderNames() {
 }
 
 void OpdsBookBrowserActivity::startDownloadAll() {
-  // Walk this feed and every page after it, queueing one copy of each book
-  // that is not on the card. Pages load into the entry buffer, so the page on
-  // screen is fetched again at the end.
-  struct Pending {
-    OpdsEntry book;
-    std::string feedUrl;
-    bool set = false;
-  };
-  loadCancelled = false;
-  auto pending = makeUniqueNoThrow<Pending>();
-  if (!pending || !ensureEntryBuffer()) {
-    LOG_ERR("OPDS", "Cannot allocate Download all state");
-    return;
-  }
+  // Queues one copy of each book on the page shown that is not on the card.
+  // Only this page: the books are already in the entry array, so nothing is
+  // fetched. Walking every later page reloaded the list into the same array
+  // and fetched the shown page again at the end, three or more catalog
+  // requests on a heap the download queue was about to share; on an X3 that
+  // ended in "Failed to fetch feed" on 23- and 40-book collections.
+  if (!entries || entryCount == 0) return;
   size_t added = 0;
   size_t noEbook = 0;  // books with only a read-aloud or audio copy, skipped
-  auto flush = [&]() {
-    if (pending->set && !hasPlainEbook(pending->book.href)) {
-      LOG_INF("OPDS", "Download all: no plain ebook for %s", pending->book.title.c_str());
-      ++noEbook;
-    } else if (pending->set && queueBook(pending->book, pending->feedUrl)) {
-      ++added;
-    }
-    pending->set = false;
-  };
+  bool queueFull = false;
   refreshMappedBooks();
   queuedBooks.clear();
   queuedPaths.clear();
@@ -573,164 +580,61 @@ void OpdsBookBrowserActivity::startDownloadAll() {
   std::sort(queuedBooks.begin(), queuedBooks.end());
   std::stable_sort(queuedPaths.begin(), queuedPaths.end());
   if (storytellerLibrary) readTopFolderNames();
-  const std::string authorizationOrigin = UrlUtils::ensureProtocol(server.url);
-  std::string url = UrlUtils::buildUrl(server.url, currentPath);
-  size_t skip = takeSkipMark(url);  // a server that sends the whole list at once
-  auto failure = HttpDownloader::OK;
-  bool queueFull = false;
-  int page = 1;
-  for (; !url.empty(); ++page) {
-    if (page > DOWNLOAD_ALL_MAX_PAGES || OpdsDownloadQueue::instance().remaining() >= DOWNLOAD_ALL_MAX_QUEUED) {
-      LOG_ERR("OPDS", "Download all: the queue is full at page %d", page);
+  // The same base markDownloadedEntries() resolves links against, so a queued
+  // book's key matches its row.
+  const std::string feedUrl = UrlUtils::buildUrl(server.url, currentPath);
+  for (size_t i = 0; i < entryCount; ++i) {
+    if (preferredCopy(i) != static_cast<int>(i)) continue;  // not a book, or another copy of one
+    const auto& book = entries[i];
+    if (!hasPlainEbook(book.href)) {
+      LOG_INF("OPDS", "Download all: no plain ebook for %s", book.title.c_str());
+      ++noEbook;
+      continue;
+    }
+    if (OpdsDownloadQueue::instance().remaining() >= DOWNLOAD_ALL_MAX_QUEUED) {
+      LOG_ERR("OPDS", "Download all: the queue is full");
       queueFull = true;
       break;
     }
-    {
-      RenderLock lock;
-      state = BrowserState::LOADING;
-      char status[64];
-      snprintf(status, sizeof(status), tr(STR_PREPARING_DOWNLOADS_FORMAT), page);
-      statusMessage = status;
-      clearEntries();
-    }
-    requestUpdateAndWait();
-    OpdsFeedParser parser(entries.get(), MAX_OPDS_FEED_ENTRIES);
-    parser.setMergeCopies(preferStorytellerEbook);
-    parser.setSkipEntries(skip);
-    auto result = HttpDownloader::OK;
-    if (parser) {
-      HttpDownloader::DownloadOptions options = catalogRequestOptions(authorizationOrigin);
-      OpdsDownloadQueue::NetworkGuard guard{&OpdsBookBrowserActivity::pollLoadingThunk, this};
-      result = guard.cancelled() ? HttpDownloader::ABORTED
-                                 : catalogClient.get(
-                                       url,
-                                       [&parser](const uint8_t* data, const size_t len) {
-                                         return parser.write(data, len) == len && !parser.full();
-                                       },
-                                       server.username, server.password, std::move(options));
-    }
-    parser.flush();
-    if (loadCancelled) {
-      // Back: keep what was queued so far, as a Back between pages does.
-      LOG_INF("OPDS", "Download all: stopped collecting at page %d", page);
-      loadCancelled = false;
-      break;
-    }
-    if (result != HttpDownloader::OK && parser && parser.full()) result = HttpDownloader::OK;  // stopped on purpose
-    if (!parser || result != HttpDownloader::OK) {
-      LOG_ERR("OPDS", "Download all stopped at page %d", page);
-      failure = result != HttpDownloader::OK ? result : HttpDownloader::HTTP_ERROR;
-      break;
-    }
-    const size_t count = parser.getEntryCount();
-    for (size_t i = 0; i < count; ++i) {
-      auto& entry = entries[i];
-      if (entry.type != OpdsEntryType::BOOK || entry.unsupportedAcquisition || entry.indirect || entry.href.empty()) {
-        continue;
-      }
-      // Formats of one book are listed next to each other, sometimes across
-      // a page break: hold each book until the next one shows a new id.
-      if (pending->set && !entry.id.empty() && entry.id == pending->book.id) {
-        if (isStorytellerEbookLink(entry.href) && !isStorytellerEbookLink(pending->book.href)) {
-          pending->book = std::move(entry);
-          pending->feedUrl = url;
-        }
-        continue;
-      }
-      flush();
-      pending->book = std::move(entry);
-      pending->feedUrl = url;
-      pending->set = true;
-    }
-    if (parser.full()) {
-      skip += count;  // the same feed again for its next entries; url stays
-    } else {
-      skip = 0;
-      const std::string& next = parser.getNextPageUrl();
-      std::string nextUrl = next.empty() ? std::string{} : UrlUtils::resolveReference(url, next);
-      // A feed whose next page is itself, or an empty page that still links
-      // on, would loop: that is the end of the catalog.
-      if (nextUrl == url || (count == 0 && !nextUrl.empty())) {
-        LOG_ERR("OPDS", "Download all: page %d leads nowhere new; stopping", page);
-        nextUrl.clear();
-      }
-      url = std::move(nextUrl);
-    }
-    mappedInput.update();
-    if (mappedInput.isPressed(MappedInputManager::Button::Back)) {
-      LOG_INF("OPDS", "Download all: stopped collecting at page %d", page);
-      mappedInput.suppressNextBackRelease();
-      break;
-    }
+    if (queueBook(book, feedUrl)) ++added;
   }
-  flush();
-  pending.reset();
   std::vector<uint32_t>().swap(queuedBooks);
   std::vector<NameOwner>().swap(queuedPaths);
   std::vector<uint32_t>().swap(topFolderNames);
-  LOG_INF("OPDS", "Download all queued %u books", static_cast<unsigned>(added));
-  // Reload the page on screen before the queue starts: once the worker runs,
-  // this request would wait for the network until its first book is done.
-  showLoadingBeforeFetch();
-  fetchFeed(currentPath);
+  LOG_INF("OPDS", "Download all queued %u books of this page", static_cast<unsigned>(added));
+  {
+    // Badge the queued rows and recount the Download all row in place.
+    RenderLock lock;
+    refreshDownloadAllRow();
+    state = BrowserState::BROWSING;
+  }
+  requestUpdate();
   if (OpdsDownloadQueue::instance().remaining() > 0) startQueue();
-  if (failure == HttpDownloader::OK && !queueFull) {
-    if (noEbook > 0) showSkippedNoEbook(noEbook);
-    return;
-  }
-  RenderLock lock;
-  if (failure == HttpDownloader::UNAUTHORIZED && linkedAccount()) {
-    state = BrowserState::ERROR;
-    errorMessage = tr(STR_STORYTELLER_LINK_EXPIRED);
-    requestUpdate();
-    return;
-  }
-  if (failure != HttpDownloader::OK && added == 0) {
-    state = BrowserState::ERROR;
-    errorMessage = tr(STR_FETCH_FEED_FAILED);
-    requestUpdate();
-    return;
-  }
-  if (state != BrowserState::BROWSING) return;  // the catalog itself did not load; that error shows
-  // Stopped part way: say so, rather than leave the reader to find the
-  // missing books. Download all again skips the ones queued now.
-  char body[192];
   if (queueFull) {
+    char body[192];
     snprintf(body, sizeof(body), tr(STR_DOWNLOAD_ALL_QUEUE_FULL_FORMAT), static_cast<int>(added));
-  } else {
-    snprintf(body, sizeof(body), tr(STR_DOWNLOAD_ALL_PAGE_FAILED_FORMAT), page, static_cast<int>(added));
-  }
-  auto dialog = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_DOWNLOAD_ALL_STOPPED), body);
-  if (!dialog) {
-    LOG_ERR("OPDS", "Cannot allocate the Download all notice");
-    return;
-  }
-  if (queueFull) {
-    dialog->setSingleOption();  // nothing to retry: the queue has no room
-  } else {
-    dialog->setOptionLabels(StrId::STR_OK, StrId::STR_RETRY);
-  }
-  startActivityForResult(std::move(dialog), [this, queueFull](const ActivityResult& result) {
-    if (result.isCancelled || queueFull) {
-      requestUpdate();
+    auto dialog = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_DOWNLOAD_ALL_STOPPED), body);
+    if (!dialog) {
+      LOG_ERR("OPDS", "Cannot allocate the Download all notice");
       return;
     }
-    startDownloadAll();
-  });
+    dialog->setSingleOption();  // nothing to retry: the queue has no room
+    startActivityForResult(std::move(dialog), [this](const ActivityResult&) { requestUpdate(); });
+    return;
+  }
+  if (noEbook > 0) showSkippedNoEbook(noEbook);
 }
 
 bool OpdsBookBrowserActivity::walkDownloadedBooks(const bool remove, size_t& count) {
-  // The same walk as Download all: this feed and every page after it. Only
+  // The page shown, as Download all (its books are already loaded). Only
   // books listed here are looked at, and only files the reader saved for
   // them (the download record or the name it would use) are deleted, plus
   // books that sync matched to this list's books (found by name below).
   count = 0;
   loadCancelled = false;
   if (!ensureEntryBuffer()) return false;
+  if (entryCount == 0) return false;
   refreshMappedBooks();
-  const std::string authorizationOrigin = UrlUtils::ensureProtocol(server.url);
-  std::string url = UrlUtils::buildUrl(server.url, currentPath);
-  size_t skip = takeSkipMark(url);
   bool ok = true;
   std::vector<std::string> forgotten;
   // Mapped books of this list that are not where downloads go: the reader
@@ -749,48 +653,9 @@ bool OpdsBookBrowserActivity::walkDownloadedBooks(const bool remove, size_t& cou
     LOG_INF("OPDS", "Deleted %s", path.c_str());
     return true;
   };
-  for (int page = 1; !url.empty(); ++page) {
-    if (page > DOWNLOAD_ALL_MAX_PAGES) break;
-    {
-      RenderLock lock;
-      state = BrowserState::LOADING;
-      char status[64];
-      if (remove) {
-        snprintf(status, sizeof(status), "%s (%d)", tr(STR_DELETING_BOOKS), static_cast<int>(count));
-      } else {
-        snprintf(status, sizeof(status), tr(STR_COUNTING_DOWNLOADED_FORMAT), page);
-      }
-      statusMessage = status;
-      clearEntries();
-    }
-    requestUpdateAndWait();
-    OpdsFeedParser parser(entries.get(), MAX_OPDS_FEED_ENTRIES);
-    parser.setMergeCopies(preferStorytellerEbook);
-    parser.setSkipEntries(skip);
-    auto result = HttpDownloader::OK;
-    if (parser) {
-      HttpDownloader::DownloadOptions options = catalogRequestOptions(authorizationOrigin);
-      OpdsDownloadQueue::NetworkGuard guard{&OpdsBookBrowserActivity::pollLoadingThunk, this};
-      result = guard.cancelled() ? HttpDownloader::ABORTED
-                                 : catalogClient.get(
-                                       url,
-                                       [&parser](const uint8_t* data, const size_t len) {
-                                         return parser.write(data, len) == len && !parser.full();
-                                       },
-                                       server.username, server.password, std::move(options));
-    }
-    parser.flush();
-    if (loadCancelled) {
-      LOG_INF("OPDS", "Delete downloaded: stopped by Back at page %d", page);
-      return false;
-    }
-    if (result != HttpDownloader::OK && parser && parser.full()) result = HttpDownloader::OK;
-    if (!parser || result != HttpDownloader::OK) {
-      LOG_ERR("OPDS", "Delete downloaded: page %d could not be loaded", page);
-      ok = false;
-      break;
-    }
-    const size_t entriesOnPage = parser.getEntryCount();
+  {
+    // Only the page shown, as Download all: its books are already loaded.
+    const size_t entriesOnPage = entryCount;
     forgotten.clear();
     for (size_t i = 0; i < entriesOnPage; ++i) {
       const auto& entry = entries[i];
@@ -819,15 +684,6 @@ bool OpdsBookBrowserActivity::walkDownloadedBooks(const bool remove, size_t& cou
         if (slash != std::string::npos) path.erase(0, slash + 1);
       }
       StorytellerSync::forgetDownloads(forgotten);
-    }
-    if (parser.full()) {
-      skip += entriesOnPage;
-    } else {
-      skip = 0;
-      const std::string& next = parser.getNextPageUrl();
-      std::string nextUrl = next.empty() ? std::string{} : UrlUtils::resolveReference(url, next);
-      if (nextUrl == url || (entriesOnPage == 0 && !nextUrl.empty())) nextUrl.clear();
-      url = std::move(nextUrl);
     }
   }
   if (ok && !elsewhere.empty()) {
@@ -943,19 +799,16 @@ void OpdsBookBrowserActivity::confirmDeleteDownloaded() {
     return;
   }
   size_t count = 0;
+  // Counting reads the page in memory (and, for books sync matched in other
+  // folders, the card), so the list stays loaded: no reload needed.
   const bool counted = walkDownloadedBooks(false, count);
   const bool stopped = loadCancelled;
-  showLoadingBeforeFetch();
-  fetchFeed(currentPath);
-  if (stopped) return;  // Back: the list is shown again, nothing asked
-  if (!counted) {
+  {
     RenderLock lock;
-    state = BrowserState::ERROR;
-    errorMessage = tr(STR_FETCH_FEED_FAILED);
-    requestUpdate();
-    return;
+    state = BrowserState::BROWSING;
   }
-  if (state != BrowserState::BROWSING) return;  // the list did not reload; its error (or Back) wins
+  requestUpdate();
+  if (stopped || !counted) return;  // Back during the folder search, or an empty page
   if (count == 0) {
     showNotice(tr(STR_DELETE_DOWNLOADED_NONE), "");
     return;
@@ -1102,7 +955,9 @@ void OpdsBookBrowserActivity::pollQueue() {
     buildStorytellerMenu();
     selectorIndex = std::clamp(keep, 0, static_cast<int>(entryCount) - 1);
   } else if (listChanged || !running) {
-    markDownloadedEntries();  // progress alone only redraws the badge and header
+    // Progress alone only redraws the badge and header. A finished book can
+    // turn the page's Download all row into Delete downloaded (or drop it).
+    refreshDownloadAllRow();
   }
   requestUpdate();
 }
@@ -1114,7 +969,8 @@ const char* OpdsBookBrowserActivity::headerText() {
     // A long list shows which part of it this page is: "51-100 of 1000".
     if (state != BrowserState::BROWSING || (!hasPrevPageRow && !hasNextPageRow) || pageItems == 0) return name;
     const auto first = static_cast<unsigned long>(pageFirstItem + 1);
-    auto last = static_cast<unsigned long>(pageFirstItem + (serverPageSize ? serverPageSize : pageItems));
+    // A server page cut into parts here spans one part (fullPageItems).
+    auto last = static_cast<unsigned long>(pageFirstItem + (serverPageSize ? fullPageItems : pageItems));
     if (serverPageSize && feedTotal >= 0) last = std::min(last, static_cast<unsigned long>(feedTotal));
     char range[32];
     if (feedTotal >= 0 && static_cast<unsigned long>(feedTotal) >= last) {

@@ -1,0 +1,115 @@
+# 706 books in All books, paged 50 at a time by the server and shown 25 at a
+# time: page forward through the whole list (Down past the last row), back
+# over a server-page boundary; memory stays flat.
+@tags slow
+@storyteller --virtual 700 --page-size 50
+@timeout 900
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Storyteller  1-25 of 706.*Go to page \(1 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  26-50 of 706.*Go to page \(2 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  51-75 of 706.*Go to page \(3 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  76-100 of 706.*Go to page \(4 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  101-125 of 706.*Go to page \(5 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  126-150 of 706.*Go to page \(6 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  151-175 of 706.*Go to page \(7 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  176-200 of 706.*Go to page \(8 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  201-225 of 706.*Go to page \(9 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  226-250 of 706.*Go to page \(10 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  251-275 of 706.*Go to page \(11 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  276-300 of 706.*Go to page \(12 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  301-325 of 706.*Go to page \(13 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  326-350 of 706.*Go to page \(14 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  351-375 of 706.*Go to page \(15 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  376-400 of 706.*Go to page \(16 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  401-425 of 706.*Go to page \(17 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  426-450 of 706.*Go to page \(18 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  451-475 of 706.*Go to page \(19 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  476-500 of 706.*Go to page \(20 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  501-525 of 706.*Go to page \(21 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  526-550 of 706.*Go to page \(22 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  551-575 of 706.*Go to page \(23 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  576-600 of 706.*Go to page \(24 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  601-625 of 706.*Go to page \(25 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  626-650 of 706.*Go to page \(26 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  651-675 of 706.*Go to page \(27 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  676-700 of 706.*Go to page \(28 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  701-706 of 706.*Go to page \(29 of 29\) 60
+key UP 4000
+key UP
+screen Storyteller  676-700 of 706 60
+key UP 4000
+key UP
+screen Storyteller  651-675 of 706 60
+key UP 4000
+key UP
+screen Storyteller  626-650 of 706 60
+heap-min-free 40000
+heap-min-block 30000

@@ -1,0 +1,39 @@
+# Go to page in a 706-book list paged 50 at a time by the server and shown 25
+# at a time: page 14 is the second half of server page 7. Then the next page
+# (server page 8) and back over the server-page boundary.
+@tags gate
+@storyteller --virtual 700 --page-size 50
+@timeout 300
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Storyteller  1-25 of 706.*Go to page \(1 of 29\) 60
+key DOWN
+key ENTER
+screen Go to page 10
+key ENTER
+key RIGHT x3
+key ENTER
+key DOWN x4
+key RIGHT x2
+key ENTER
+screen Storyteller  326-350 of 706.*Go to page \(14 of 29\) 60
+key DOWN 4000
+key DOWN
+screen Storyteller  351-375 of 706 60
+key UP 4000
+key UP
+key UP
+screen Storyteller  326-350 of 706 60
+heap-min-free 40000
+heap-min-block 30000
