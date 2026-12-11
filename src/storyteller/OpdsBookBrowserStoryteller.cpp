@@ -64,6 +64,7 @@ bool hasPlainEbook(const std::string& href) {
 #include "sync/BookSyncFile.h"
 #include "sync/SyncPending.h"
 #include "util/BookCacheUtils.h"
+#include "util/FolderBookIterator.h"
 #include "util/OpdsDownloadFolder.h"
 #include "util/OpdsFeedError.h"
 #include "util/StringUtils.h"
@@ -539,6 +540,7 @@ void OpdsBookBrowserActivity::startDownloadAll() {
     std::string feedUrl;
     bool set = false;
   };
+  loadCancelled = false;
   auto pending = makeUniqueNoThrow<Pending>();
   if (!pending || !ensureEntryBuffer()) {
     LOG_ERR("OPDS", "Cannot allocate Download all state");
@@ -597,17 +599,23 @@ void OpdsBookBrowserActivity::startDownloadAll() {
     parser.setSkipEntries(skip);
     auto result = HttpDownloader::OK;
     if (parser) {
-      HttpDownloader::DownloadOptions options;
-      options.transport = HttpDownloader::Transport::WOLFSSL;
-      options.authorizationOrigin = authorizationOrigin;
-      options.headers = authHeaders.get();
-      OpdsDownloadQueue::NetworkGuard guard;
-      result = catalogClient.get(
-          url,
-          [&parser](const uint8_t* data, const size_t len) { return parser.write(data, len) == len && !parser.full(); },
-          server.username, server.password, std::move(options));
+      HttpDownloader::DownloadOptions options = catalogRequestOptions(authorizationOrigin);
+      OpdsDownloadQueue::NetworkGuard guard{&OpdsBookBrowserActivity::pollLoadingThunk, this};
+      result = guard.cancelled() ? HttpDownloader::ABORTED
+                                 : catalogClient.get(
+                                       url,
+                                       [&parser](const uint8_t* data, const size_t len) {
+                                         return parser.write(data, len) == len && !parser.full();
+                                       },
+                                       server.username, server.password, std::move(options));
     }
     parser.flush();
+    if (loadCancelled) {
+      // Back: keep what was queued so far, as a Back between pages does.
+      LOG_INF("OPDS", "Download all: stopped collecting at page %d", page);
+      loadCancelled = false;
+      break;
+    }
     if (result != HttpDownloader::OK && parser && parser.full()) result = HttpDownloader::OK;  // stopped on purpose
     if (!parser || result != HttpDownloader::OK) {
       LOG_ERR("OPDS", "Download all stopped at page %d", page);
@@ -697,7 +705,11 @@ void OpdsBookBrowserActivity::startDownloadAll() {
     LOG_ERR("OPDS", "Cannot allocate the Download all notice");
     return;
   }
-  dialog->setOptionLabels(StrId::STR_OK, queueFull ? StrId::STR_OK : StrId::STR_RETRY);
+  if (queueFull) {
+    dialog->setSingleOption();  // nothing to retry: the queue has no room
+  } else {
+    dialog->setOptionLabels(StrId::STR_OK, StrId::STR_RETRY);
+  }
   startActivityForResult(std::move(dialog), [this, queueFull](const ActivityResult& result) {
     if (result.isCancelled || queueFull) {
       requestUpdate();
@@ -710,8 +722,10 @@ void OpdsBookBrowserActivity::startDownloadAll() {
 bool OpdsBookBrowserActivity::walkDownloadedBooks(const bool remove, size_t& count) {
   // The same walk as Download all: this feed and every page after it. Only
   // books listed here are looked at, and only files the reader saved for
-  // them (the download record or the name it would use) are deleted.
+  // them (the download record or the name it would use) are deleted, plus
+  // books that sync matched to this list's books (found by name below).
   count = 0;
+  loadCancelled = false;
   if (!ensureEntryBuffer()) return false;
   refreshMappedBooks();
   const std::string authorizationOrigin = UrlUtils::ensureProtocol(server.url);
@@ -719,6 +733,22 @@ bool OpdsBookBrowserActivity::walkDownloadedBooks(const bool remove, size_t& cou
   size_t skip = takeSkipMark(url);
   bool ok = true;
   std::vector<std::string> forgotten;
+  // Mapped books of this list that are not where downloads go: the reader
+  // already had them (sync matched them by title), so they live in a folder
+  // of the reader's own. Only their file names are known.
+  std::vector<std::string> elsewhere;
+  auto deleteBook = [](const std::string& path) {
+    BookActions::clearFileMetadata(path);
+    if (!Storage.remove(path.c_str())) {
+      LOG_ERR("OPDS", "Delete downloaded: could not delete %s", path.c_str());
+      return false;
+    }
+    SyncPending::removePath(path);
+    BookSyncFile::onDeleted(path);
+    RECENT_BOOKS.removeByPath(path);
+    LOG_INF("OPDS", "Deleted %s", path.c_str());
+    return true;
+  };
   for (int page = 1; !url.empty(); ++page) {
     if (page > DOWNLOAD_ALL_MAX_PAGES) break;
     {
@@ -739,17 +769,21 @@ bool OpdsBookBrowserActivity::walkDownloadedBooks(const bool remove, size_t& cou
     parser.setSkipEntries(skip);
     auto result = HttpDownloader::OK;
     if (parser) {
-      HttpDownloader::DownloadOptions options;
-      options.transport = HttpDownloader::Transport::WOLFSSL;
-      options.authorizationOrigin = authorizationOrigin;
-      options.headers = authHeaders.get();
-      OpdsDownloadQueue::NetworkGuard guard;
-      result = catalogClient.get(
-          url,
-          [&parser](const uint8_t* data, const size_t len) { return parser.write(data, len) == len && !parser.full(); },
-          server.username, server.password, std::move(options));
+      HttpDownloader::DownloadOptions options = catalogRequestOptions(authorizationOrigin);
+      OpdsDownloadQueue::NetworkGuard guard{&OpdsBookBrowserActivity::pollLoadingThunk, this};
+      result = guard.cancelled() ? HttpDownloader::ABORTED
+                                 : catalogClient.get(
+                                       url,
+                                       [&parser](const uint8_t* data, const size_t len) {
+                                         return parser.write(data, len) == len && !parser.full();
+                                       },
+                                       server.username, server.password, std::move(options));
     }
     parser.flush();
+    if (loadCancelled) {
+      LOG_INF("OPDS", "Delete downloaded: stopped by Back at page %d", page);
+      return false;
+    }
     if (result != HttpDownloader::OK && parser && parser.full()) result = HttpDownloader::OK;
     if (!parser || result != HttpDownloader::OK) {
       LOG_ERR("OPDS", "Delete downloaded: page %d could not be loaded", page);
@@ -763,20 +797,17 @@ bool OpdsBookBrowserActivity::walkDownloadedBooks(const bool remove, size_t& cou
       if (entry.type != OpdsEntryType::BOOK || entry.unsupportedAcquisition) continue;
       if (mapIndexOk && !isMappedBook(entry)) continue;  // never downloaded by this reader
       std::string path;
-      if (!findDownloadedPath(entry, path)) continue;
+      if (!findDownloadedPath(entry, path)) {
+        std::string name;
+        if (mappedFileName(entry, name) && std::find(elsewhere.begin(), elsewhere.end(), name) == elsewhere.end() &&
+            reserveOneMore(elsewhere)) {
+          elsewhere.push_back(std::move(name));
+        }
+        continue;
+      }
       // Formats of one book can resolve to the same file.
       if (std::find(forgotten.begin(), forgotten.end(), path) != forgotten.end()) continue;
-      if (remove) {
-        BookActions::clearFileMetadata(path);
-        if (!Storage.remove(path.c_str())) {
-          LOG_ERR("OPDS", "Delete downloaded: could not delete %s", path.c_str());
-          continue;
-        }
-        SyncPending::removePath(path);
-        BookSyncFile::onDeleted(path);
-        RECENT_BOOKS.removeByPath(path);
-        LOG_INF("OPDS", "Deleted %s", path.c_str());
-      }
+      if (remove && !deleteBook(path)) continue;
       if (!reserveOneMore(forgotten)) break;
       forgotten.push_back(std::move(path));
       ++count;
@@ -799,6 +830,26 @@ bool OpdsBookBrowserActivity::walkDownloadedBooks(const bool remove, size_t& cou
       url = std::move(nextUrl);
     }
   }
+  if (ok && !elsewhere.empty()) {
+    std::vector<std::string> found;
+    std::vector<std::string> foundNames;  // as the record spells them (the card may differ in case)
+    if (!findBooksElsewhere(elsewhere, found, foundNames)) return false;
+    forgotten.clear();
+    for (size_t i = 0; i < found.size(); ++i) {
+      if (remove && !deleteBook(found[i])) continue;
+      ++count;
+      if (remove && reserveOneMore(forgotten)) forgotten.push_back(std::move(foundNames[i]));
+    }
+    if (remove) {
+      // Names left in `elsewhere` are on no folder of the card: the record is
+      // stale (the file was deleted or moved off the card). Forget those too,
+      // so the list stops calling them downloaded.
+      for (auto& name : elsewhere) {
+        if (reserveOneMore(forgotten)) forgotten.push_back(std::move(name));
+      }
+      if (!forgotten.empty()) StorytellerSync::forgetDownloads(forgotten);
+    }
+  }
   if (remove) {
     // The record changed: rebuild the index of downloaded books from scratch.
     std::vector<uint32_t>().swap(mappedBooks);
@@ -810,22 +861,93 @@ bool OpdsBookBrowserActivity::walkDownloadedBooks(const bool remove, size_t& cou
   return ok;
 }
 
+bool OpdsBookBrowserActivity::mappedFileName(const OpdsEntry& book, std::string& name) const {
+  struct Lookup {
+    const char* uuid;
+    const char* format;
+    std::string fileName;
+  } lookup{nullptr, nullptr, {}};
+  char uuid[40];
+  char format[StorytellerSync::DOWNLOAD_FORMAT_LEN];
+  name.clear();
+  if (!StorytellerSync::parseDownloadLink(book.href, uuid, format)) return false;
+  lookup.uuid = uuid;
+  lookup.format = format;
+  StorytellerSync::forEachMappedBook(
+      0,
+      [](const char* mappedUuid, const char* mappedFormat, const char* fileName, void* context) {
+        auto& l = *static_cast<Lookup*>(context);
+        if (*fileName && std::strcmp(mappedUuid, l.uuid) == 0 && std::strcmp(mappedFormat, l.format) == 0) {
+          l.fileName = fileName;  // the newest line wins
+        }
+      },
+      &lookup);
+  name = std::move(lookup.fileName);
+  return !name.empty();
+}
+
+bool OpdsBookBrowserActivity::findBooksElsewhere(std::vector<std::string>& names, std::vector<std::string>& found,
+                                                 std::vector<std::string>& foundNames) {
+  // One pass over the card's folders (hidden ones skipped), matching file
+  // names the way FAT does, without regard to ASCII case. The first file with
+  // a name is the one taken; the name is then done.
+  {
+    RenderLock lock;
+    state = BrowserState::LOADING;
+    statusMessage = tr(STR_LOADING);
+  }
+  requestUpdate();
+  auto walk = makeUniqueNoThrow<FolderBookIterator>(std::string("/"));
+  if (!walk) {
+    LOG_ERR("OPDS", "Cannot allocate the folder walk");
+    return false;
+  }
+  std::string path;
+  unsigned steps = 0;
+  while (!names.empty()) {
+    if (++steps % 16 == 0 && pollLoading()) {
+      LOG_INF("OPDS", "Delete downloaded: folder search stopped by Back");
+      return false;
+    }
+    const auto result = walk->next(path);
+    if (result == FolderBookIterator::Result::Done) break;
+    if (result == FolderBookIterator::Result::Error) {
+      LOG_ERR("OPDS", "Delete downloaded: the folder search failed");
+      return false;
+    }
+    if (result != FolderBookIterator::Result::Book) continue;
+    const char* base = baseName(path);
+    const auto match = std::find_if(names.begin(), names.end(),
+                                    [base](const std::string& name) { return strcasecmp(name.c_str(), base) == 0; });
+    if (match == names.end()) continue;
+    LOG_INF("OPDS", "Delete downloaded: %s is in a folder of its own: %s", base, path.c_str());
+    if (!reserveOneMore(found) || !reserveOneMore(foundNames)) return false;
+    found.push_back(path);
+    foundNames.push_back(std::move(*match));
+    names.erase(match);
+  }
+  return true;
+}
+
 void OpdsBookBrowserActivity::confirmDeleteDownloaded() {
+  // Notices have one button: a second OK only looked like a choice.
   auto showNotice = [this](const char* heading, const char* body) {
     auto dialog = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, heading, body);
     if (!dialog) return;
-    dialog->setOptionLabels(StrId::STR_OK, StrId::STR_OK);
+    dialog->setSingleOption();
     startActivityForResult(std::move(dialog), [this](const ActivityResult&) { requestUpdate(); });
   };
   if (OpdsDownloadQueue::instance().running()) {
     // A book in flight could be the one being deleted.
-    showNotice(tr(STR_DELETE_ITEM_CONFIRM), tr(STR_DELETE_DOWNLOADED_STOP_FIRST));
+    showNotice(tr(STR_DELETE_DOWNLOADED_STOP_FIRST), "");
     return;
   }
   size_t count = 0;
   const bool counted = walkDownloadedBooks(false, count);
+  const bool stopped = loadCancelled;
   showLoadingBeforeFetch();
   fetchFeed(currentPath);
+  if (stopped) return;  // Back: the list is shown again, nothing asked
   if (!counted) {
     RenderLock lock;
     state = BrowserState::ERROR;
@@ -833,36 +955,46 @@ void OpdsBookBrowserActivity::confirmDeleteDownloaded() {
     requestUpdate();
     return;
   }
+  if (state != BrowserState::BROWSING) return;  // the list did not reload; its error (or Back) wins
   if (count == 0) {
-    showNotice(tr(STR_DELETE_ITEM_CONFIRM), tr(STR_DELETE_DOWNLOADED_NONE));
+    showNotice(tr(STR_DELETE_DOWNLOADED_NONE), "");
     return;
   }
   char heading[64];
-  snprintf(heading, sizeof(heading), tr(STR_DELETE_DOWNLOADED_CONFIRM_FORMAT), static_cast<int>(count));
+  if (count == 1) {
+    snprintf(heading, sizeof(heading), "%s", tr(STR_DELETE_DOWNLOADED_CONFIRM_ONE));
+  } else {
+    snprintf(heading, sizeof(heading), tr(STR_DELETE_DOWNLOADED_CONFIRM_FORMAT), static_cast<int>(count));
+  }
   auto dialog = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, heading, tr(STR_DELETE_DOWNLOADED_BODY));
   if (!dialog) {
     LOG_ERR("OPDS", "Cannot allocate the Delete downloaded dialog");
     return;
   }
   dialog->setOptionLabels(StrId::STR_CANCEL, StrId::STR_DELETE);
-  startActivityForResult(std::move(dialog), [this](const ActivityResult& result) {
+  startActivityForResult(std::move(dialog), [this, showNotice](const ActivityResult& result) {
     if (result.isCancelled) {
       requestUpdate();
       return;
     }
     size_t deleted = 0;
     const bool ok = walkDownloadedBooks(true, deleted);
+    const bool stopped = loadCancelled;
     LOG_INF("OPDS", "Delete downloaded: %u books deleted%s", static_cast<unsigned>(deleted),
-            ok ? "" : " (a page failed)");
+            ok ? "" : (stopped ? " (stopped by Back)" : " (a page failed)"));
     showLoadingBeforeFetch();
     fetchFeed(currentPath);
     char body[64];
-    snprintf(body, sizeof(body), tr(STR_DELETE_DOWNLOADED_DONE_FORMAT), static_cast<int>(deleted));
-    auto done = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput,
-                                                        ok ? body : tr(STR_DELETE_DOWNLOADED_STOPPED), ok ? "" : body);
-    if (!done) return;
-    done->setOptionLabels(StrId::STR_OK, StrId::STR_OK);
-    startActivityForResult(std::move(done), [this](const ActivityResult&) { requestUpdate(); });
+    if (deleted == 1) {
+      snprintf(body, sizeof(body), "%s", tr(STR_DELETE_DOWNLOADED_DONE_ONE));
+    } else {
+      snprintf(body, sizeof(body), tr(STR_DELETE_DOWNLOADED_DONE_FORMAT), static_cast<int>(deleted));
+    }
+    if (ok) {
+      showNotice(body, "");
+    } else {
+      showNotice(stopped ? tr(STR_DELETE_DOWNLOADED_STOPPED_BY_BACK) : tr(STR_DELETE_DOWNLOADED_STOPPED), body);
+    }
   });
 }
 
@@ -876,7 +1008,7 @@ void OpdsBookBrowserActivity::showSkippedNoEbook(const size_t count) {
     LOG_ERR("OPDS", "Cannot allocate the skipped-books notice");
     return;
   }
-  dialog->setOptionLabels(StrId::STR_OK, StrId::STR_OK);
+  dialog->setSingleOption();
   startActivityForResult(std::move(dialog), [this](const ActivityResult&) { requestUpdate(); });
 }
 
@@ -982,7 +1114,8 @@ const char* OpdsBookBrowserActivity::headerText() {
     // A long list shows which part of it this page is: "51-100 of 1000".
     if (state != BrowserState::BROWSING || (!hasPrevPageRow && !hasNextPageRow) || pageItems == 0) return name;
     const auto first = static_cast<unsigned long>(pageFirstItem + 1);
-    const auto last = static_cast<unsigned long>(pageFirstItem + pageItems);
+    auto last = static_cast<unsigned long>(pageFirstItem + (serverPageSize ? serverPageSize : pageItems));
+    if (serverPageSize && feedTotal >= 0) last = std::min(last, static_cast<unsigned long>(feedTotal));
     char range[32];
     if (feedTotal >= 0 && static_cast<unsigned long>(feedTotal) >= last) {
       snprintf(range, sizeof(range), tr(STR_OPDS_PAGE_RANGE_OF_FORMAT), first, last,
@@ -1151,38 +1284,20 @@ bool OpdsBookBrowserActivity::findDownloadedPath(const OpdsEntry& book, std::str
   }
   // Saved under another name (an older name format, or "~<id>" for a second
   // book with the same title): the download map has the name it was saved as.
-  struct Lookup {
-    const char* uuid;
-    const char* format;
-    std::string fileName;
-  } lookup{nullptr, nullptr, {}};
-  char uuid[40];
-  char format[StorytellerSync::DOWNLOAD_FORMAT_LEN];
-  if (!StorytellerSync::parseDownloadLink(book.href, uuid, format)) return false;
-  lookup.uuid = uuid;
-  lookup.format = format;
-  StorytellerSync::forEachMappedBook(
-      0,
-      [](const char* mappedUuid, const char* mappedFormat, const char* fileName, void* context) {
-        auto& l = *static_cast<Lookup*>(context);
-        if (*fileName && std::strcmp(mappedUuid, l.uuid) == 0 && std::strcmp(mappedFormat, l.format) == 0) {
-          l.fileName = fileName;  // the newest line wins
-        }
-      },
-      &lookup);
-  if (lookup.fileName.empty()) return false;
+  std::string fileName;
+  if (!mappedFileName(book, fileName)) return false;
   std::string folder;
   if (!OpdsDownloadFolder::normalize(OpdsDownloadFolder::effective(server.downloadFolder, SETTINGS.opdsDownloadFolder),
                                      folder)) {
     return false;
   }
   if (folder.empty() || folder == "/") folder = STORYTELLER_FOLDER;
-  path = folder + '/' + storytellerShard(lookup.fileName) + '/' + lookup.fileName;
+  path = folder + '/' + storytellerShard(fileName) + '/' + fileName;
   if (Storage.exists(path.c_str())) return true;
   if (!legacyStorytellerPath(book, folder)) return false;
   path = FsHelpers::extractFolderPath(folder);
   if (path != "/") path += '/';
-  path += lookup.fileName;
+  path += fileName;
   return Storage.exists(path.c_str());
 }
 

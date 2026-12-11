@@ -25,15 +25,25 @@ void ConfirmationActivity::onEnter() {
     mappedInput.setReaderTouchscreenOverride(true);
   }
 
-  const char* options[] = {customCancelLabel.empty() ? I18N.get(cancelLabel) : customCancelLabel.c_str(),
-                           customConfirmLabel.empty() ? I18N.get(confirmLabel) : customConfirmLabel.c_str()};
-  confirmPopup.show(popupTitle.c_str(), options, 2, 0, [this](int idx) {
-    ActivityResult res;
-    res.isCancelled = (idx != 1);
-    setResult(std::move(res));
-    finish();
-  });
-  confirmPopup.setPrimaryOptionIndex(1);
+  const char* confirmText = customConfirmLabel.empty() ? I18N.get(confirmLabel) : customConfirmLabel.c_str();
+  if (singleOption) {
+    const char* options[] = {confirmText};
+    confirmPopup.show(popupTitle.c_str(), options, 1, 0, [this](int) {
+      setResult(ActivityResult{});
+      finish();
+    });
+    confirmPopup.setPrimaryOptionIndex(0);
+  } else {
+    const char* options[] = {customCancelLabel.empty() ? I18N.get(cancelLabel) : customCancelLabel.c_str(),
+                             confirmText};
+    confirmPopup.show(popupTitle.c_str(), options, 2, 0, [this](int idx) {
+      ActivityResult res;
+      res.isCancelled = (idx != 1);
+      setResult(std::move(res));
+      finish();
+    });
+    confirmPopup.setPrimaryOptionIndex(1);
+  }
 
   requestUpdate(true);
 }
@@ -61,8 +71,9 @@ void ConfirmationActivity::loop() {
   if (confirmPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return;
 
   // Popup dismissed without a selection (Back button or tap outside): cancel.
+  // A notice has nothing to cancel.
   ActivityResult res;
-  res.isCancelled = true;
+  res.isCancelled = !singleOption;
   setResult(std::move(res));
   finish();
 }

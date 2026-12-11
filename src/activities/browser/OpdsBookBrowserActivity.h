@@ -93,6 +93,9 @@ class OpdsBookBrowserActivity final : public Activity {
   size_t pageItems = 0;
   size_t fullPageItems = 0;
   int32_t feedTotal = -1;
+  // The server's own page size when it says (opensearch:itemsPerPage), else 0.
+  size_t serverPageSize = 0;
+  static int pageNumberIn(const std::string& url);
   // Index range of the page's own rows: after a previous-page row and the
   // Download all row, before the next-page row.
   int firstContentRow() const;
@@ -272,6 +275,26 @@ class OpdsBookBrowserActivity final : public Activity {
   void onWifiSelectionComplete(bool connected);
   void showLoadingBeforeFetch();
   void fetchFeed(const std::string& path);
+  // Polled while a catalog request runs (between reads, while connecting and
+  // while waiting for the download queue to let go of the network): Back
+  // stops the request, and the Loading text's dots move so the reader can
+  // see it is still working. Returns true once Back was pressed.
+  bool pollLoading();
+  static bool pollLoadingThunk(void* self) { return static_cast<OpdsBookBrowserActivity*>(self)->pollLoading(); }
+  // Options for one catalog page or search request, with pollLoading() as the
+  // cancel hook. `authorizationOrigin` is borrowed and must outlive the call.
+  HttpDownloader::DownloadOptions catalogRequestOptions(const std::string& authorizationOrigin);
+  // Back stopped a catalog request: leave this list (as Back would have, had
+  // the page loaded) once the request has unwound.
+  bool loadCancelled = false;
+  bool backAfterCancel = false;
+  bool backReleaseUsed = false;
+  std::atomic<uint8_t> loadingTick{0};
+  unsigned long loadingTickMs = 0;
+  static constexpr unsigned long LOADING_TICK_MS = 1200;
+  // Catalog pages give up sooner than book downloads: a dead server or lost
+  // Wi-Fi shows an error with Retry instead of a long wait.
+  static constexpr uint32_t CATALOG_TIMEOUT_MS = 20000;
   bool ensureEntryBuffer();
   void clearEntries();
   bool appendEntry(OpdsEntry&& entry);
@@ -295,6 +318,15 @@ class OpdsBookBrowserActivity final : public Activity {
   // Walks this list's pages; counts (and with `remove`, deletes) its books
   // that are on the card. False when a page could not be loaded.
   bool walkDownloadedBooks(bool remove, size_t& count);
+  // The file name the download map recorded for this book ("" when none).
+  bool mappedFileName(const OpdsEntry& book, std::string& name) const;
+  // Books of this list that sync matched to a book already on the card, in a
+  // folder of the reader's own (not where downloads go): found by name.
+  // Returns false when the walk was stopped or failed. `found` gets full
+  // paths and `foundNames` the matching names as recorded; the names that are
+  // nowhere on the card stay in `names`.
+  bool findBooksElsewhere(std::vector<std::string>& names, std::vector<std::string>& found,
+                          std::vector<std::string>& foundNames);
   // Says how many books Download all skipped for having no plain ebook.
   void showSkippedNoEbook(size_t count);
   // `chosen`: the reader picked this copy, so a read-aloud EPUB is queued even

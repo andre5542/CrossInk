@@ -448,6 +448,12 @@ class Handler(BaseHTTPRequestHandler):
             if start + ARGS.page_size < len(books):
                 next_link = (f'  <link rel="next" href="/opds/v1/collections/big/books?page={page + 1}" '
                              'type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>\n')
+            # Storyteller's paged feeds also say where the page sits in the list.
+            if page > 1:
+                next_link += (f'  <link rel="previous" href="/opds/v1/collections/big/books?page={page - 1}" '
+                              'type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>\n')
+            next_link += (f'  <opensearch:totalResults xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">{len(books)}</opensearch:totalResults>\n'
+                          f'  <opensearch:itemsPerPage xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">{ARGS.page_size}</opensearch:itemsPerPage>\n')
             books = books[start:start + ARGS.page_size]
         first = next(iter(BOOKS.values()))
         summary = escape("A long description of the book, as Storyteller sends it. " * 14)
@@ -515,6 +521,12 @@ class Handler(BaseHTTPRequestHandler):
                 if start + ARGS.page_size < len(books):
                     next_link = (f'  <link rel="next" href="/opds/v1/books?page={page + 1}" '
                                  'type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>\n')
+                # Storyteller's paged feeds also say where the page sits in the list.
+                if page > 1:
+                    next_link += (f'  <link rel="previous" href="/opds/v1/books?page={page - 1}" '
+                                  'type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>\n')
+                next_link += (f'  <opensearch:totalResults xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">{len(books)}</opensearch:totalResults>\n'
+                              f'  <opensearch:itemsPerPage xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">{ARGS.page_size}</opensearch:itemsPerPage>\n')
                 books = books[start:start + ARGS.page_size]
             for book in books:
                 entries.append(f"""  <entry>

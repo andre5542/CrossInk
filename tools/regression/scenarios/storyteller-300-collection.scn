@@ -24,7 +24,7 @@ screen Collected 0000 45
 shot big-page1
 key DOWN 4000
 key DOWN
-screen Go to page \| Collected 00[5-9][0-9] 45
+screen Go to page[^|]* \| Collected 00[5-9][0-9] 45
 shot big-page2
 key UP 4000
 key ENTER
