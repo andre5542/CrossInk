@@ -34,7 +34,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libsdl2-dev libwolfssl-dev libssl-dev pkg-config binutils
-          python3 -m pip install pillow
+          # python3 is the PlatformIO penv here (no pip); the runner needs Pillow.
+          uv pip install --python "$HOME/.platformio/penv/bin/python" pillow
 
       - name: Build simulator
         env:
