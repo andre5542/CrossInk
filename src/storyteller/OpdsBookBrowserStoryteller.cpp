@@ -362,7 +362,8 @@ void OpdsBookBrowserActivity::refreshDownloadAllRow() {
   for (size_t i = 0; i < entryCount; ++i) {
     if (entries[i].href != DOWNLOAD_ALL_HREF && entries[i].href != DELETE_DOWNLOADED_HREF) continue;
     {
-      const OpdsEntry gone = std::move(entries[i]);
+      OpdsEntry gone;  // takes the row's strings and frees them
+      std::swap(entries[i], gone);
     }
     for (size_t j = i + 1; j < entryCount; ++j) entries[j - 1] = std::move(entries[j]);
     entries[--entryCount] = OpdsEntry{};

@@ -1169,12 +1169,10 @@ void OpdsBookBrowserActivity::clearEntries() {
   // Assigning an empty entry would keep each string's heap buffer (a move
   // from an empty, inline string copies into the old buffer), so the
   // largest title, link and id ever read stayed allocated in every slot.
-  // Moving the entry out first hands those buffers to `gone`, which frees them.
+  // Swapping the entry out hands those buffers to `gone`, which frees them.
   for (size_t i = 0; entries && i < entryCapacity(); ++i) {
-    {
-      const OpdsEntry gone = std::move(entries[i]);
-    }
-    entries[i] = OpdsEntry{};
+    OpdsEntry gone;  // takes the row's strings and frees them at the end of this pass
+    std::swap(entries[i], gone);
   }
   entryCount = 0;
   downloaded.reset();
