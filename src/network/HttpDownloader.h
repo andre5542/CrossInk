@@ -75,7 +75,7 @@ class HttpDownloader {
           bufferSize(bufferSize),
           transport(transport) {}
 
-    Session* session = nullptr;       // Borrowed; default preserves one-request lifetime.
+    Session* session = nullptr;  // Borrowed; default preserves one-request lifetime.
     // Connect, header and idle-read timeout for one request; 0 keeps the
     // default (60 s). Catalog pages use less so a dead server fails sooner.
     uint32_t timeoutMs = 0;
