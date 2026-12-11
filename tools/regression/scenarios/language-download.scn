@@ -1,6 +1,9 @@
 # Settings > System > Device > Download Languages > Deutsch over the live
 # GitHub catalog (needs internet and a build with CROSSINK_ASSET_BASE_URL).
-@tags gate network
+# Not a gate: a PR that adds an English string changes the catalog path, and
+# storyteller-language-assets.yml publishes the new catalog only after the
+# merge. CI runs it as a separate, reported but non-blocking step.
+@tags network
 @wifi
 @timeout 300
 screen What's New 30
