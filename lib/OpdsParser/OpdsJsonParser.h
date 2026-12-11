@@ -35,6 +35,7 @@ class OpdsJsonParser final : public Print {
   // the feed does not report it.
   // metadata.numberOfItems (all pages); -1 when the feed does not say.
   int32_t totalItems() const { return feedNumberOfItems; }
+  int32_t itemsPerPage() const { return feedItemsPerPage; }
   int currentPage() const { return feedCurrentPage > 0 ? feedCurrentPage : 0; }
   int pageCount() const {
     if (feedNumberOfItems <= 0 || feedItemsPerPage <= 0) return 0;

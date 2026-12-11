@@ -1,0 +1,38 @@
+# Download a list, then delete it from the reader. The result dialog must
+# show one OK button (it showed two on 2026-12-10) and the list must offer
+# Download all again.
+@tags gate
+@storyteller --virtual 2
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Download all \(8\) 30
+key ENTER
+screen [0-9]/8 30
+log Download run finished: 8 done, 0 failed 60
+sleep 3
+key BACK
+screen Currently Reading.*All books 20
+key ENTER
+screen Delete downloaded \(8\) 30
+shot delete-row
+key ENTER
+screen Delete 8 downloaded books\?.*Cancel.*Delete 15
+shot delete-confirm
+key DOWN
+key ENTER
+screen Deleted 8 books 30
+screen-not OK \| OK
+shot deleted
+key ENTER
+screen Download all \(8\) 20

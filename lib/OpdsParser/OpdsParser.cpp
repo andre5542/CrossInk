@@ -186,7 +186,8 @@ void OpdsParser::clear() {
   entryCount = 0;
   truncated = false;
   totalResults = -1;
-  inTotalResults = false;
+  itemsPerPage = -1;
+  inCount = nullptr;
   skippedEntries = 0;
   lastSkippedId.clear();
   searchTemplate.clear();
@@ -258,9 +259,10 @@ void XMLCALL OpdsParser::startElement(void* userData, const XML_Char* name, cons
     return;  // XHTML descendants must never overwrite Atom title/author/link fields.
   }
 
-  if (!self->inEntry && strcmp(localName(name), "totalResults") == 0) {
-    self->inTotalResults = true;
-    self->totalResults = 0;
+  if (!self->inEntry &&
+      (strcmp(localName(name), "totalResults") == 0 || strcmp(localName(name), "itemsPerPage") == 0)) {
+    self->inCount = strcmp(localName(name), "totalResults") == 0 ? &self->totalResults : &self->itemsPerPage;
+    *self->inCount = 0;
     return;
   }
 
@@ -361,8 +363,8 @@ void XMLCALL OpdsParser::startElement(void* userData, const XML_Char* name, cons
 
 void XMLCALL OpdsParser::endElement(void* userData, const XML_Char* name) {
   auto* self = static_cast<OpdsParser*>(userData);
-  if (self->inTotalResults) {
-    self->inTotalResults = false;
+  if (self->inCount) {
+    self->inCount = nullptr;
     return;
   }
   if (self->inSummary) {
@@ -428,14 +430,15 @@ void XMLCALL OpdsParser::endElement(void* userData, const XML_Char* name) {
 
 void XMLCALL OpdsParser::characterData(void* userData, const XML_Char* s, const int len) {
   auto* self = static_cast<OpdsParser*>(userData);
-  if (self->inTotalResults) {
+  if (self->inCount) {
+    int32_t& count = *self->inCount;
     for (int i = 0; i < len; ++i) {
       const char c = s[i];
-      if (c >= '0' && c <= '9' && self->totalResults < 100000000) {
-        self->totalResults = self->totalResults * 10 + (c - '0');
+      if (c >= '0' && c <= '9' && count < 100000000) {
+        count = count * 10 + (c - '0');
       } else if (c != ' ' && c != '\n' && c != '\r' && c != '\t') {
-        self->totalResults = -1;  // not a plain count
-        self->inTotalResults = false;
+        count = -1;  // not a plain count
+        self->inCount = nullptr;
         return;
       }
     }

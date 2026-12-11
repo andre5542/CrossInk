@@ -1,0 +1,9 @@
+# First boot on an empty card: What's New, then Home. Memory after boot.
+@tags gate
+screen What's New 30
+shot whats-new
+key BACK
+screen Browse Files.*Library.*File Transfer.*Settings
+shot home
+heap-min-free 100000
+heap-min-block 90000

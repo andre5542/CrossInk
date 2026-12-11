@@ -20,6 +20,8 @@ class OpdsFeedParser final : public Print {
   bool wasTruncated() const { return xml ? xml->wasTruncated() : json && json->truncated(); }
   // Items in the whole list across all pages, or -1 when the feed does not say.
   int32_t getTotalResults() const { return xml ? xml->getTotalResults() : json ? json->totalItems() : -1; }
+  // The server's page size, or -1 when the feed does not say.
+  int32_t getItemsPerPage() const { return xml ? xml->getItemsPerPage() : json ? json->itemsPerPage() : -1; }
   const std::string& getSearchDescriptionUrl() const;
   const std::string& getSearchTemplate() const;
   const std::string& getNextPageUrl() const;

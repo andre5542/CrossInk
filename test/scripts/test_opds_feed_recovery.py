@@ -34,6 +34,7 @@ prefix = r'''
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -52,15 +53,19 @@ constexpr const char *STR_MEMORY_ERROR = "memory", *STR_NO_SERVER_URL = "no serv
   *STR_FETCH_FEED_FAILED = "fetch", *STR_PREV_PAGE = "previous", *STR_NEXT_PAGE = "next",
   *STR_NO_ENTRIES = "empty", *STR_STORYTELLER_LINK_EXPIRED = "link expired",
   *STR_FEED_LOGIN_REQUIRED = "login required", *STR_FEED_FORBIDDEN = "forbidden";
-struct OpdsDownloadQueue { struct NetworkGuard {}; };
+struct OpdsDownloadQueue { struct NetworkGuard {
+  NetworkGuard() = default;
+  NetworkGuard(bool (*)(void*), void*) {}
+  bool cancelled() const { return false; }
+}; };
 constexpr const char* STORYTELLER_READING_STATUS = "reading";
 const char* tr(const char* text) { return text; }
 struct HttpDownloader {
-  enum DownloadError { OK, HTTP_ERROR, UNAUTHORIZED, FILE_ERROR };
+  enum DownloadError { OK, HTTP_ERROR, UNAUTHORIZED, FILE_ERROR, ABORTED };
   enum class Transport { WOLFSSL };
   struct Session { void reset() {} };
   struct DownloadOptions { Transport transport; std::string_view authorizationOrigin; const void* headers = nullptr; Session* session = nullptr;
-    std::string* finalUrl = nullptr; size_t maxBytes = 0; };
+    std::string* finalUrl = nullptr; size_t maxBytes = 0; uint32_t timeoutMs = 0; std::function<bool()> shouldCancel; };
   static inline std::map<std::string, std::pair<std::string,std::string>> documents;
   static inline std::vector<std::string> urls;
   static inline std::string response, requestedUrl;
@@ -114,6 +119,8 @@ struct OpdsBookBrowserActivity {
   PageJump pageJump = PageJump::None;
   size_t pageFirstItem = 0, pageItems = 0, fullPageItems = 0;
   int32_t feedTotal = -1;
+  size_t serverPageSize = 0;
+  static int pageNumberIn(const std::string&) { return 1; }
   static constexpr char SKIP_MARK[] = "#crossink-skip=";
   static std::string withSkipMark(const std::string& url, size_t skip);
   void buildStorytellerMenu() {}
@@ -139,6 +146,12 @@ struct OpdsBookBrowserActivity {
     std::string resolveLabel(const std::string& text) { return text; }
   } mappedInput;
   void requestUpdate() {}
+  // Back while loading: the doubles never press it.
+  bool loadCancelled = false, backAfterCancel = false;
+  static constexpr uint32_t CATALOG_TIMEOUT_MS = 20000;
+  bool pollLoading() { return loadCancelled; }
+  static bool pollLoadingThunk(void* self) { return static_cast<OpdsBookBrowserActivity*>(self)->pollLoading(); }
+  HttpDownloader::DownloadOptions catalogRequestOptions(const std::string& authorizationOrigin);
   bool ensureEntryBuffer();
   void clearEntries();
   bool appendEntry(OpdsEntry&&);
@@ -313,6 +326,7 @@ with tempfile.TemporaryDirectory(prefix="crossink-opds-recovery-") as temp:
     harness = temp / "recovery.cpp"
     harness.write_text(prefix + "\n".join(function(signature) for signature in (
         "std::string OpdsBookBrowserActivity::withSkipMark(",
+        "HttpDownloader::DownloadOptions OpdsBookBrowserActivity::catalogRequestOptions(",
         "void OpdsBookBrowserActivity::fetchFeed(",
         "void OpdsBookBrowserActivity::performSearch(",
         "bool OpdsBookBrowserActivity::loadPublication(",

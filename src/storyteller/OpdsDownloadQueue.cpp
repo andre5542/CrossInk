@@ -7,8 +7,11 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <StorytellerSync.h>
+#include <WiFi.h>
 #include <ZipFile.h>
 
+#include <algorithm>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -37,6 +40,43 @@ constexpr uint32_t CATALOG_YIELD_MIN_BLOCK = 24 * 1024;
 // Free space is checked before the first book of a run and then every few
 // books: on a large FAT32 card the check reads the whole FAT (seconds over SPI).
 constexpr uint8_t SPACE_CHECK_EVERY_BOOKS = 8;
+// A connection that crawls (under SLOW_MIN_BYTES in SLOW_WINDOW_MS) is closed
+// and the book resumed on a fresh one from where it stopped: a TCP connection
+// that lost packets can stay in long retransmission back-offs and trickle at
+// well under 1 KB/s while a new one runs at full speed.
+constexpr uint32_t SLOW_WINDOW_MS = 20000;
+constexpr uint32_t SLOW_MIN_BYTES = 8 * 1024;
+constexpr uint8_t SLOW_MAX_RESTARTS = 3;
+// One line per book (speed, Wi-Fi signal, memory) and per reconnect, so a slow
+// download on the reader can be looked at afterwards without a serial cable.
+constexpr const char* DIAG_PATH = "/.crosspoint/download_log.txt";
+constexpr size_t DIAG_MAX_BYTES = 24 * 1024;
+
+void appendDiag(const char* format, ...) {
+  char line[160];
+  va_list args;
+  va_start(args, format);
+  const int n = vsnprintf(line, sizeof(line) - 1, format, args);
+  va_end(args);
+  if (n <= 0) return;
+  size_t length = std::min(static_cast<size_t>(n), sizeof(line) - 2);
+  line[length++] = '\n';
+  if (!Storage.ensureDirectoryExists("/.crosspoint")) return;
+  {
+    FsFile existing;
+    if (Storage.exists(DIAG_PATH) && Storage.openFileForRead(TAG, DIAG_PATH, existing)) {
+      const size_t size = existing.size();
+      existing.close();
+      if (size > DIAG_MAX_BYTES) Storage.remove(DIAG_PATH);  // keep the newest, bounded
+    }
+  }
+  HalFile file = Storage.open(DIAG_PATH, O_WRONLY | O_CREAT | O_APPEND);
+  if (!file) return;
+  file.write(line, length);
+  file.close();
+}
+
+int wifiRssi() { return WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0; }
 
 bool appendLine(const char* path, const std::string& a, const std::string& b, const std::string& c) {
   if (!Storage.ensureDirectoryExists("/.crosspoint")) return false;
@@ -384,13 +424,24 @@ bool OpdsDownloadQueue::cancel(const std::string& url) {
   return true;
 }
 
-bool OpdsDownloadQueue::lockNetwork() {
+bool OpdsDownloadQueue::lockNetwork(const NetworkGuard::CancelPoll cancel, void* context, bool& cancelled) {
+  cancelled = false;
   if (!running_.load() || !netMutex_) return false;
   // Ask the worker to pause between buffers instead of making the page wait
   // for the rest of the book (minutes for a large one on the C3's Wi-Fi).
   catalogWaiting_.fetch_add(1);
   const unsigned long waitStart = millis();
-  xSemaphoreTake(netMutex_, portMAX_DELAY);
+  // The worker can only let go between reads; while it connects or waits on
+  // a slow server that can take a while, so keep asking whether the reader
+  // gave up on this page instead of blocking without end.
+  while (xSemaphoreTake(netMutex_, cancel ? 100 / portTICK_PERIOD_MS : portMAX_DELAY) != pdTRUE) {
+    if (cancel && cancel(context)) {
+      catalogWaiting_.fetch_sub(1);
+      cancelled = true;
+      LOG_INF(TAG, "Page load gave up waiting for the download after %lu ms", millis() - waitStart);
+      return false;
+    }
+  }
   catalogWaiting_.fetch_sub(1);
   const unsigned long waited = millis() - waitStart;
   if (waited >= 100) LOG_DBG(TAG, "Page load waited %lu ms for the download", waited);
@@ -499,6 +550,8 @@ void OpdsDownloadQueue::run() {
   // A book paused for a page load continues from its partial file.
   uint32_t resumeBook = 0;
   std::string pausedPath;
+  uint32_t slowBook = 0;  // the book the restarts below were counted for
+  uint8_t slowRestarts = 0;
   while (!stopRequested_.load()) {
     size_t next = offset;
     size_t length = 0;
@@ -540,12 +593,32 @@ void OpdsDownloadQueue::run() {
     uint8_t polls = 0;
     bool holdsNetwork = false;
     bool paused = false;
-    options.shouldCancel = [this, book, &polls, &holdsNetwork, &paused] {
+    bool crawling = false;
+    if (slowBook != book) {
+      slowBook = book;
+      slowRestarts = 0;
+    }
+    const bool mayRestart = slowRestarts < SLOW_MAX_RESTARTS;
+    uint32_t windowStartMs = millis();
+    uint32_t windowStartBytes = bytesDone_.load();
+    options.shouldCancel = [this, book, mayRestart, &polls, &holdsNetwork, &paused, &crawling, &windowStartMs,
+                            &windowStartBytes] {
       // Polled between network buffers. Every few buffers, give the main and
       // render tasks a tick: on the single-core C3 a busy download at equal
       // priority otherwise leaves the screen slow to answer buttons.
       if (++polls % 4 == 0) vTaskDelay(1);
       if (holdsNetwork && !paused && !yieldToCatalog()) paused = true;
+      const uint32_t now = millis();
+      if (now - windowStartMs >= SLOW_WINDOW_MS) {
+        const uint32_t got = bytesDone_.load() - windowStartBytes;
+        // Only once data has started: connecting has its own timeout.
+        if (mayRestart && !paused && bytesTotal_.load() > 0 && got < SLOW_MIN_BYTES) {
+          crawling = true;
+          paused = true;  // keeps the partial file, like a pause for a page load
+        }
+        windowStartMs = now;
+        windowStartBytes = bytesDone_.load();
+      }
       return paused || stopRequested_.load() || skipBook_.load() == book;
     };
     // Keep what is on the card only for a pause; a stop or cancel drops it.
@@ -593,8 +666,18 @@ void OpdsDownloadQueue::run() {
     vTaskDelay(20 / portTICK_PERIOD_MS);
 
     if (result == HttpDownloader::ABORTED && paused && !stopRequested_.load() && skipBook_.load() != book) {
-      // Paused for a page load: let it have the network, then continue this
-      // book from its partial file (the queue position does not move).
+      if (crawling) {
+        ++slowRestarts;
+        LOG_ERR(TAG, "%s crawls (%u of %u bytes, rssi %d, free %u); reconnecting (%u/%u)", title,
+                static_cast<unsigned>(bytesDone_.load()), static_cast<unsigned>(bytesTotal_.load()), wifiRssi(),
+                static_cast<unsigned>(ESP.getFreeHeap()), slowRestarts, SLOW_MAX_RESTARTS);
+        appendDiag("slow %s: %u/%u B after %lu s, rssi %d, free %u, reconnect %u", title,
+                   static_cast<unsigned>(bytesDone_.load()), static_cast<unsigned>(bytesTotal_.load()), bookMs / 1000,
+                   wifiRssi(), static_cast<unsigned>(ESP.getFreeHeap()), slowRestarts);
+      }
+      // Paused for a page load (or a crawling connection): let the page have
+      // the network, then continue this book from its partial file on a new
+      // connection (the queue position does not move).
       const unsigned long waitStart = millis();
       while (catalogWaiting_.load() > 0 && !stopRequested_.load() && millis() - waitStart < 60000) {
         vTaskDelay(20 / portTICK_PERIOD_MS);
@@ -633,6 +716,10 @@ void OpdsDownloadQueue::run() {
       LOG_INF(TAG, "Saved %s: %u KB, %u KB in %lu s (%lu KB/s)", title, static_cast<unsigned>(bytes / 1024),
               static_cast<unsigned>(fetched / 1024), bookMs / 1000,
               bookMs ? static_cast<unsigned long>(static_cast<uint64_t>(fetched) * 1000 / bookMs / 1024) : 0UL);
+      appendDiag("saved %s: %u KB in %lu s (%lu KB/s), rssi %d, free %u, reconnects %u", title,
+                 static_cast<unsigned>(bytes / 1024), bookMs / 1000,
+                 bookMs ? static_cast<unsigned long>(static_cast<uint64_t>(fetched) * 1000 / bookMs / 1024) : 0UL,
+                 wifiRssi(), static_cast<unsigned>(ESP.getFreeHeap()), slowBook == book ? slowRestarts : 0);
       StorytellerSync::rememberDownload(url, resolvedPath);
       if (!clearBookCachePreservingUserState(resolvedPath, true)) {
         LOG_ERR(TAG, "Saved %s, but its cache could not be refreshed", resolvedPath.c_str());
@@ -645,6 +732,8 @@ void OpdsDownloadQueue::run() {
       ++doneCount;
     } else {
       LOG_ERR(TAG, "Download failed (%d): %s", static_cast<int>(result), title);
+      appendDiag("failed %s: error %d after %lu s, rssi %d, free %u", title, static_cast<int>(result), bookMs / 1000,
+                 wifiRssi(), static_cast<unsigned>(ESP.getFreeHeap()));
       appendLine(FAILED_PATH, url, path, title);
       ++failedCount;
       if (result == HttpDownloader::INSUFFICIENT_SPACE) {

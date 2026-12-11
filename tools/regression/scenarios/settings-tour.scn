@@ -1,0 +1,30 @@
+# Every Settings tab opens and draws; back to Home.
+@tags gate
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Settings.*Sleep Screen
+shot display
+key RIGHT
+screen Font Options
+shot reader
+key RIGHT
+screen Power Button
+shot controls
+key RIGHT
+screen Check for Updates
+shot system
+key DOWN
+key ENTER
+screen Device Name.*Download Languages
+shot system-device
+key BACK
+screen Check for Updates
+key BACK
+key BACK
+screen Browse Files.*Library
+heap-min-free 60000

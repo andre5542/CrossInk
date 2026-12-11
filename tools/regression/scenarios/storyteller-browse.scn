@@ -1,0 +1,36 @@
+# Storyteller library: root, All books, Collections, Authors; back to Home.
+@tags gate
+@storyteller --virtual 40 --page-size 20
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+shot file-transfer
+key ENTER
+screen Storyteller.*Currently Reading.*All books.*Collections 20
+shot root
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Storyteller  1-20.*Download all.*Block Font Sizes 30
+shot all-books-page1
+key BACK
+screen Currently Reading.*All books
+key DOWN
+key ENTER
+screen Collections 1.*Collections 2 30
+shot collections
+key BACK
+key DOWN
+key DOWN
+key ENTER
+screen Fixture Author.*Mock 30
+key BACK
+key BACK
+screen File Transfer|Browse Files 20
+heap-min-free 50000
+heap-min-block 40000

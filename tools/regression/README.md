@@ -1,0 +1,115 @@
+# Regression suite (release gate)
+
+Scripted end-to-end flows that run the real firmware in the simulator, with
+the X3/X4 heap, Wi-Fi/TLS and network-speed model on
+(`docs/simulator-device-limits.md`). Every pull request runs it, and
+`storyteller-firmware.yml` publishes a release only when it passes
+(`.github/workflows/regression.yml`).
+
+```bash
+PLATFORMIO_BUILD_FLAGS="-Wno-narrowing -D__LINUX__" pio run -e simulator   # Linux flags, see build docs
+python3 tools/regression/run.py                     # all gate scenarios, about 3 minutes
+python3 tools/regression/run.py storyteller-*       # some scenarios
+python3 tools/regression/run.py --list
+python3 tools/regression/run.py --update-references # accept new screenshots (review the diff first)
+```
+
+`regression-out/report.html` shows each scenario's result, its screenshots next
+to the references (changed pixels in red), the screen at the moment of a
+failure, and a link to the scenario's full serial log. `report.md` is the same
+summary as text (CI puts it on the run's summary page).
+
+## What fails a scenario
+
+| Check | Catches |
+| --- | --- |
+| A `screen`/`wait` step does not happen in time | hangs, flows that end on the wrong screen |
+| A `Loading` screen stays up more than 45 s (`--loading-limit`) | the Loading freeze |
+| A dialog lists the same button twice in a row (`OK \| OK`) | the doubled OK in the delete dialog |
+| `[CRASH]`, `[SIMHEAP] ... failed`, `bad_alloc`, assertion, sanitizer, stack-overflow lines | crashes and device-level out-of-memory (the 700-book crash) |
+| `heap-min-free` / `heap-min-block` below the scenario's floor | memory regressions before they become crashes |
+| A screenshot that differs from `reference/<scenario>/<name>.png` by more than 0.05% of pixels | layout and drawing regressions |
+| The simulator exits with an error | anything else |
+
+A crash also writes `crash-backtrace.txt` (the backtrace resolved with
+`addr2line`) next to `serial.log`.
+
+## Scenarios
+
+| Scenario | Flow |
+| --- | --- |
+| `boot-home` | First boot, What's New, Home; memory after boot |
+| `settings-tour` | Every Settings tab and System > Device |
+| `library-empty` | Library, Sort and Menu popups |
+| `sleep-wake` | Sleep from Home, wake with Power, back on Home |
+| `storyteller-browse` | Storyteller root, All books, Collections, Authors |
+| `storyteller-download-back-out` | Download all, leave the list, open other lists while it runs; all 16 finish |
+| `storyteller-delete-downloaded` | Download a list, Delete downloaded, result dialog, list offers Download all again |
+| `storyteller-300-collection` | A 300-book collection in Storyteller's feed shape, paged; Download all; back out |
+| `storyteller-10000-books` | 10,000 books in All books: first page and the next page, memory stays flat |
+| `language-download` | Download Languages > Deutsch from the live GitHub catalog; the reader restarts in German |
+| `ota-both-channels` | Check for Updates on Stable and Nightly, download and sha256 check (the firmware's OTA smoke stage) |
+
+Storyteller scenarios start `scripts/mock_storyteller_server.py` on a free
+port with the EPUBs in `test/epubs` and link the reader to it.
+
+## Writing a scenario
+
+A `.scn` file is one step per line. The step names are the device rig's
+(`tools/device-rig/rig.py`), plus simulator-only steps; the header of
+`run.py` lists them all. Typical shape:
+
+```
+@tags gate
+@storyteller --virtual 40 --page-size 20
+screen What's New 30          # wait for text on screen
+key BACK
+screen Browse Files
+key DOWN
+key ENTER
+shot home                     # compared with reference/<scenario>/home.png
+screen-not OK \| OK           # must not be on screen
+heap-min-free 50000
+```
+
+Prefer `screen` over `sleep`: it waits for what a person would wait for, so
+the scenario is neither slow nor flaky. Take `shot`s of screens that do not
+change on their own (not of download progress). After a deliberate UI change,
+run with `--update-references`, look at the new images, and commit them with
+the change.
+
+**Every bug fix adds or extends a scenario that fails without the fix.** That
+is what keeps a fixed bug fixed.
+
+`@known-issue <text>` marks a scenario that fails because of a known bug: it is
+reported as XFAIL and does not block a release. When it starts passing the run
+says so; remove the line then.
+
+## How it drives the simulator
+
+- `scripts/simulator_test_hooks.py` patches the simulator library's input pump
+  at build time so it takes commands from a folder (`CROSSINK_SIM_CONTROL`):
+  button presses, sleep, quit and screenshots. The runner waits for log lines
+  and screen text between presses instead of guessing timings.
+- `src/simulator/SimTestHooks.cpp` prints the strings drawn since the last
+  clear after each refresh (`[SCREEN] ...`, `CROSSINK_SIM_SCREEN_TEXT=1`),
+  writes the last frame shown as an exact 1-bit screenshot, and prints a
+  backtrace on a crash (`CROSSINK_SIM_CRASH_TRACE=1`). It allocates nothing,
+  so the heap figures stay the device's.
+- The simulator library (`uxjulia/crossink-simulator`) is pinned to one commit
+  in `platformio.ini`. Before, every build took whatever it was that day.
+
+## What it cannot catch
+
+- Real hardware timing: SD card and Wi-Fi speed are averages, the e-ink panel
+  is perfect, and button debounce is skipped.
+- Exact memory: the 64-bit build scales heap use by 1.35; borderline cases
+  need `pio run -e simulator-c3` (32-bit) or a device.
+- A real Storyteller server's quirks beyond what the mock reproduces (for
+  example the page-place header on the second page of a long list).
+- Deep sleep power, battery, the front light, touch (X3/X4 have none).
+- Screen text accumulates since the last full clear, so a popup's text appears
+  after the text of the screen under it.
+
+The device rig (`tools/device-rig/`) runs the same step names on a real X3/X4
+over USB for those cases.
