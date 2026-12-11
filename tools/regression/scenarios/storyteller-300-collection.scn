@@ -1,0 +1,36 @@
+# A 300-book collection (Storyteller's feed shape: an ebook and a read-aloud
+# entry per book), paged 50 at a time: open, page forward, Download all, back out.
+@tags gate
+@storyteller --collection 300 --page-size 50 --readaloud-only 3 --audio-only 3
+@timeout 300
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Big collection 30
+shot collections
+key ENTER
+screen Collected 0000 45
+shot big-page1
+key DOWN 4000
+key DOWN
+screen Go to page \| Collected 00[5-9][0-9] 45
+shot big-page2
+key UP 4000
+key ENTER
+screen Download all|Collected 30
+heap-min-free 30000
+heap-min-block 25000
+key BACK
+key BACK
+screen Big collection|Currently Reading 30

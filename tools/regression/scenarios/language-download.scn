@@ -1,0 +1,38 @@
+# Settings > System > Device > Download Languages > Deutsch over the live
+# GitHub catalog (needs internet and a build with CROSSINK_ASSET_BASE_URL).
+@tags gate network
+@wifi
+@timeout 300
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Sleep Screen
+key RIGHT
+key RIGHT
+key RIGHT
+screen Check for Updates
+key DOWN
+key ENTER
+screen Download Languages
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Español.*Français.*Deutsch 30
+shot language-list
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen WiFi Networks.*regression-wifi 30
+key ENTER
+screen (?i)deutsch|german|installing|downloading|verifying 90
+# The reader restarts into German.
+screen Durchsuchen.*Bibliothek.*Einstellungen 180
+shot home-in-german
+heap-min-free 30000

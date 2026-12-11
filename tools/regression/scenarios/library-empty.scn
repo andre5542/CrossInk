@@ -1,0 +1,19 @@
+# Library on an empty card, its sort and menu popups.
+@tags gate
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key ENTER
+screen Library.*No recent books
+shot library
+key LEFT
+screen Sort By:.*Title.*Author
+shot sort-popup
+key BACK
+key RIGHT
+screen Menu.*Refresh Library
+shot menu-popup
+key BACK
+key BACK
+screen Browse Files.*Library

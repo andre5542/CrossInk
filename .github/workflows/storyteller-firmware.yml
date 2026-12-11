@@ -35,6 +35,11 @@ env:
   KEEP_RELEASES: 5
 
 jobs:
+  # Release gate: the simulator regression suite (tools/regression/) must pass
+  # before anything is published.
+  regression:
+    uses: ./.github/workflows/regression.yml
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -105,7 +110,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: build
+    needs: [build, regression]
     runs-on: ubuntu-latest
     # Own group, never cancelled, so two publishes never prune at once.
     concurrency:
