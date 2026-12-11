@@ -41,7 +41,9 @@ jobs:
         env:
           # Same language-asset host as the release build, for language-download.scn.
           CROSSINK_ASSET_BASE_URL: https://raw.githubusercontent.com/${{ github.repository }}/language-assets/
-          PLATFORMIO_BUILD_FLAGS: -Wno-narrowing -D__LINUX__
+          # Linux GCC: -std=gnu17 keeps C libraries (QRCode typedefs bool) compiling
+          # under GCC 15's C23 default; SCons applies it to C files only.
+          PLATFORMIO_BUILD_FLAGS: -Wno-narrowing -D__LINUX__ -std=gnu17
         run: pio run -j2 -e simulator
 
       - name: Run regression suite
