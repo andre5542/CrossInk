@@ -47,7 +47,7 @@ A crash also writes `crash-backtrace.txt` (the backtrace resolved with
 | `storyteller-delete-downloaded` | Download a list, Delete downloaded, result dialog, list offers Download all again |
 | `storyteller-300-collection` | A 300-book collection in Storyteller's feed shape, paged; Download all; back out |
 | `storyteller-10000-books` | 10,000 books in All books: first page and the next page, memory stays flat |
-| `language-download` | Download Languages > Deutsch from the live GitHub catalog; the reader restarts in German |
+| `language-download` | Download Languages > Deutsch from the live GitHub catalog; the reader restarts in German. Tagged `network`, not `gate`: a PR that adds a string fails it until the catalog is published after the merge, so CI reports it without blocking |
 | `ota-both-channels` | Check for Updates on Stable and Nightly, download and sha256 check (the firmware's OTA smoke stage) |
 
 Storyteller scenarios start `scripts/mock_storyteller_server.py` on a free

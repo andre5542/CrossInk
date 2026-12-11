@@ -51,9 +51,16 @@ jobs:
           SDL_VIDEODRIVER: dummy
         run: python3 tools/regression/run.py --out regression-out
 
+      - name: Live-network scenarios (reported, not a gate)
+        if: always()
+        continue-on-error: true
+        env:
+          SDL_VIDEODRIVER: dummy
+        run: python3 tools/regression/run.py --tag network --out regression-out/network
+
       - name: Summary
         if: always()
-        run: cat regression-out/report.md >> "$GITHUB_STEP_SUMMARY" || true
+        run: cat regression-out/report.md regression-out/network/report.md >> "$GITHUB_STEP_SUMMARY" || true
 
       - uses: actions/upload-artifact@v7
         if: always()
