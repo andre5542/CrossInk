@@ -44,6 +44,7 @@ prefix = r'''
 #include <strings.h>
 #define LOG_ERR(...) ((void)0)
 struct RenderLock {};
+struct EspDouble { unsigned getFreeHeap() const { return 0; } unsigned getMaxAllocHeap() const { return 0; } } ESP;
 struct I18n { static I18n& getInstance() { static I18n value; return value; } const char* getCode() const { return "en"; } };
 void replaceFolderEmoji(std::string&) {}
 constexpr const char *STR_MEMORY_ERROR = "memory", *STR_NO_SERVER_URL = "no server",
@@ -120,6 +121,7 @@ struct OpdsBookBrowserActivity {
   size_t pageFirstItem = 0, pageItems = 0, fullPageItems = 0;
   int32_t feedTotal = -1;
   size_t serverPageSize = 0;
+  int serverPage = 1;
   static int pageNumberIn(const std::string&) { return 1; }
   static constexpr char SKIP_MARK[] = "#crossink-skip=";
   static std::string withSkipMark(const std::string& url, size_t skip);
@@ -128,6 +130,8 @@ struct OpdsBookBrowserActivity {
   CatalogDouble catalogClient;
   enum class BrowserState { ERROR, BROWSING };
   static constexpr size_t OPDS_BROWSER_ENTRY_CAPACITY = MAX_OPDS_FEED_ENTRIES + 4;
+  size_t pageRows() const { return MAX_OPDS_FEED_ENTRIES; }
+  size_t entryCapacity() const { return pageRows() + 4; }
   std::unique_ptr<OpdsEntry[]> entries;
   size_t entryCount = 0;
   bool uiReady = true, hasPrevPageRow = false, hasNextPageRow = false;
@@ -191,7 +195,8 @@ int main() {
     HttpDownloader::outcome = HttpDownloader::HTTP_ERROR;
     browser.fetchFeed("");
     assert(browser.state == OpdsBookBrowserActivity::BrowserState::ERROR);
-    assert(browser.errorMessage == STR_FETCH_FEED_FAILED);
+    // The generic failure carries a "(result/status, heap)" suffix for reports from the device.
+    assert(browser.errorMessage.rfind(STR_FETCH_FEED_FAILED, 0) == 0);
     assertEmpty(browser);
 
     // A well-formed body with a failed HTTP transfer must also be discarded.

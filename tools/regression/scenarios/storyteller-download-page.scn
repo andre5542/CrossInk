@@ -1,0 +1,42 @@
+# A 40-book collection in Storyteller's feed shape (ebook and read-aloud
+# entries, summaries, JPEG covers), shown 25 books a page: Download all takes
+# the shown page only; the next page loads while they download (and offers
+# its 15), all 25 finish, and the first page then offers to delete them.
+@tags gate
+@storyteller --collection 40 --page-size 50 --covers --slow-download 2
+@timeout 400
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Big collection 30
+key ENTER
+screen Storyteller  1-25 of 40.*Download all \(25\) 45
+sleep 4
+key ENTER
+log Download all queued 25 books of this page 30
+key DOWN 4000
+key DOWN
+screen Storyteller  26-40 of 40.*Download all \(15\) 60
+key UP 4000
+key UP
+screen Storyteller  1-25 of 40 60
+log Download run finished: 25 done, 0 failed 240
+sleep 10
+screen-not Downloading [0-9]+ of
+key BACK
+screen Big collection 30
+key ENTER
+screen Storyteller  1-25 of 40.*Delete downloaded \(25\) 45
+heap-min-free 30000
+heap-min-block 25000
