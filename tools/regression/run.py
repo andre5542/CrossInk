@@ -710,7 +710,7 @@ def main() -> int:
               "(scripts/simulator_test_hooks.py did not patch HalGPIO.cpp); rebuild it.", file=sys.stderr)
         return 2
 
-    out = Path(args.out)
+    out = Path(args.out).resolve()  # the simulator runs in its own folder
     out.mkdir(parents=True, exist_ok=True)
     results = []
     for sc in scenarios:
