@@ -93,6 +93,9 @@ class OpdsBookBrowserActivity final : public Activity {
   size_t pageItems = 0;
   size_t fullPageItems = 0;
   int32_t feedTotal = -1;
+  // The server's own page size when it says (opensearch:itemsPerPage), else 0.
+  size_t serverPageSize = 0;
+  static int pageNumberIn(const std::string& url);
   // Index range of the page's own rows: after a previous-page row and the
   // Download all row, before the next-page row.
   int firstContentRow() const;

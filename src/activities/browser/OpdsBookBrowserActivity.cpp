@@ -1066,6 +1066,17 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
     pageFirstItem = 0;
   }
   if (!nextUrl.empty()) fullPageItems = std::max(fullPageItems, pageItems);
+  // A server that pages the list itself and says its page size (Storyteller
+  // sends opensearch:itemsPerPage) places this page exactly: rows can be fewer
+  // than the server's items (books this reader leaves out or merges), which
+  // made page 2 of 994 read "50-98" and the page count 21 instead of 20.
+  serverPageSize = 0;
+  const int32_t perPage = parser.getItemsPerPage();
+  if (skip == 0 && serverPages && perPage > 0) {
+    serverPageSize = static_cast<size_t>(perPage);
+    fullPageItems = serverPageSize;
+    pageFirstItem = static_cast<size_t>(pageNumberIn(url) - 1) * serverPageSize;
+  }
   LOG_INF("OPDS", "Page: items %zu-%zu of %ld%s", pageFirstItem + 1, pageFirstItem + pageItems,
           static_cast<long>(feedTotal), nextUrl.empty() ? " (last)" : "");
 
@@ -1377,6 +1388,15 @@ void OpdsBookBrowserActivity::goToPage(int page) {
   selectorIndex = firstContentRow();
   topIndex = followListSelection(selectorIndex, 0, visibleRows, static_cast<int>(entryCount));
   requestUpdate();
+}
+
+int OpdsBookBrowserActivity::pageNumberIn(const std::string& url) {
+  // Storyteller's page links: `page=N`, none on page 1.
+  size_t at = url.find("?page=");
+  if (at == std::string::npos) at = url.find("&page=");
+  if (at == std::string::npos) return 1;
+  const long page = strtol(url.c_str() + at + 6, nullptr, 10);
+  return page >= 1 && page <= 1000000 ? static_cast<int>(page) : 1;
 }
 
 int OpdsBookBrowserActivity::lastContentRow() const {

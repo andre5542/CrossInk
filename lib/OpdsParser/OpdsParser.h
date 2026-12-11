@@ -183,6 +183,8 @@ class OpdsParser final : public Print {
   // The feed's opensearch:totalResults (items in the whole list, all pages);
   // -1 when the feed does not say.
   int32_t getTotalResults() const { return totalResults; }
+  // The feed's opensearch:itemsPerPage (the server's page size); -1 when absent.
+  int32_t getItemsPerPage() const { return itemsPerPage; }
   void setMergeCopies(OpdsCopyPreference prefer) { mergeCopies = prefer; }
   // Drop the feed's first N entries (copies merged as above), so a server
   // that sends a whole long list on one page can be shown a page at a time.
@@ -227,9 +229,10 @@ class OpdsParser final : public Print {
   bool descriptionMarkup = false;
   bool descriptionIsHtml = false;
   bool collectDescription = false;
-  bool inTotalResults = false;
+  int32_t* inCount = nullptr;  // opensearch:totalResults or itemsPerPage being read
   unsigned descriptionDepth = 0;
   int32_t totalResults = -1;
+  int32_t itemsPerPage = -1;
 
   bool errorOccured = false;
   OpdsParserError errorReason = OpdsParserError::NONE;

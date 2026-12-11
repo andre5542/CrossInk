@@ -1114,7 +1114,8 @@ const char* OpdsBookBrowserActivity::headerText() {
     // A long list shows which part of it this page is: "51-100 of 1000".
     if (state != BrowserState::BROWSING || (!hasPrevPageRow && !hasNextPageRow) || pageItems == 0) return name;
     const auto first = static_cast<unsigned long>(pageFirstItem + 1);
-    const auto last = static_cast<unsigned long>(pageFirstItem + pageItems);
+    auto last = static_cast<unsigned long>(pageFirstItem + (serverPageSize ? serverPageSize : pageItems));
+    if (serverPageSize && feedTotal >= 0) last = std::min(last, static_cast<unsigned long>(feedTotal));
     char range[32];
     if (feedTotal >= 0 && static_cast<unsigned long>(feedTotal) >= last) {
       snprintf(range, sizeof(range), tr(STR_OPDS_PAGE_RANGE_OF_FORMAT), first, last,

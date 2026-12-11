@@ -119,6 +119,8 @@ struct OpdsBookBrowserActivity {
   PageJump pageJump = PageJump::None;
   size_t pageFirstItem = 0, pageItems = 0, fullPageItems = 0;
   int32_t feedTotal = -1;
+  size_t serverPageSize = 0;
+  static int pageNumberIn(const std::string&) { return 1; }
   static constexpr char SKIP_MARK[] = "#crossink-skip=";
   static std::string withSkipMark(const std::string& url, size_t skip);
   void buildStorytellerMenu() {}
