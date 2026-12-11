@@ -21,6 +21,8 @@
 
 ### Changed
 
+- Storyteller lists show 25 books a page instead of 50. Storyteller's own pages (50 books by default) are split in two on the reader, so each page needs about half the memory, a page loads sooner, and the header, `Go to page (N of M)` and Up/Down paging count in pages of 25. Long lists stayed at about 96 KB free on an X3 in the simulator before; they now stay at about 113 KB over 30 page loads of a 700-book library.
+- `Download all` and `Delete downloaded` act on the page shown, not the whole list. The row shows how many of the page's books it will download (`Download all (25)`); move to the next page and use it again for the rest. They no longer reload every page of the list, which on an X3 could end in `Failed to fetch feed` on 23- and 40-book collections. When a page's books have all downloaded, its row turns into `Delete downloaded (N)`.
 - The OPDS server list no longer comes with built-in catalogs. None of KOReader's catalogs worked reliably on the X3/X4, so a fresh card starts with an empty list, and a card from an earlier build drops the catalogs it was given (Project Gutenberg, Standard Ebooks, ManyBooks, Internet Archive, Fireside Folio, textos.info, Gallica) unless you signed in to one. `Add Server` still offers each of them in one step.
 - Each build of `main` is now published as a Nightly pre-release (`Nightly <version>`) instead of the Latest release. A reader on the Stable channel is offered a build only after it is promoted with the `Promote release` workflow. Readers on Nightly get every build.
 - Sync conflicts offer `Use server`, `Keep local and sync` and `Keep local`, instead of `Apply Remote` and `Upload Local`. `Keep local` keeps this reader's position without sending it.
@@ -39,6 +41,8 @@
 
 ### Fixed
 
+- Moving between Storyteller pages no longer keeps the previous pages' longest titles, links and ids allocated: clearing a page now frees each row's strings instead of keeping their buffers.
+- `Failed to fetch feed` now ends with the request's result code, the HTTP status and the free memory, for example `(1/0, 41/62 KB)`, so a failure on the reader can be diagnosed without a serial log.
 - The Storyteller list no longer sits on `Loading` for minutes and then drops back. Back now works while a page loads (it stops the request; during `Download all` it keeps what was already queued), the `Loading` text gains a dot about once a second so a slow server does not look frozen, and a page that gets no answer gives up after 20 seconds with `Can't reach server` instead of 60 seconds per step. Before, the whole request blocked the reader: the screen did not redraw, Back was not read, and presses queued up until the request ended.
 - Holding Select on `Download all` to delete a list's books now finds the books Storyteller sync matched in other folders (for example `/Books/Title.epub`), which the list showed as `Downloaded` but delete looked for only in the download folder, so it always said `No book in this list is on the reader`. The confirmation says how many books it will delete, singular for one (`Delete 1 downloaded book?`, `Deleted 1 book.`), and Back during the search stops it.
 - A long Storyteller list's header and `Go to page` count now follow the server's own page size (`opensearch:itemsPerPage`). Pages with books the reader leaves out (audiobook-only books, for example) made page 2 of 994 books read `50-98` and the list `2 of 21` pages; it now reads `51-100` and `2 of 20`.
