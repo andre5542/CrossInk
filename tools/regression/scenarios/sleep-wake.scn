@@ -1,0 +1,13 @@
+# Sleep from Home and wake: the reader comes back to Home without a crash.
+@tags gate
+screen What's New 30
+key BACK
+screen Browse Files
+deep-sleep
+wait (?i)sleep 15
+sleep 2
+shot sleep-screen
+key POWER 600
+screen Browse Files.*Library|BOOTING 30
+screen Browse Files.*Library 30
+shot home-after-wake

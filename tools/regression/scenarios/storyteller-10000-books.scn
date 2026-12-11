@@ -1,0 +1,30 @@
+# 10,000 books in All books: the first page, a jump far into the list, and
+# memory that stays flat (the 700-book crash read the whole list).
+@tags gate
+@storyteller --virtual 10000 --page-size 50
+@timeout 300
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Storyteller  1-50.*Go to page 60
+shot page1
+key DOWN 4000
+key DOWN
+# Page 2 starts at book 51 (6 fixture books + Virtual 00044). Its header
+# still says 1-50 with the mock feed (no opensearch:startIndex): check on a real server.
+screen Go to page \| Virtual 0004[4-9] 60
+shot page2
+heap-min-free 40000
+heap-min-block 30000
+key BACK
+screen Currently Reading.*All books 20

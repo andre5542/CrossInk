@@ -1,0 +1,60 @@
+name: Regression suite
+
+# Scripted end-to-end flows in the simulator under the X3/X4 memory and
+# network model (tools/regression/). Runs on every pull request and is the
+# release gate: storyteller-firmware.yml calls it and publishes nothing unless
+# it passes. A failed run uploads regression-out/ (report.html with screenshots,
+# reference diffs and each scenario's full serial log).
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regression-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  simulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - uses: ./.github/actions/setup-platformio
+        with:
+          cache-scope: simulator
+
+      - name: Install simulator libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libwolfssl-dev libssl-dev pkg-config binutils
+          python3 -m pip install pillow
+
+      - name: Build simulator
+        env:
+          # Same language-asset host as the release build, for language-download.scn.
+          CROSSINK_ASSET_BASE_URL: https://raw.githubusercontent.com/${{ github.repository }}/language-assets/
+          PLATFORMIO_BUILD_FLAGS: -Wno-narrowing -D__LINUX__
+        run: pio run -j2 -e simulator
+
+      - name: Run regression suite
+        env:
+          SDL_VIDEODRIVER: dummy
+        run: python3 tools/regression/run.py --out regression-out
+
+      - name: Summary
+        if: always()
+        run: cat regression-out/report.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: regression-report
+          path: regression-out/
+          retention-days: 14

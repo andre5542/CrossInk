@@ -1,0 +1,38 @@
+# Download all, then leave the list mid-download and browse another list
+# while it runs (the "Loading" freeze). Downloads must keep going and finish.
+@tags gate
+@storyteller --virtual 10 --slow-download 2
+@timeout 300
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Download all \(16\) 30
+key ENTER
+screen [0-9]+/16 20
+key BACK
+screen Downloading [0-9]+ of 16 15
+key DOWN
+key ENTER
+screen Collections 1 30
+key BACK
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key ENTER
+screen Fixture Author 30
+key BACK
+log Download run finished: 16 done, 0 failed 120
+sleep 10
+screen-not Downloading [0-9]+ of 16
+heap-min-free 40000
+heap-min-block 30000
