@@ -177,6 +177,67 @@ TEST_P(HttpDownloaderTest, CancellationAndSdFailureNeverRetry) {
   EXPECT_EQ(failure.total, 6u);
   EXPECT_LE(failure.received, failure.total);
 }
+TEST_P(HttpDownloaderTest, FailedTransferKeepsItsSavedPartForTheNextCall) {
+  // Retry after a failed book download carries on from what is on the card.
+  HttpDownloader::ResumePoint kept;
+  const auto attempt = [&](HttpDownloader::CancelCallback cancel = nullptr, uint8_t attempts = 1) {
+    HttpDownloader::DownloadOptions options;
+    options.transport = GetParam();
+    options.stageAsPart = true;
+    options.maxAttempts = attempts;
+    options.resumePoint = &kept;
+    options.shouldCancel = std::move(cancel);
+    return HttpDownloader::downloadToFile("https://example.com/book", "/book", nullptr, nullptr, "", "", options);
+  };
+  const std::string staged = "/.crosspoint/xfer/http-download/book";
+  replies = {{200, "abc", 6, "", false}};
+  EXPECT_EQ(attempt(), HttpDownloader::HTTP_ERROR);
+  EXPECT_EQ(kept.bytes, 3u);
+  EXPECT_EQ(kept.validator, "\"v1\"");
+  EXPECT_EQ(kept.path, staged);
+  EXPECT_EQ(files[staged], "abc");
+  EXPECT_FALSE(files.count("/book"));
+
+  // The next call asks for the rest of the same version only.
+  replies = {{206, "def", 3, "bytes 3-5/6", true}};
+  nextReply = 0;
+  requests.clear();
+  EXPECT_EQ(attempt(), HttpDownloader::OK);
+  EXPECT_EQ(files["/book"], "abcdef");
+  ASSERT_EQ(requests.size(), 1u);
+  EXPECT_EQ(requests[0]["Range"], "bytes=3-");
+  EXPECT_EQ(requests[0]["If-Range"], "\"v1\"");
+  EXPECT_EQ(kept.bytes, 0u);
+
+  // A file that changed since comes whole (If-Range) and starts over.
+  files.erase("/book");
+  replies = {{200, "abc", 6, "", false}};
+  nextReply = 0;
+  EXPECT_EQ(attempt(), HttpDownloader::HTTP_ERROR);
+  replies = {{200, "UVWXYZ", 6, "", true, "", "\"v2\""}, {200, "UVWXYZ", 6, "", true, "", "\"v2\""}};
+  nextReply = 0;
+  EXPECT_EQ(attempt(nullptr, 2), HttpDownloader::OK);
+  EXPECT_EQ(files["/book"], "UVWXYZ");
+
+  // A cancel keeps nothing, even when carrying on.
+  files.erase("/book");
+  replies = {{200, "abc", 6, "", false}};
+  nextReply = 0;
+  EXPECT_EQ(attempt(), HttpDownloader::HTTP_ERROR);
+  ASSERT_EQ(kept.bytes, 3u);
+  replies = {{206, "def", 3, "bytes 3-5/6", true}};
+  nextReply = 0;
+  EXPECT_EQ(attempt([] { return true; }), HttpDownloader::ABORTED);
+  EXPECT_EQ(kept.bytes, 0u);
+  EXPECT_FALSE(files.count(staged));
+
+  // Without a version to ask for, nothing is kept.
+  replies = {{200, "abc", 6, "", false, "", ""}};
+  nextReply = 0;
+  EXPECT_EQ(attempt(), HttpDownloader::HTTP_ERROR);
+  EXPECT_EQ(kept.bytes, 0u);
+  EXPECT_FALSE(files.count(staged));
+}
 TEST_P(HttpDownloaderTest, FlushFailureKeepsOriginal) {
   files["/book"] = "old";
   replies = {{200, "abcdef", 6}};

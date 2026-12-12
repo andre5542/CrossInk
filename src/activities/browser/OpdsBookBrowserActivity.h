@@ -270,6 +270,13 @@ class OpdsBookBrowserActivity final : public Activity {
   bool catalogReleasedForDownload = false;
   int downloadSelectorIndex = 0;
   int downloadTopIndex = 0;
+  // A failed download's part already on the card (lost connection or a card
+  // that stopped saving), with the book it belongs to. Retry, or picking the
+  // same book again, carries on from it; another book's download or leaving
+  // the browser deletes it, so at most one such file is ever kept.
+  HttpDownloader::ResumePoint keptDownload;
+  DownloadRequest keptRequest;
+  std::string keptApprovedPath;
 
   // Single screen fn dispatching on `state`: every state shares the themed
   // header and gets built through FreeInkUI.
@@ -386,6 +393,10 @@ class OpdsBookBrowserActivity final : public Activity {
   // The error screen's words for a download the SD card did not save.
   void setCardFailedMessage(const char* step, const HttpDownloader::FailureInfo& failure);
   void restoreCatalogAfterDownload();
+  void discardKeptDownload();
+  // Retry on a failed download's error screen: the same book again from its
+  // saved part when one is kept, otherwise back to the catalog.
+  void retryAfterDownloadError();
   void launchSearch();
   // Fork: search is offered on a list's first page only; later pages start
   // with the previous-page row.

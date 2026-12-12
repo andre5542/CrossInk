@@ -1,0 +1,38 @@
+# The SD card stops taking a 16 MB book at 10 MB, then recovers. Retry on the
+# error screen carries on from the part already saved (asking the server for
+# the rest of the same version) instead of downloading the whole book again.
+@tags gate
+@timeout 300
+@wifi
+@storyteller --big-book 16
+@env CROSSINK_SIM_FAIL_DOWNLOAD_WRITES_FROM=10485760
+@env CROSSINK_SIM_FAIL_DOWNLOAD_WRITES_FROM_TIMES=4
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Download all.*Big Book 30
+key DOWN
+key ENTER
+screen Big Book.*Download 20
+key ENTER
+screen The SD card stopped saving the book at 10\.0 of.*16\.0 MB 150
+log Kept [0-9]+ saved bytes for a retry
+key ENTER
+screen WiFi Networks.*regression-wifi 30
+key ENTER
+log Carrying on the saved download at byte 10[0-9]{6}
+screen Open the book now\?.*Big Book 120
+# Retry connects Wi-Fi first here (the simulator browser starts without it),
+# and the simulator then counts the Wi-Fi stack's memory; the reselect
+# scenario checks the resumed download's memory without it.
+heap-min-free 50000

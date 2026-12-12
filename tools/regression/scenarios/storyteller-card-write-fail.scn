@@ -25,6 +25,10 @@ screen Big Book.*Download 20
 key ENTER
 screen The SD card stopped saving the book at 10\.0 of.*16\.0 MB 150
 log SD write failed; resuming at byte
+log Kept [0-9]+ saved bytes for a retry
 shot card-stopped
 key BACK
 screen Currently Reading.*All books 30
+# Leaving the browser deletes the saved part nobody came back for.
+key BACK
+log Removed the saved part of a failed download 30
