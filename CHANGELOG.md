@@ -46,6 +46,7 @@
 
 ### Fixed
 
+- After `Download all`, a book whose download failed shows `Failed` in the list instead of `Queued`, both while the other books are still downloading and after the run ends (failed books stay queued for `Resume downloads`, but nothing is downloading them). Resume shows them as `Queued` again while it retries. The in-progress percentage also stays on the right row when the list adds its `Download all` row during a run.
 - A failed book download says why instead of only `Download failed`: the server can't be reached, the server no longer has the book's file (404), the server had an error (HTTP 5xx, with the code), the server refused the download (other HTTP codes), the connection dropped partway through, or the file arrived empty or damaged. A full SD card and an expired Storyteller link keep their own messages.
 - With Sync on Sleep, the `Progress synced` note no longer stays on screen under the `Sleeping...` note. The sync puts the page back in the framebuffer after showing its note, so the next screen replaces it instead of being drawn on top.
 - Moving between Storyteller pages no longer keeps the previous pages' longest titles, links and ids allocated: clearing a page now frees each row's strings instead of keeping their buffers.

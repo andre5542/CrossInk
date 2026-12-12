@@ -1,0 +1,51 @@
+# After a Download all, a book whose download failed shows Failed, not
+# Queued: while the run goes on, and after it ends (when the failed books are
+# kept queued for Resume and nothing is downloading). The mock refuses only
+# "Br Section Break"; the other books download slowly so the list redraws
+# mid-run. Resume makes the failed book Queued again and it fails once more.
+@tags gate
+@storyteller --download-status 500 --download-status-match Section --slow-download 4
+@timeout 300
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Download all 30
+sleep 3
+key ENTER
+log Download failed \(1\): Br Section Break 30
+# Mid-run: the failed row says so; books still waiting stay Queued.
+log \[SCREEN\] .*Down \| \d+/\d+ .*Failed \| Br Section Break.*Queued \| Jpeg Images 30
+shot during
+log Download run finished: \d+ done, 1 failed 90
+log \[SCREEN\] .*Storyteller \|.*Failed \| Br Section Break 20
+screen-not Queued 5
+sleep 3
+shot after
+heap-min-free 30000
+heap-min-block 25000
+key BACK
+screen Resume downloads \(1 left\) 30
+key UP
+key UP
+key UP
+key UP
+key ENTER
+log Downloading 1 books 30
+log Download run finished: 0 done, 1 failed 60
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+log \[SCREEN\] .*Storyteller \|.*Failed \| Br Section Break 30
+heap-min-free 30000
+heap-min-block 25000

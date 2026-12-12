@@ -601,7 +601,9 @@ void OpdsBookBrowserActivity::provideRow(void* user, const uint16_t index, fui::
   if (entry.type == OpdsEntryType::NAVIGATION && entry.href == QUEUE_HREF && !entry.author.empty())
     item.subtitle = entry.author.c_str();
   if (entry.type == OpdsEntryType::BOOK && self.downloaded.test(index)) item.value = tr(STR_DOWNLOADED);
-  if (entry.type == OpdsEntryType::BOOK && self.queued.test(index)) {
+  if (entry.type == OpdsEntryType::BOOK && self.failedRows.test(index)) {
+    item.value = tr(STR_DOWNLOAD_FAILED_SHORT);
+  } else if (entry.type == OpdsEntryType::BOOK && self.queued.test(index)) {
     item.value = tr(STR_QUEUED);
     const auto& queue = OpdsDownloadQueue::instance();
     if (queue.running() && queue.currentBook() != 0 && self.queuedKeys[index] == queue.currentBook()) {
@@ -1200,6 +1202,7 @@ void OpdsBookBrowserActivity::clearEntries() {
   entryCount = 0;
   downloaded.reset();
   queued.reset();
+  failedRows.reset();
 #if CROSSINK_OPDS_COVERS
   resetCovers();
 #endif
