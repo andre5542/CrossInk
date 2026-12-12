@@ -10,10 +10,9 @@
 #include <string>
 #include <vector>
 using String = std::string;
-inline unsigned long millis() {
-  static unsigned long value = 0;
-  return value++;
-}
+// Ticks once per call; a Reply's quietMs jumps it, as a server that goes quiet.
+inline unsigned long fakeClockMs = 0;
+inline unsigned long millis() { return fakeClockMs++; }
 inline void delay(unsigned) {}
 inline unsigned heapFree = 100000, heapLargest = 100000;
 struct EspFake {
@@ -190,6 +189,8 @@ struct Reply {
   std::vector<std::string> extraAuthenticate;
   std::string transferEncoding;
   std::vector<std::string> setCookies;
+  // After the body, the server sends nothing for this long before the line ends.
+  unsigned long quietMs = 0;
 };
 inline std::vector<Reply> replies;
 inline size_t nextReply = 0;
@@ -254,6 +255,10 @@ inline int64_t esp_http_client_fetch_headers(FakeHttp* h) {
 }
 inline int esp_http_client_get_status_code(FakeHttp* h) { return h->reply.status; }
 inline int esp_http_client_read(FakeHttp* h, char* p, size_t len) {
+  if (h->position == h->reply.body.size()) {
+    fakeClockMs += h->reply.quietMs;
+    h->reply.quietMs = 0;
+  }
   auto n = std::min(len, h->reply.body.size() - h->position);
   if (h->reply.chunkSize) n = std::min(n, h->reply.chunkSize);
   memcpy(p, h->reply.body.data() + h->position, n);
@@ -311,6 +316,7 @@ class SecureHttpClient {
       if (stopped) break;
       position += count;
     }
+    if (!stopped) fakeClockMs += reply.quietMs;
     return reply.transportFailureAfterHeaders ? -1 : reply.status;
   }
   int getStatus() { return reply.status; }

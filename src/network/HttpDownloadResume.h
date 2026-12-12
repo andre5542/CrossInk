@@ -39,12 +39,18 @@ inline bool accepts(size_t downloaded, size_t endOffset, size_t count) {
 }
 
 struct RetryBudget {
+  // A server that goes quiet costs a whole read timeout per attempt, even when
+  // each reconnect brings a few more bytes; two in a row is a dead server.
+  static constexpr uint8_t MAX_SILENT_ENDS = 2;
   uint8_t attempts = 0;
   uint8_t stalled = 0;
-  bool again(size_t before, size_t after) {
+  uint8_t silentEnds = 0;
+  // silentEnd: the attempt ended long after its last bytes (a read timeout).
+  bool again(size_t before, size_t after, bool silentEnd = false) {
     ++attempts;
     stalled = after > before ? 0 : stalled + 1;
-    return attempts < 20 && stalled < 3;
+    silentEnds = silentEnd ? silentEnds + 1 : 0;
+    return attempts < 20 && stalled < 3 && silentEnds < MAX_SILENT_ENDS;
   }
 };
 }  // namespace HttpDownloadResume

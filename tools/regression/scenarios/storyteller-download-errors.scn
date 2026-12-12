@@ -1,0 +1,28 @@
+# A failed download says why, not only "Download failed" (open list item 5).
+# The mock answers every book download with 404: the error screen says the
+# server no longer has the file.
+@tags gate
+@storyteller --virtual 5 --download-status 404
+@timeout 180
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Download all 30
+sleep 3
+key DOWN
+key DOWN
+key ENTER
+screen Fixture Author.*Download 20
+key ENTER
+screen Error:.*doesn't have this book's file any 60
+shot not-found

@@ -101,6 +101,9 @@ constexpr int HTTP_TX_BUF = 1024;
 constexpr int HTTP_TIMEOUT_MS = 60000;
 constexpr int HTTP_READ_POLL_TIMEOUT_MS = 5000;
 constexpr uint32_t DOWNLOAD_IDLE_TIMEOUT_MS = 30000;
+// A download attempt that ends this long after its last body bytes ended
+// because the server went quiet (a read timeout), not because the line dropped.
+constexpr uint32_t STALLED_ATTEMPT_MS = 10000;
 constexpr size_t DEFAULT_DOWNLOAD_BUFFER_SIZE = 2048;
 
 void logNetworkState(const char* phase) {
@@ -244,6 +247,10 @@ struct Sink {
   bool rangeIgnored = false;
   bool retryable = false;
   bool invalidResponse = false;
+  // For FailureInfo: the last status seen, and whether any attempt got as far
+  // as a body (so a later failure is a lost connection, not an unreachable server).
+  int status = 0;
+  bool responded = false;
   size_t responseEnd = 0;
   std::string validator;
   std::function<bool(std::string_view)> prepareDestination;
@@ -305,6 +312,7 @@ bool prepareResponse(Sink& sink, int status, std::string_view range, bool hasLen
     return false;
   }
   if (sink.prepareDestination && !sink.prepareDestination(disposition)) return false;
+  sink.responded = true;
   return true;
 }
 
@@ -467,6 +475,7 @@ HttpDownloader::DownloadError runGetWolfSsl(const std::string& url, const std::s
         },
         [&sink]() { return isCancelRequested(sink.cancelFlag, sink.shouldCancel); });
 
+    if (http.getStatus() > 0) sink.status = http.getStatus();
     // GET can fail after receiving headers (including a truncated 200).
     if (sink.diagnostics) {
       sink.diagnostics->status = http.getStatus();
@@ -625,6 +634,7 @@ HttpDownloader::DownloadError runGetDefault(const std::string& url, const std::s
 
     int64_t responseLength = esp_http_client_fetch_headers(client);
     const int status = esp_http_client_get_status_code(client);
+    if (status > 0) sink.status = status;
     if (sink.diagnostics) sink.diagnostics->status = status;
     if (responseLength < 0) {
       LOG_ERR("HTTP", "Fetch headers failed: %lld", static_cast<long long>(responseLength));
@@ -868,6 +878,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
                                                              const std::string& username, const std::string& password,
                                                              DownloadOptions options) {
   if (options.finalUrl) options.finalUrl->clear();
+  if (options.failure) *options.failure = {};
   SessionGuard sessionGuard{options.session, options.finalUrl};
   if (options.transport != Transport::WOLFSSL && options.session) options.session->reset();
   WifiPowerSaveGuard wifiPowerSaveGuard;
@@ -1039,9 +1050,13 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
     return fileOpen;
   };
 
+  // When the last body bytes arrived: an attempt that ends long after them
+  // ended because the server stopped sending, not because the line dropped.
+  uint32_t lastDataMs = 0;
   sink.write = [&](const uint8_t* data, size_t len) {
     if (!openOutputFile()) return false;
     if (len == 0) return true;
+    lastDataMs = millis();
 #ifdef SIMULATOR
     // Test hook: the first N downloads fail their first SD write, as a card
     // that stops answering for a moment (seen once on an X3).
@@ -1085,7 +1100,10 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
     unsyncedBytes = 0;
     sink.rangeIgnored = sink.retryable = sink.invalidResponse = false;
     sink.responseEnd = 0;
+    sink.status = 0;
+    lastDataMs = millis();
     result = runGet(url, username, password, options.authorizationOrigin, sink, bufferSize, options.transport);
+    const bool silentEnd = millis() - lastDataMs >= STALLED_ATTEMPT_MS;
     if (sink.destinationError != OK) result = sink.destinationError;
     if (fileOpen) {
       const bool synced = file.sync();
@@ -1127,8 +1145,12 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
       spaceChecked = false;
 #endif
     }
-    if (!budget.again(before, sink.downloaded) || budget.attempts >= (options.maxAttempts ? options.maxAttempts : 1))
+    if (!budget.again(before, sink.downloaded, silentEnd) ||
+        budget.attempts >= (options.maxAttempts ? options.maxAttempts : 1)) {
+      if (budget.silentEnds >= HttpDownloadResume::RetryBudget::MAX_SILENT_ENDS)
+        LOG_ERR("HTTP", "Server stopped sending %u times in a row; giving up", budget.silentEnds);
       break;
+    }
     sink.resumeOffset = sink.downloaded;
     LOG_INF("HTTP", "Retrying download at byte %zu (attempt %u)", sink.resumeOffset, budget.attempts + 1);
     // Short, cancellable backoff on stalled connections; no extra task/buffer.
@@ -1139,7 +1161,30 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
   } while (true);
   if (insufficientSpace) result = INSUFFICIENT_SPACE;
 
+  // Why an HTTP_ERROR failed, for the message the reader shows.
+  const auto noteFailure = [&](const FailureCause known) {
+    if (!options.failure) return;
+    FailureCause cause = known;
+    const int status = sink.status;
+    if (cause == FailureCause::NONE) {
+      if (status == 404 || status == 410) {
+        cause = FailureCause::NOT_FOUND;
+      } else if (status >= 500) {
+        cause = FailureCause::SERVER_ERROR;
+      } else if (sink.responded) {
+        cause = FailureCause::CONNECTION_LOST;
+      } else if (status >= 300) {
+        cause = FailureCause::HTTP_STATUS;
+      } else if (status == 0) {
+        cause = FailureCause::UNREACHABLE;
+      }
+    }
+    options.failure->cause = cause;
+    options.failure->status = status;
+  };
+
   if (result != OK) {
+    if (result == HTTP_ERROR) noteFailure(FailureCause::NONE);
     LOG_ERR("HTTP", "Transfer failed: error=%d downloaded=%zu expected=%zu preservePartial=%d resumePartial=%d",
             static_cast<int>(result), sink.downloaded, sink.total, options.preservePartial, options.resumePartial);
     const bool keepPaused = result == ABORTED && options.keepPartialOnAbort && *options.keepPartialOnAbort &&
@@ -1154,6 +1199,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
 
   if (sink.downloaded == 0) {
     LOG_ERR("HTTP", "Download failed: no data received");
+    noteFailure(FailureCause::DAMAGED);
     if (!options.preservePartial) {
       Storage.remove(writePath.c_str());
     }
@@ -1162,6 +1208,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
 
   if (sink.total > 0 && sink.downloaded != sink.total) {
     LOG_ERR("HTTP", "Size mismatch: got %zu, expected %zu", sink.downloaded, sink.total);
+    noteFailure(FailureCause::CONNECTION_LOST);
     if (!options.preservePartial) {
       Storage.remove(writePath.c_str());
     }
@@ -1171,6 +1218,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
   if ((options.validate && !options.validate(writePath)) ||
       (options.validateWithContext && !options.validateWithContext(writePath, options.validationContext))) {
     LOG_ERR("HTTP", "Downloaded file failed validation: %s", writePath.c_str());
+    noteFailure(FailureCause::DAMAGED);
     Storage.remove(writePath.c_str());
     return HTTP_ERROR;
   }

@@ -5,7 +5,8 @@ It covers the parts of the Storyteller API that CrossInk uses:
 
   POST /api/v2/token                         form login -> bearer token
   GET  /api/v2/books?search=&limit=&offset=  library list (JSON)
-  GET  /api/v2/books/<uuid>/files?format=    book download, Range/If-Range aware (--slow-download S spreads it over S seconds)
+  GET  /api/v2/books/<uuid>/files?format=    book download, Range/If-Range aware (--slow-download S spreads it over S seconds,
+                                              --download-status N refuses it, --stall-download S hangs halfway)
   GET  /api/v3/books/<uuid>/progress?format= reading position (404 when none)
   POST /api/v3/books/<uuid>/progress?format= save a reading position
   GET  /opds/v1, /opds/v1/books              OPDS 1.2 Atom feeds (Basic or bearer)
@@ -346,6 +347,8 @@ class Handler(BaseHTTPRequestHandler):
             book = BOOKS.get(match.group(1))
             if not book:
                 return self.send_json(404, {"message": "Not found"})
+            if ARGS.download_status:
+                return self.send_json(ARGS.download_status, {"message": "Download refused by --download-status"})
             with open(book["path"], "rb") as f:
                 data = f.read()
             # Single byte ranges with an ETag/If-Range, as Storyteller's files route serves them.
@@ -373,6 +376,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Range", f"bytes {start}-{total - 1}/{total}")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
+            if ARGS.stall_download:
+                # Half of what was asked for, then silence with the line left open,
+                # as a server that hangs mid-transfer.
+                self.wfile.write(data[:len(data) // 2])
+                self.wfile.flush()
+                time.sleep(ARGS.stall_download)
+                return
             if ARGS.slow_download > 0:
                 # Spread the file over --slow-download seconds so per-book progress can be watched.
                 steps = 20
@@ -610,6 +620,10 @@ def main():
                         help="answer 500 the first time this page of the book feed is requested")
     parser.add_argument("--slow-download", type=float, default=0,
                         help="seconds each book download takes (sent in 20 chunks)")
+    parser.add_argument("--download-status", type=int, default=0,
+                        help="answer every book download with this HTTP status (404, 500, ...)")
+    parser.add_argument("--stall-download", type=float, default=0,
+                        help="send half of each book download, then go quiet for this many seconds")
     parser.add_argument("--virtual", type=int, default=0,
                         help="extra books 'Virtual NNNNN - Mock' that all serve the first file")
     parser.add_argument("--html-summaries", action="store_true",

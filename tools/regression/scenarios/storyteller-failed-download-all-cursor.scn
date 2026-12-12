@@ -1,0 +1,29 @@
+# After a Download all with failures, Back to the Storyteller menu adds a
+# "Resume downloads" row at the top; the cursor stays on All books instead of
+# landing on the row below it (open list item 5). The mock refuses every
+# download, so the whole run fails.
+@tags gate
+@storyteller --virtual 3 --download-status 500
+@timeout 240
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Download all 30
+sleep 3
+key ENTER
+log Download failed \(1\): Virtual 00002 30
+sleep 2
+key BACK
+screen Resume downloads 30
+sleep 2
+shot menu-after-back
