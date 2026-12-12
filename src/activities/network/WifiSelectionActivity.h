@@ -98,6 +98,8 @@ class WifiSelectionActivity final : public Activity {
 
   // Whether we are attempting to auto-connect or auto-scan saved networks.
   bool autoConnecting = false;
+  // True while an automatic connect is joining the last access point directly.
+  bool hintedAttempt = false;
   bool tearDownWifiOnExit = false;
 
   // True when the user stopped auto-connect and asked to see the scan result.
