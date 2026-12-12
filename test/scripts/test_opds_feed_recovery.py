@@ -112,7 +112,7 @@ struct OpdsBookBrowserActivity {
   bool linkedAccount() const { return false; }
   struct { const void* get() const { return nullptr; } } authHeaders;
   std::string autoEnterTitle, autoEnterHref;
-  std::bitset<MAX_OPDS_FEED_ENTRIES + 4> downloaded, queued;
+  std::bitset<MAX_OPDS_FEED_ENTRIES + 4> downloaded, queued, failedRows;
   void markDownloadedEntries() {}
   void addDownloadAllRow() {}
   void addGoToPageRow() {}
