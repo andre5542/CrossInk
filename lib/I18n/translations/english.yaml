@@ -380,6 +380,7 @@ STR_DOWNLOAD_FAILED_SERVER_FORMAT: "The server had an error (HTTP %d). Try again
 STR_DOWNLOAD_FAILED_HTTP_FORMAT: "The server refused the download (HTTP %d)."
 STR_DOWNLOAD_FAILED_CONNECTION_LOST: "The connection dropped partway through. Try again."
 STR_DOWNLOAD_FAILED_DAMAGED: "The downloaded file was empty or damaged."
+STR_DOWNLOAD_FAILED_SHORT: "Failed"
 STR_ERROR_MSG: "Error:"
 STR_UNNAMED: "Unnamed"
 STR_NO_SERVER_URL: "No server URL configured"

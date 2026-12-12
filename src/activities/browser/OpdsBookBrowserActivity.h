@@ -200,6 +200,9 @@ class OpdsBookBrowserActivity final : public Activity {
   bool linkedAccount() const { return storytellerLibrary && !server.bearerToken.empty(); }
   // Rows waiting in the background download queue (Storyteller library only).
   std::bitset<OPDS_BROWSER_ENTRY_CAPACITY> queued;
+  // Rows whose download failed in this run, or in the last one (then kept
+  // queued for Resume): they show Failed instead of Queued.
+  std::bitset<OPDS_BROWSER_ENTRY_CAPACITY> failedRows;
   // Last queue progress shown; loop() refreshes badges when it changes.
   uint32_t shownQueueGeneration = 0;
   // Book in flight and its progress (in 10% steps) as last drawn.
@@ -321,6 +324,8 @@ class OpdsBookBrowserActivity final : public Activity {
   static constexpr const char* STORYTELLER_FOLDER = "/Storyteller";
   void buildStorytellerMenu();
   void markDownloadedEntries();
+  void markQueuedRows(const std::vector<uint32_t>& books, const std::bitset<OPDS_BROWSER_ENTRY_CAPACITY>& missing);
+  void markFailedRows(const std::vector<uint32_t>& books, const std::bitset<OPDS_BROWSER_ENTRY_CAPACITY>& missing);
   void addDownloadAllRow();
   // After queue changes: re-mark the rows and rebuild the Download all row.
   void refreshDownloadAllRow();
