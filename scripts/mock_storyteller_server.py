@@ -6,7 +6,7 @@ It covers the parts of the Storyteller API that CrossInk uses:
   POST /api/v2/token                         form login -> bearer token
   GET  /api/v2/books?search=&limit=&offset=  library list (JSON)
   GET  /api/v2/books/<uuid>/files?format=    book download, Range/If-Range aware (--slow-download S spreads it over S seconds,
-                                              --download-status N refuses it)
+                                              --download-status N refuses it, for titles with --download-status-match)
   GET  /api/v3/books/<uuid>/progress?format= reading position (404 when none)
   POST /api/v3/books/<uuid>/progress?format= save a reading position
   GET  /opds/v1, /opds/v1/books              OPDS 1.2 Atom feeds (Basic or bearer)
@@ -347,7 +347,7 @@ class Handler(BaseHTTPRequestHandler):
             book = BOOKS.get(match.group(1))
             if not book:
                 return self.send_json(404, {"message": "Not found"})
-            if ARGS.download_status:
+            if ARGS.download_status and ARGS.download_status_match in book["title"]:
                 return self.send_json(ARGS.download_status, {"message": "Download refused by --download-status"})
             with open(book["path"], "rb") as f:
                 data = f.read()
@@ -615,6 +615,8 @@ def main():
                         help="seconds each book download takes (sent in 20 chunks)")
     parser.add_argument("--download-status", type=int, default=0,
                         help="answer every book download with this HTTP status (404, 500, ...)")
+    parser.add_argument("--download-status-match", default="",
+                        help="only books whose title contains this get --download-status")
     parser.add_argument("--virtual", type=int, default=0,
                         help="extra books 'Virtual NNNNN - Mock' that all serve the first file")
     parser.add_argument("--html-summaries", action="store_true",

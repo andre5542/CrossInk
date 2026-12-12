@@ -266,6 +266,21 @@ void OpdsDownloadQueue::forEachQueued(void (*visit)(const char* url, size_t urlL
   uint16_t doneCount, failedCount;
   FileLock lock(*this);
   if (!Storage.exists(QUEUE_PATH) || !readPosition(offset, doneCount, failedCount)) return;
+  forEachLine(QUEUE_PATH, offset, visit, context);
+}
+
+void OpdsDownloadQueue::forEachFailed(void (*visit)(const char* url, size_t urlLength, const char* path,
+                                                    size_t pathLength, void* context),
+                                      void* context) {
+  FileLock lock(*this);
+  if (!Storage.exists(FAILED_PATH)) return;
+  forEachLine(FAILED_PATH, 0, visit, context);
+}
+
+void OpdsDownloadQueue::forEachLine(const char* path, const size_t offset,
+                                    void (*visit)(const char* url, size_t urlLength, const char* path,
+                                                  size_t pathLength, void* context),
+                                    void* context) {
   const auto line = makeUniqueNoThrow<char[]>(LINE_CAP);
   if (!line) {
     LOG_ERR(TAG, "Cannot allocate %u bytes to read the queue", static_cast<unsigned>(LINE_CAP));
@@ -274,7 +289,7 @@ void OpdsDownloadQueue::forEachQueued(void (*visit)(const char* url, size_t urlL
   // One open file for the whole pass: readLine() reopens per line, which is
   // fine for the worker but slow for a full scan.
   HalFile file;
-  if (!Storage.openFileForRead(TAG, QUEUE_PATH, file)) return;
+  if (!Storage.openFileForRead(TAG, path, file)) return;
   if (!file.seekSet(offset)) {
     file.close();
     return;
@@ -309,6 +324,7 @@ void OpdsDownloadQueue::discard() {
   if (running_.load()) return;
   FileLock lock(*this);
   remaining_.store(0);
+  holdsFailed_.store(false);
   Storage.remove(QUEUE_PATH);
   Storage.remove(POSITION_PATH);
   Storage.remove(FAILED_PATH);
@@ -331,6 +347,8 @@ bool OpdsDownloadQueue::start(const OpdsServer& server) {
   stopRequested_.store(false);
   skipBook_.store(0);
   authRejected_.store(false);
+  // A retry run makes the failed books ordinary waiting ones again.
+  const bool heldFailed = holdsFailed_.exchange(false);
   running_.store(true);
   bytesDone_.store(0);
   bytesTotal_.store(0);
@@ -342,6 +360,7 @@ bool OpdsDownloadQueue::start(const OpdsServer& server) {
             static_cast<unsigned>(TASK_STACK_BYTES));
     running_.store(false);
     task_ = nullptr;
+    holdsFailed_.store(heldFailed);
     return false;
   }
   LOG_INF(TAG, "Download task started (free=%u, largest block=%u)", static_cast<unsigned>(ESP.getFreeHeap()),
@@ -522,9 +541,12 @@ void OpdsDownloadQueue::finishRun() {
   Storage.remove(QUEUE_PATH);
   Storage.remove(POSITION_PATH);
   // Failed books become the queue again, offered as Resume.
-  if (Storage.exists(FAILED_PATH) && !Storage.rename(FAILED_PATH, QUEUE_PATH)) {
-    LOG_ERR(TAG, "Cannot keep the failed downloads for a retry");
+  bool kept = false;
+  if (Storage.exists(FAILED_PATH)) {
+    kept = Storage.rename(FAILED_PATH, QUEUE_PATH);
+    if (!kept) LOG_ERR(TAG, "Cannot keep the failed downloads for a retry");
   }
+  holdsFailed_.store(kept);
 }
 
 void OpdsDownloadQueue::run() {
@@ -734,7 +756,10 @@ void OpdsDownloadQueue::run() {
       LOG_ERR(TAG, "Download failed (%d): %s", static_cast<int>(result), title);
       appendDiag("failed %s: error %d after %lu s, rssi %d, free %u", title, static_cast<int>(result), bookMs / 1000,
                  wifiRssi(), static_cast<unsigned>(ESP.getFreeHeap()));
-      appendLine(FAILED_PATH, url, path, title);
+      {
+        FileLock lock(*this);  // the browser reads this list to mark failed rows
+        appendLine(FAILED_PATH, url, path, title);
+      }
       ++failedCount;
       if (result == HttpDownloader::INSUFFICIENT_SPACE) {
         stopRequested_.store(true);

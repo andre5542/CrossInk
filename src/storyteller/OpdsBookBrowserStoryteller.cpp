@@ -293,6 +293,7 @@ void OpdsBookBrowserActivity::markDownloadedEntries() {
   // checks the file; a deleted book then downloads again.
   downloaded.reset();
   queued.reset();
+  failedRows.reset();
   queuedKeys.fill(0);
   if (server.useServerFilename) return;  // the name is only known after download
   refreshMappedBooks();
@@ -317,7 +318,19 @@ void OpdsBookBrowserActivity::markDownloadedEntries() {
     books[i] = bookKeyForUrl(UrlUtils::resolveReference(feedUrl, entry.href));
     missing.set(i);
   }
-  if (missing.none() || OpdsDownloadQueue::instance().remaining() == 0) return;
+  if (missing.none()) return;
+  auto& queue = OpdsDownloadQueue::instance();
+  if (queue.remaining() > 0) markQueuedRows(books, missing);
+  if (queue.holdsFailedBooks()) {
+    // Nothing is running: what is left queued failed and waits for Resume.
+    failedRows = queued;
+  } else if (queue.running() && queue.failed() > 0) {
+    markFailedRows(books, missing);
+  }
+}
+
+void OpdsBookBrowserActivity::markQueuedRows(const std::vector<uint32_t>& books,
+                                             const std::bitset<OPDS_BROWSER_ENTRY_CAPACITY>& missing) {
   // One pass over the queue marks every waiting row on this page.
   struct Marks {
     const std::vector<uint32_t>& books;
@@ -334,6 +347,27 @@ void OpdsBookBrowserActivity::markDownloadedEntries() {
             m.queued.set(i);
             m.keys[i] = OpdsDownloadQueue::keyFor(url, urlLength);
           }
+        }
+      },
+      &marks);
+}
+
+void OpdsBookBrowserActivity::markFailedRows(const std::vector<uint32_t>& books,
+                                             const std::bitset<OPDS_BROWSER_ENTRY_CAPACITY>& missing) {
+  // Books that failed earlier in this run are no longer in the waiting part of
+  // the queue; one pass over the failed list marks them so their rows say so.
+  struct Marks {
+    const std::vector<uint32_t>& books;
+    const std::bitset<OPDS_BROWSER_ENTRY_CAPACITY>& missing;
+    const std::bitset<OPDS_BROWSER_ENTRY_CAPACITY>& queued;
+    std::bitset<OPDS_BROWSER_ENTRY_CAPACITY>& failed;
+  } marks{books, missing, queued, failedRows};
+  OpdsDownloadQueue::instance().forEachFailed(
+      [](const char* url, const size_t urlLength, const char*, size_t, void* context) {
+        auto& m = *static_cast<Marks*>(context);
+        const uint32_t book = bookKeyForUrl(std::string_view(url, urlLength));
+        for (size_t i = 0; i < m.books.size(); ++i) {
+          if (m.missing.test(i) && !m.queued.test(i) && m.books[i] == book) m.failed.set(i);
         }
       },
       &marks);
@@ -413,6 +447,8 @@ void OpdsBookBrowserActivity::addDownloadAllRow() {
     entries[i] = std::move(entries[i - 1]);
     downloaded[i] = downloaded[i - 1];
     queued[i] = queued[i - 1];
+    failedRows[i] = failedRows[i - 1];
+    queuedKeys[i] = queuedKeys[i - 1];
   }
   char label[64];
   if (deleteRow) {
@@ -424,6 +460,8 @@ void OpdsBookBrowserActivity::addDownloadAllRow() {
       OpdsEntry{OpdsEntryType::NAVIGATION, label, "", deleteRow ? DELETE_DOWNLOADED_HREF : DOWNLOAD_ALL_HREF, ""};
   downloaded[at] = false;
   queued[at] = false;
+  failedRows[at] = false;
+  queuedKeys[at] = 0;
   entryCount++;
 }
 

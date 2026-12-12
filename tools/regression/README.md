@@ -52,6 +52,7 @@ A crash also writes `crash-backtrace.txt` (the backtrace resolved with
 | `storyteller-open-list` | Up at the top of page 2 turns back a page (Search only on page 1), Select opens a book's description, Prev/Next Book, download, hold Select to delete the book |
 | `storyteller-description-memory` | With covers on, Next Book through a whole 25-book page and Prev Book back, heap checked before and after; a downloaded book's description offers Read |
 | `storyteller-download-errors` | A download the server answers with 404: the error screen says the server no longer has the book's file, not just `Download failed` |
+| `storyteller-failed-rows` | One book refused during a slow Download all: its row shows `Failed` mid-run and after the run (not `Queued`), and Resume retries it |
 | `storyteller-failed-download-all-cursor` | A Download all where every book fails, then Back: the Storyteller menu gains `Resume downloads` and the cursor stays on All books |
 | `storyteller-sleep-sync` | Sync on Sleep in a downloaded Storyteller book: the position is sent, `Progress synced` shows, then `Sleeping...` replaces it, then the sleep screen |
 | `storyteller-700-paging` (slow) | Every page of a 706-book list forward and back over a server-page boundary, memory stays flat |

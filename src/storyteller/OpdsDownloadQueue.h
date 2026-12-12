@@ -56,6 +56,13 @@ class OpdsDownloadQueue {
   void forEachQueued(void (*visit)(const char* url, size_t urlLength, const char* path, size_t pathLength,
                                    void* context),
                      void* context);
+  // The same for every book that has failed so far in the current run.
+  void forEachFailed(void (*visit)(const char* url, size_t urlLength, const char* path, size_t pathLength,
+                                   void* context),
+                     void* context);
+  // The queue holds only the books that failed in the last run, kept for
+  // Resume. False while a run is going: then they are waiting again.
+  bool holdsFailedBooks() const { return !running_.load() && holdsFailed_.load(); }
   void discard();
   // Removes the book with this download URL from the queue, aborting it when
   // it is the book in flight. False when it is not waiting.
@@ -138,6 +145,10 @@ class OpdsDownloadQueue {
   static void taskEntry(void* context);
   void run();
   bool readPosition(size_t& offset, uint16_t& doneCount, uint16_t& failedCount);
+  // One pass over the lines of `path` from `offset`; the caller holds FileLock.
+  void forEachLine(const char* path, size_t offset,
+                   void (*visit)(const char* url, size_t urlLength, const char* path, size_t pathLength, void* context),
+                   void* context);
   bool writePosition(size_t offset, uint16_t doneCount, uint16_t failedCount);
   // Reads the line at `offset`; false at the end of the queue.
   bool readLine(size_t& offset, char* line, size_t capacity, size_t& length);
@@ -150,6 +161,7 @@ class OpdsDownloadQueue {
   std::atomic<bool> running_{false};
   std::atomic<bool> stopRequested_{false};
   std::atomic<bool> authRejected_{false};
+  std::atomic<bool> holdsFailed_{false};
   // The worker is blocked on netMutex_: optional work (covers) must not take
   // the network ahead of it, or on one core it never gets a turn.
   std::atomic<bool> workerWaiting_{false};
