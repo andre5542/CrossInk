@@ -755,17 +755,14 @@ void OpdsBookBrowserActivity::render(RenderLock&&) {
   MappedInputManager::Labels labels;
   switch (state) {
     case BrowserState::BROWSING: {
-      const bool alreadyDownloaded = entryCount > 0 && downloaded.test(selectorIndex);
-      const bool waiting = entryCount > 0 && storytellerLibrary && queued.test(selectorIndex) &&
-                           entries[selectorIndex].type == OpdsEntryType::BOOK;
-      const char* confirmLabel =
-          waiting ? tr(STR_CANCEL)
-          : (storytellerLibrary && entryCount > 0 && entries[selectorIndex].type == OpdsEntryType::BOOK) ? tr(STR_OPEN)
-          : (entryCount > 0 && !alreadyDownloaded && entries[selectorIndex].type == OpdsEntryType::BOOK &&
-             !entries[selectorIndex].description[0] && entries[selectorIndex].selfHref.empty() &&
-             !entries[selectorIndex].indirect && !entries[selectorIndex].unsupportedAcquisition)
-              ? tr(STR_DOWNLOAD)
-              : tr(STR_OPEN);
+      const bool isBook = entryCount > 0 && entries[selectorIndex].type == OpdsEntryType::BOOK;
+      // A Storyteller book opens its description page (Download, Read or
+      // Cancel there); elsewhere a plain book row downloads straight away.
+      const bool downloadsDirectly = isBook && !storytellerLibrary && !downloaded.test(selectorIndex) &&
+                                     !entries[selectorIndex].description[0] &&
+                                     entries[selectorIndex].selfHref.empty() && !entries[selectorIndex].indirect &&
+                                     !entries[selectorIndex].unsupportedAcquisition;
+      const char* confirmLabel = downloadsDirectly ? tr(STR_DOWNLOAD) : tr(STR_OPEN);
       const char* searchLabel = (searchOnFirstPage() && selectorIndex == 0) ? tr(STR_SEARCH) : tr(STR_DIR_UP);
       labels =
           mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), confirmLabel, searchLabel, tr(STR_DIR_DOWN));
