@@ -51,6 +51,8 @@ Header lines, before the first step:
   @auto-sync <triggers>        with @storyteller: the account's automatic sync triggers
                                (1 open, 2 close, 4 wake, 8 sleep; add them up), and
                                the open test network saved as a known network
+  @opds                        with @storyteller: add the mock server to the OPDS server
+                               list as a plain catalog (OPDS Browser, live, not the demo)
   @wifi                        offer one open Wi-Fi network
   @ota-fixture                 serve GitHub-shaped release feeds for Check for Updates
   @env KEY=VALUE               extra simulator environment
@@ -299,6 +301,7 @@ class Scenario:
     ota_fixture: bool = False
     env: dict = field(default_factory=dict)
     known_issue: str = ""
+    opds: bool = False
     smoke: list | None = None
     steps: list = field(default_factory=list)  # (line number, text)
 
@@ -321,6 +324,8 @@ def load_scenario(path: Path) -> Scenario:
                 sc.wifi = True
             elif head == "auto-sync":
                 sc.auto_sync = int(rest)
+            elif head == "opds":
+                sc.opds = True
             elif head == "wifi":
                 sc.wifi = True
             elif head == "ota-fixture":
@@ -389,6 +394,14 @@ def seed_storyteller_account(sd: Path, base_url: str, auto_sync: int = 0) -> Non
             "credentials": [{"ssid": "regression-wifi", "password_obf": ""}],
         }))
     path.write_text(json.dumps(account))
+
+
+def seed_opds_catalog(sd: Path, base_url: str) -> None:
+    """The mock server's OPDS feed as the reader's only OPDS server."""
+    path = sd / ".crosspoint" / "opds.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    server = {"name": "Mock OPDS", "url": base_url + "/opds/v1", "username": "reader", "password": "secret"}
+    path.write_text(json.dumps({"servers": [server]}))
 
 
 # --------------------------------------------------------------------------
@@ -567,6 +580,9 @@ def run_scenario(sc: Scenario, args, program: Path, out_root: Path) -> Result:
                 server, base = start_storyteller(sc.storyteller, work, out)
                 helpers.append(server)
                 seed_storyteller_account(sd, base, sc.auto_sync)
+                if sc.opds:
+                    seed_opds_catalog(sd, base)
+                    env["CROSSINK_SIM_LIVE_OPDS"] = "1"
             if sc.ota_fixture:
                 sys.path.insert(0, str(ROOT / "scripts"))
                 from run_simulator_smoke_test import start_ota_fixture_server

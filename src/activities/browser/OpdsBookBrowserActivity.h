@@ -388,6 +388,7 @@ class OpdsBookBrowserActivity final : public Activity {
   // Fork: search is offered on a list's first page only; later pages start
   // with the previous-page row.
   bool searchOnFirstPage() const { return !searchTemplate.empty() && !hasPrevPageRow; }
+  void addSearchRow();
   void performSearch(const std::string& query);
   bool preventAutoSleep() override;
 };
