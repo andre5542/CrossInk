@@ -1,0 +1,48 @@
+# Memory on the book description page (Andre, 2026-12-12: be careful, many
+# flows worked in the simulator and failed on the X3). With covers on, open a
+# book, step Next Book through a whole 25-book page and back with Prev Book,
+# then open a downloaded book: its description offers Read. The heap floors
+# are checked once before the stepping and once after, so a page that keeps
+# one book's details per step would fail the second check.
+@tags gate
+@storyteller --virtual 40 --page-size 50 --covers
+@timeout 300
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Storyteller  1-25 30
+sleep 8
+key DOWN
+key DOWN
+key ENTER
+screen Fixture Author.*Download 20
+heap-min-free 60000
+heap-min-block 50000
+key RIGHT x24
+sleep 3
+screen Virtual 00018 20
+screen « Back \| Download \| Prev Book \| Storyteller 5
+key LEFT x24
+sleep 3
+screen « Back \| Download \| Next Book \| Storyteller 20
+heap-min-free 60000
+heap-min-block 50000
+key ENTER
+screen Open the book now\?.*Stay here.*Open 60
+key BACK
+screen Downloaded 20
+key ENTER
+screen Fixture Author.*Read 20
+shot downloaded-desc
+heap-min-free 60000
+heap-min-block 50000

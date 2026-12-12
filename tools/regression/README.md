@@ -50,6 +50,7 @@ A crash also writes `crash-backtrace.txt` (the backtrace resolved with
 | `storyteller-go-to-page` | Go to page 14 of a 706-book list (the second half of a server page), then the next page and back |
 | `storyteller-download-page` | A 40-book collection with covers: Download all takes the 25 books of the page shown, the next page loads mid-download, all 25 finish, the page then offers Delete downloaded |
 | `storyteller-open-list` | Up at the top of page 2 turns back a page (Search only on page 1), Select opens a book's description, Prev/Next Book, download, hold Select to delete the book |
+| `storyteller-description-memory` | With covers on, Next Book through a whole 25-book page and Prev Book back, heap checked before and after; a downloaded book's description offers Read |
 | `storyteller-700-paging` (slow) | Every page of a 706-book list forward and back over a server-page boundary, memory stays flat |
 | `language-download` | Download Languages > Deutsch from the live GitHub catalog; the reader restarts in German |
 | `ota-both-channels` | Check for Updates on Stable and Nightly, download and sha256 check (the firmware's OTA smoke stage) |
