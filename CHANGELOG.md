@@ -2,6 +2,7 @@
 
 ### Added
 
+- `Battery Current` in `Settings > System > Advanced` shows what the battery chip measures on readers with a fuel gauge (the X3): the current being drawn right now, the average, the voltage, the charge left in mAh and the chip's own estimate of the time left. It refreshes every 5 seconds without resetting auto-sleep, so you can watch how much a setting, a page turn or Wi-Fi costs. Unplug USB first, since charging reverses the reading. Drains under about 5 mA can show as 0. Readers without a fuel gauge do not show the entry.
 - `Retry` on the `Update failed` screen of `Check for Updates`. Before, the only way out was Back, which restarted the reader. Retry runs the step that failed again: the update check if the release list could not be read, or the download if the firmware download or its sha256 check failed. If Wi-Fi dropped, it opens the Wi-Fi list first. A firmware built for another device still offers only Back.
 - `Prev Book` and `Next Book` on a Storyteller book's description page (the Left and Right buttons, or the buttons on touch readers) move to the neighbouring book in the list without going back to it. The side buttons scroll a long description.
 - Hold Select for a second on a downloaded Storyteller book to delete it from the reader. It asks `Delete this book from the reader?` first, and the row and `Download all` count update straight away. While `Download all` runs, it asks you to stop the downloads first.

@@ -44,6 +44,7 @@ enum class SettingAction {
   ControlsEdgeGestures,
   ReleaseNotes,
   About,
+  BatteryCurrent,
   SystemDevice,
   SystemAdvanced,
   SystemFilesCache,

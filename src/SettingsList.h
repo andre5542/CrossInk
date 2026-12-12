@@ -22,6 +22,7 @@
 #include "QuickActions.h"
 #include "activities/settings/SettingsActivity.h"
 #include "components/UITheme.h"
+#include "util/BatteryGaugeReadout.h"
 #include "util/Dictionary.h"
 #include "util/DictionaryRegistry.h"
 #include "util/FontFamilyLabel.h"
@@ -1155,12 +1156,16 @@ inline std::vector<SettingInfo> buildSystemSettingsParentList(const std::vector<
 
 inline std::vector<SettingInfo> buildSystemAdvancedSettingsList(const std::vector<SettingInfo>& allSettings) {
   std::vector<SettingInfo> settings;
-  settings.reserve(3);
+  settings.reserve(4);
   addSettingByKey(settings, allSettings, "wifiTransmitPower");
 #if !FREEINK_DEVICE_PICCO
   addSettingByKey(settings, allSettings, "otaUpdatesEnabled");
   addSettingByKey(settings, allSettings, "otaChannel");
 #endif
+  // Live fuel-gauge readings; only boards with a BQ27220 can report current.
+  if (BatteryGaugeReadout::available()) {
+    settings.push_back(SettingInfo::Action(StrId::STR_BATTERY_CURRENT, SettingAction::BatteryCurrent));
+  }
   return settings;
 }
 
