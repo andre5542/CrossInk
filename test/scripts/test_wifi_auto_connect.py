@@ -35,6 +35,8 @@ harness = r'''
 #define LOG_DBG(...) ((void)0)
 
 struct WifiCredential { std::string ssid, password; };
+// Open network joined this session (CrossInk PR #1); empty in these tests.
+WifiCredential sSessionCredential;
 struct WifiNetworkInfo { std::string ssid; bool hasSavedPassword; };
 struct {
   std::vector<WifiCredential> credentials{{"home", "password"}, {"backup", "password"}};
