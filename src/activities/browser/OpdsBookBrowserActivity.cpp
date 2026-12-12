@@ -157,6 +157,7 @@ void OpdsBookBrowserActivity::onExit() {
   // reboot; it stays queued and restarts on Resume.
   if (OpdsDownloadQueue::instance().running()) OpdsDownloadQueue::instance().stop(20000);
   catalogClient.reset();
+  discardKeptDownload();
   library::invalidateLibraryIndex();
   Activity::onExit();
   clearEntries();
@@ -313,7 +314,7 @@ void OpdsBookBrowserActivity::loop() {
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(tx, ty)) {
       if (WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0)) {
         if (catalogReleasedForDownload) {
-          restoreCatalogAfterDownload();
+          retryAfterDownloadError();
         } else {
           showLoadingBeforeFetch();
           fetchFeed(currentPath);
@@ -1740,6 +1741,12 @@ void OpdsBookBrowserActivity::confirmDownload(DownloadRequest request, const std
 }
 
 void OpdsBookBrowserActivity::downloadBook(DownloadRequest request, const std::string& approvedPath) {
+  // The same book carries on from its saved part; any other book's is dropped.
+  if (keptDownload.bytes == 0 || keptRequest.url != request.url || keptRequest.filename != request.filename) {
+    discardKeptDownload();
+  }
+  keptRequest = {};
+  keptApprovedPath.clear();
   {
     RenderLock lock;
     state = BrowserState::DOWNLOADING;
@@ -1824,6 +1831,7 @@ void OpdsBookBrowserActivity::downloadBook(DownloadRequest request, const std::s
   downloadOptions.checkFreeSpace = true;
   HttpDownloader::FailureInfo failure;
   downloadOptions.failure = &failure;
+  downloadOptions.resumePoint = &keptDownload;
   downloadOptions.validate = [](const std::string& path) {
     ZipFile zip(path);
     size_t size = 0;
@@ -1849,8 +1857,37 @@ void OpdsBookBrowserActivity::downloadBook(DownloadRequest request, const std::s
       },
       &cancelRequested, server.username, server.password, downloadOptions);
 
+  if (keptDownload.bytes > 0) {
+    // Part of the book is saved: Retry downloads this same book again from there.
+    keptRequest = request;
+    keptApprovedPath = approvedPath;
+  }
   // The downloader has closed TLS and file handles before the catalog reload.
   finishDownload(std::move(request), result, resolvedPath, failure);
+}
+
+void OpdsBookBrowserActivity::retryAfterDownloadError() {
+  if (keptDownload.bytes == 0 || keptRequest.url.empty()) {
+    restoreCatalogAfterDownload();
+    return;
+  }
+  // Download the book that failed again, carrying on from the part already saved.
+  DownloadRequest again = keptRequest;  // a copy: downloadBook matches it against keptRequest
+  const std::string approved = keptApprovedPath;
+  downloadBook(std::move(again), approved);
+}
+
+void OpdsBookBrowserActivity::discardKeptDownload() {
+  if (keptDownload.bytes > 0 && !keptDownload.path.empty() && Storage.exists(keptDownload.path.c_str())) {
+    if (Storage.remove(keptDownload.path.c_str())) {
+      LOG_INF("OPDS", "Removed the saved part of a failed download (%zu bytes)", keptDownload.bytes);
+    } else {
+      LOG_ERR("OPDS", "Could not remove a kept partial download");
+    }
+  }
+  keptDownload = {};
+  keptRequest = {};
+  keptApprovedPath.clear();
 }
 
 void OpdsBookBrowserActivity::setDownloadFailedMessage(const HttpDownloader::FailureInfo& failure) {
@@ -2038,7 +2075,7 @@ void OpdsBookBrowserActivity::launchWifiSelection() {
 void OpdsBookBrowserActivity::onWifiSelectionComplete(const bool connected) {
   if (connected) {
     if (catalogReleasedForDownload) {
-      restoreCatalogAfterDownload();
+      retryAfterDownloadError();
     } else {
       showLoadingBeforeFetch();
       fetchFeed(currentPath);

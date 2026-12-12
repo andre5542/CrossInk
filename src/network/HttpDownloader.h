@@ -60,6 +60,13 @@ class HttpDownloader {
     size_t received = 0;
     size_t total = 0;
   };
+  // The part of a failed download that is already on the card, kept so a
+  // later call can carry on from it instead of starting the file over.
+  struct ResumePoint {
+    std::string validator;  // ETag or Last-Modified of the version the bytes belong to
+    std::string path;       // staged file that holds them
+    size_t bytes = 0;       // synced bytes kept; 0 means nothing is kept
+  };
 
   enum class Transport {
     ESP_HTTP,
@@ -171,6 +178,14 @@ class HttpDownloader {
     const bool* keepPartialOnAbort = nullptr;
     // Borrowed for this synchronous call: receives why an HTTP_ERROR failed.
     FailureInfo* failure = nullptr;
+    // Borrowed, in and out; staged, fixed-name downloads only. In: when it
+    // names this download's staged file and holds a validator, the transfer
+    // carries on at its byte count with If-Range (a changed file starts over).
+    // Out: once the transfer has run, bytes is 0 unless a failed transfer
+    // (lost connection or SD write failure, not a cancel) kept its synced part
+    // for another call; the caller then owns that file and removes it if it
+    // never comes back. Left alone when the call fails before transferring.
+    ResumePoint* resumePoint = nullptr;
   };
 
   // The SD step behind the last FILE_ERROR (for example "write" or "publish"),
