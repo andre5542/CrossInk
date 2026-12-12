@@ -1,0 +1,69 @@
+# Open list items 2-4 (2026-12-11): Up at the top of page 2 turns back a page
+# instead of opening search, Select on a book opens its description, Previous/
+# Next Book move between books there, and holding Select on a downloaded book
+# deletes it.
+@tags gate
+@storyteller --virtual 40 --page-size 20 --search-link
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Storyteller  1-20 30
+shot p1
+key LEFT
+screen Search 10
+shot p1-left
+key BACK
+screen Storyteller  1-20 20
+shot p1-back
+key DOWN 4000
+key DOWN
+screen Storyteller  21-40 30
+shot p2
+key LEFT
+sleep 2
+shot p2-left
+key LEFT x2
+sleep 2
+screen Previous Page
+shot p2-top
+key LEFT
+screen Storyteller  1-20 30
+shot p2-top-left
+key BACK
+screen Currently Reading.*All books 20
+key ENTER
+screen Storyteller  1-20 30
+key DOWN
+key DOWN
+key ENTER
+screen Block Font Sizes.*Fixture Author.*Download 20
+shot desc
+key RIGHT
+screen Br Section Break 20
+shot desc-next
+key LEFT
+screen Block Font Sizes 20
+shot desc-prev
+key ENTER
+screen Open the book now\?.*Block Font.*Stay here.*Open 60
+key BACK
+screen Download all \(19\).*Downloaded.*Block Font Sizes 20
+shot list-after-download
+key ENTER 1500
+screen Delete this book from.*reader\?.*Block Font.*Cancel.*Delete 15
+shot delete-confirm
+key DOWN
+key ENTER
+screen Download all \(20\) 20
+screen-not Downloaded
+shot deleted

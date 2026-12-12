@@ -1,0 +1,30 @@
+# Check for Updates against a feed that cannot be reached: the failure screen
+# offers Retry (open list item 1, 2026-12-11), and Retry checks again.
+@tags gate
+@wifi
+@env CROSSINK_SIM_OTA_STABLE_URL=http://127.0.0.1:9/releases/latest
+@env CROSSINK_SIM_OTA_NIGHTLY_URL=http://127.0.0.1:9/releases?per_page=10
+@timeout 240
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Sleep Screen
+key RIGHT
+key RIGHT
+key RIGHT
+screen Check for Updates
+key DOWN x9
+key ENTER
+screen WiFi Networks.*regression-wifi 30
+key ENTER
+screen Update failed.*Retry 60
+shot failed
+key ENTER
+log Retrying after failure \(check\) 20
+screen Update failed.*Retry 60
+key BACK
+screen Browse Files.*Library 60
