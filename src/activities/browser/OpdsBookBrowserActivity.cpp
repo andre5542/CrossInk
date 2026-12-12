@@ -1814,6 +1814,8 @@ void OpdsBookBrowserActivity::downloadBook(DownloadRequest request, const std::s
   downloadOptions.overwriteApprovedPath = approvedPath;
   downloadOptions.resolvedPath = &resolvedPath;
   downloadOptions.checkFreeSpace = true;
+  HttpDownloader::FailureInfo failure;
+  downloadOptions.failure = &failure;
   downloadOptions.validate = [](const std::string& path) {
     ZipFile zip(path);
     size_t size = 0;
@@ -1840,11 +1842,41 @@ void OpdsBookBrowserActivity::downloadBook(DownloadRequest request, const std::s
       &cancelRequested, server.username, server.password, downloadOptions);
 
   // The downloader has closed TLS and file handles before the catalog reload.
-  finishDownload(std::move(request), result, resolvedPath);
+  finishDownload(std::move(request), result, resolvedPath, failure);
+}
+
+void OpdsBookBrowserActivity::setDownloadFailedMessage(const HttpDownloader::FailureInfo& failure) {
+  char text[160];
+  switch (failure.cause) {
+    case HttpDownloader::FailureCause::UNREACHABLE:
+      errorMessage = tr(STR_DOWNLOAD_FAILED_UNREACHABLE);
+      return;
+    case HttpDownloader::FailureCause::NOT_FOUND:
+      errorMessage = tr(STR_DOWNLOAD_FAILED_NOT_FOUND);
+      return;
+    case HttpDownloader::FailureCause::SERVER_ERROR:
+      snprintf(text, sizeof(text), tr(STR_DOWNLOAD_FAILED_SERVER_FORMAT), failure.status);
+      errorMessage = text;
+      return;
+    case HttpDownloader::FailureCause::HTTP_STATUS:
+      snprintf(text, sizeof(text), tr(STR_DOWNLOAD_FAILED_HTTP_FORMAT), failure.status);
+      errorMessage = text;
+      return;
+    case HttpDownloader::FailureCause::CONNECTION_LOST:
+      errorMessage = tr(STR_DOWNLOAD_FAILED_CONNECTION_LOST);
+      return;
+    case HttpDownloader::FailureCause::DAMAGED:
+      errorMessage = tr(STR_DOWNLOAD_FAILED_DAMAGED);
+      return;
+    case HttpDownloader::FailureCause::NONE:
+      break;
+  }
+  errorMessage = tr(STR_DOWNLOAD_FAILED);
 }
 
 void OpdsBookBrowserActivity::finishDownload(DownloadRequest request, const HttpDownloader::DownloadError result,
-                                             const std::string& resolvedPath) {
+                                             const std::string& resolvedPath,
+                                             const HttpDownloader::FailureInfo& failure) {
   if (result == HttpDownloader::OK) {
     // A book from Storyteller's catalog keeps its Storyteller id for progress sync.
     StorytellerSync::rememberDownload(request.url, resolvedPath);
@@ -1875,9 +1907,15 @@ void OpdsBookBrowserActivity::finishDownload(DownloadRequest request, const Http
   } else {
     RenderLock lock;
     state = BrowserState::ERROR;
-    errorMessage = result == HttpDownloader::INSUFFICIENT_SPACE                ? tr(STR_SD_CARD_FULL)
-                   : result == HttpDownloader::UNAUTHORIZED && linkedAccount() ? tr(STR_STORYTELLER_LINK_EXPIRED)
-                                                                               : tr(STR_DOWNLOAD_FAILED);
+    if (result == HttpDownloader::INSUFFICIENT_SPACE) {
+      errorMessage = tr(STR_SD_CARD_FULL);
+    } else if (result == HttpDownloader::UNAUTHORIZED && linkedAccount()) {
+      errorMessage = tr(STR_STORYTELLER_LINK_EXPIRED);
+    } else if (result == HttpDownloader::HTTP_ERROR) {
+      setDownloadFailedMessage(failure);
+    } else {
+      errorMessage = tr(STR_DOWNLOAD_FAILED);
+    }
     requestUpdate();
   }
 }

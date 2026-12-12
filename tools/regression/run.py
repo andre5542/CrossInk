@@ -48,6 +48,9 @@ Header lines, before the first step:
   @timeout 300                 the whole scenario's limit in seconds (default 240)
   @storyteller <mock args>     start scripts/mock_storyteller_server.py (fixture books
                                from test/epubs) and link the reader to it
+  @auto-sync <triggers>        with @storyteller: the account's automatic sync triggers
+                               (1 open, 2 close, 4 wake, 8 sleep; add them up), and
+                               the open test network saved as a known network
   @wifi                        offer one open Wi-Fi network
   @ota-fixture                 serve GitHub-shaped release feeds for Check for Updates
   @env KEY=VALUE               extra simulator environment
@@ -292,6 +295,7 @@ class Scenario:
     timeout: float = 240
     storyteller: list | None = None
     wifi: bool = False
+    auto_sync: int = 0
     ota_fixture: bool = False
     env: dict = field(default_factory=dict)
     known_issue: str = ""
@@ -315,6 +319,8 @@ def load_scenario(path: Path) -> Scenario:
             elif head == "storyteller":
                 sc.storyteller = rest.split()
                 sc.wifi = True
+            elif head == "auto-sync":
+                sc.auto_sync = int(rest)
             elif head == "wifi":
                 sc.wifi = True
             elif head == "ota-fixture":
@@ -371,12 +377,18 @@ def start_storyteller(args: list, work: Path, out: Path):
     return proc, f"http://127.0.0.1:{port}"
 
 
-def seed_storyteller_account(sd: Path, base_url: str) -> None:
+def seed_storyteller_account(sd: Path, base_url: str, auto_sync: int = 0) -> None:
     path = sd / ".crosspoint" / "koreader.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({
-        "cfgVersion": 3, "username": "reader", "password": "secret", "serverUrl": base_url, "serverType": 3,
-    }))
+    account = {"cfgVersion": 3, "username": "reader", "password": "secret", "serverUrl": base_url, "serverType": 3}
+    if auto_sync:
+        account["autoSyncTriggers"] = auto_sync
+        # Automatic sync only uses a network the reader already knows.
+        (path.parent / "wifi.json").write_text(json.dumps({
+            "lastConnectedSsid": "regression-wifi",
+            "credentials": [{"ssid": "regression-wifi", "password_obf": ""}],
+        }))
+    path.write_text(json.dumps(account))
 
 
 # --------------------------------------------------------------------------
@@ -554,7 +566,7 @@ def run_scenario(sc: Scenario, args, program: Path, out_root: Path) -> Result:
             if sc.storyteller is not None:
                 server, base = start_storyteller(sc.storyteller, work, out)
                 helpers.append(server)
-                seed_storyteller_account(sd, base)
+                seed_storyteller_account(sd, base, sc.auto_sync)
             if sc.ota_fixture:
                 sys.path.insert(0, str(ROOT / "scripts"))
                 from run_simulator_smoke_test import start_ota_fixture_server

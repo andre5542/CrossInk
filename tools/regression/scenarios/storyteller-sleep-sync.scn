@@ -1,0 +1,46 @@
+# Sync on Sleep: powering off in a Storyteller book sends its position first.
+# The "Progress synced" note and the "Sleeping" note must not be drawn on top
+# of each other (open list item 5). The synced note is drawn, then the page
+# is put back in the framebuffer under it, so the Sleeping note replaces it.
+# (The [SCREEN] text still lists both, as it collects text until a clear.)
+@tags gate
+@storyteller --virtual 3
+@auto-sync 10
+@timeout 240
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Download all 30
+sleep 3
+key DOWN
+key DOWN
+key ENTER
+screen Fixture Author.*Download 20
+key ENTER
+screen Open the book now\?.*Stay here.*Open 60
+key RIGHT
+key ENTER
+sleep 8
+key RIGHT
+sleep 3
+key RIGHT
+sleep 3
+shot reading
+deep-sleep
+log Sync on sleep 15
+log \[SCREEN\] Progress synced$ 60
+shot synced
+log Sleeping\.\.\. 15
+wait (?i)sleep 60
+sleep 2
+shot asleep
