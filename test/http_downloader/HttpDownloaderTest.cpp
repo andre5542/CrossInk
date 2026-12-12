@@ -172,6 +172,10 @@ TEST_P(HttpDownloaderTest, CancellationAndSdFailureNeverRetry) {
              {206, "def", 3, "bytes 0-2/6", true}};
   EXPECT_EQ(download(), HttpDownloader::FILE_ERROR);
   EXPECT_EQ(nextReply, 4u);
+  // The reader says which SD step failed and how far the book got.
+  EXPECT_STREQ(HttpDownloader::lastFileErrorStep(), "write");
+  EXPECT_EQ(failure.total, 6u);
+  EXPECT_LE(failure.received, failure.total);
 }
 TEST_P(HttpDownloaderTest, FlushFailureKeepsOriginal) {
   files["/book"] = "old";

@@ -46,6 +46,7 @@ import base64
 import datetime
 import json
 import os
+import shutil
 import re
 import sys
 import threading
@@ -108,6 +109,20 @@ def load_books(folder):
             "path": os.path.join(folder, name),
             "stem": stem,
         }
+
+
+def add_big_book(folder, source, size):
+    """A copy of a fixture EPUB with an incompressible stored entry, `size` bytes in all."""
+    import zipfile
+    path = os.path.join(folder, "Big Book - Fixture Author.epub")
+    if not os.path.exists(path):
+        shutil.copyfile(source, path)
+        pad = max(0, size - os.path.getsize(path) - 200)
+        with zipfile.ZipFile(path, "a", compression=zipfile.ZIP_STORED) as z:
+            z.writestr("OEBPS/padding.bin", os.urandom(pad))
+    stem = "Big Book - Fixture Author"
+    uid = book_uuid(stem)
+    BOOKS[uid] = {"uuid": uid, "title": "Big Book", "author": "Fixture Author", "path": path, "stem": stem}
 
 
 def book_json(book):
@@ -617,6 +632,8 @@ def main():
                         help="answer every book download with this HTTP status (404, 500, ...)")
     parser.add_argument("--download-status-match", default="",
                         help="only books whose title contains this get --download-status")
+    parser.add_argument("--big-book", type=float, default=0,
+                        help="add 'Big Book - Fixture Author', a valid EPUB padded to this many MB")
     parser.add_argument("--virtual", type=int, default=0,
                         help="extra books 'Virtual NNNNN - Mock' that all serve the first file")
     parser.add_argument("--html-summaries", action="store_true",
@@ -633,6 +650,8 @@ def main():
                         help="read-aloud-only books in the big collection (never downloaded)")
     ARGS = parser.parse_args()
     load_books(ARGS.books)
+    if BOOKS and ARGS.big_book > 0:
+        add_big_book(ARGS.books, next(iter(BOOKS.values()))["path"], int(ARGS.big_book * 1024 * 1024))
     if BOOKS and ARGS.virtual:
         first = next(iter(BOOKS.values()))
         for i in range(ARGS.virtual):

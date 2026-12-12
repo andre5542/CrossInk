@@ -55,6 +55,10 @@ class HttpDownloader {
   struct FailureInfo {
     FailureCause cause = FailureCause::NONE;
     int status = 0;  // Last HTTP status seen, 0 when none.
+    // How far the transfer got (bytes) and the file's size (0 when unknown),
+    // so a failed SD write can say where it stopped. Filled for any failure.
+    size_t received = 0;
+    size_t total = 0;
   };
 
   enum class Transport {
