@@ -101,9 +101,6 @@ constexpr int HTTP_TX_BUF = 1024;
 constexpr int HTTP_TIMEOUT_MS = 60000;
 constexpr int HTTP_READ_POLL_TIMEOUT_MS = 5000;
 constexpr uint32_t DOWNLOAD_IDLE_TIMEOUT_MS = 30000;
-// A download attempt that ends this long after its last body bytes ended
-// because the server went quiet (a read timeout), not because the line dropped.
-constexpr uint32_t STALLED_ATTEMPT_MS = 10000;
 constexpr size_t DEFAULT_DOWNLOAD_BUFFER_SIZE = 2048;
 
 void logNetworkState(const char* phase) {
@@ -1050,13 +1047,9 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
     return fileOpen;
   };
 
-  // When the last body bytes arrived: an attempt that ends long after them
-  // ended because the server stopped sending, not because the line dropped.
-  uint32_t lastDataMs = 0;
   sink.write = [&](const uint8_t* data, size_t len) {
     if (!openOutputFile()) return false;
     if (len == 0) return true;
-    lastDataMs = millis();
 #ifdef SIMULATOR
     // Test hook: the first N downloads fail their first SD write, as a card
     // that stops answering for a moment (seen once on an X3).
@@ -1101,9 +1094,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
     sink.rangeIgnored = sink.retryable = sink.invalidResponse = false;
     sink.responseEnd = 0;
     sink.status = 0;
-    lastDataMs = millis();
     result = runGet(url, username, password, options.authorizationOrigin, sink, bufferSize, options.transport);
-    const bool silentEnd = millis() - lastDataMs >= STALLED_ATTEMPT_MS;
     if (sink.destinationError != OK) result = sink.destinationError;
     if (fileOpen) {
       const bool synced = file.sync();
@@ -1145,12 +1136,8 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
       spaceChecked = false;
 #endif
     }
-    if (!budget.again(before, sink.downloaded, silentEnd) ||
-        budget.attempts >= (options.maxAttempts ? options.maxAttempts : 1)) {
-      if (budget.silentEnds >= HttpDownloadResume::RetryBudget::MAX_SILENT_ENDS)
-        LOG_ERR("HTTP", "Server stopped sending %u times in a row; giving up", budget.silentEnds);
+    if (!budget.again(before, sink.downloaded) || budget.attempts >= (options.maxAttempts ? options.maxAttempts : 1))
       break;
-    }
     sink.resumeOffset = sink.downloaded;
     LOG_INF("HTTP", "Retrying download at byte %zu (attempt %u)", sink.resumeOffset, budget.attempts + 1);
     // Short, cancellable backoff on stalled connections; no extra task/buffer.

@@ -138,25 +138,6 @@ TEST_P(HttpDownloaderTest, StopsAfterThreeStalls) {
   EXPECT_EQ(download(), HttpDownloader::HTTP_ERROR);
   EXPECT_EQ(nextReply, 3u);
 }
-TEST_P(HttpDownloaderTest, StopsAfterTwoQuietEndsEvenWithProgress) {
-  // Each reconnect brings a little more, but every attempt ends in a read
-  // timeout: two in a row ends the download instead of minutes of retries.
-  Reply first{200, "ab", 6, "", false};
-  first.quietMs = 60000;
-  Reply second{206, "cd", 2, "bytes 2-3/6", false};
-  second.quietMs = 60000;
-  replies = {first, second, {206, "ef", 2, "bytes 4-5/6", true}};
-  EXPECT_EQ(download(), HttpDownloader::HTTP_ERROR);
-  EXPECT_EQ(nextReply, 2u);
-  EXPECT_EQ(failure.cause, HttpDownloader::FailureCause::CONNECTION_LOST);
-}
-TEST_P(HttpDownloaderTest, OneQuietEndStillResumes) {
-  Reply first{200, "ab", 6, "", false};
-  first.quietMs = 60000;
-  replies = {first, {206, "cd", 2, "bytes 2-3/6", false}, {206, "ef", 2, "bytes 4-5/6", true}};
-  EXPECT_EQ(download(), HttpDownloader::OK);
-  EXPECT_EQ(files["/book"], "abcdef");
-}
 TEST_P(HttpDownloaderTest, FailureSaysWhy) {
   const auto causeOf = [&](std::vector<Reply> list) {
     replies = std::move(list);
@@ -450,11 +431,6 @@ TEST(HttpDownloadResumeTest, OverflowAndRetryBackstop) {
   HttpDownloadResume::RetryBudget budget;
   for (size_t i = 0; i < 19; ++i) EXPECT_TRUE(budget.again(i, i + 1));
   EXPECT_FALSE(budget.again(19, 20));
-  HttpDownloadResume::RetryBudget quiet;
-  EXPECT_TRUE(quiet.again(0, 10, true));
-  EXPECT_TRUE(quiet.again(10, 20, false));  // A normal end resets the count.
-  EXPECT_TRUE(quiet.again(20, 30, true));
-  EXPECT_FALSE(quiet.again(30, 40, true));
 }
 
 TEST_P(HttpDownloaderTest, DuplicateDispositionHeadersUseGeneratedFallback) {

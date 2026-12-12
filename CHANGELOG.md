@@ -47,7 +47,6 @@
 ### Fixed
 
 - A failed book download says why instead of only `Download failed`: the server can't be reached, the server no longer has the book's file (404), the server had an error (HTTP 5xx, with the code), the server refused the download (other HTTP codes), the connection dropped partway through, or the file arrived empty or damaged. A full SD card and an expired Storyteller link keep their own messages.
-- A server that stops sending partway through a book no longer keeps the download screen up for many minutes. Each reconnect that brought a few more bytes used to count as progress, so up to 20 tries of a full read timeout each could pass; now two tries in a row that end in silence (no data for 10 seconds or more before the connection ends) stop the download with `The connection dropped partway through`. A connection that drops and comes back still resumes as before. In the simulator a hung server now fails after about 2 minutes.
 - With Sync on Sleep, the `Progress synced` note no longer stays on screen under the `Sleeping...` note. The sync puts the page back in the framebuffer after showing its note, so the next screen replaces it instead of being drawn on top.
 - Moving between Storyteller pages no longer keeps the previous pages' longest titles, links and ids allocated: clearing a page now frees each row's strings instead of keeping their buffers.
 - `Failed to fetch feed` now ends with the request's result code, the HTTP status and the free memory, for example `(1/0, 41/62 KB)`, so a failure on the reader can be diagnosed without a serial log.
