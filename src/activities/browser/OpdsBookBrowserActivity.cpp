@@ -175,9 +175,10 @@ void OpdsBookBrowserActivity::onExit() {
 void OpdsBookBrowserActivity::activateSelected() {
   if (!entries || entryCount == 0 || selectorIndex < 0 || selectorIndex >= static_cast<int>(entryCount)) return;
   auto& entry = entries[selectorIndex];
-  if (entry.type == OpdsEntryType::BOOK && storytellerLibrary && queued.test(selectorIndex)) {
-    // Waiting in (or being saved by) the background queue: offer to cancel it.
-    confirmCancelQueued(entry);
+  if (entry.type == OpdsEntryType::BOOK && storytellerLibrary) {
+    // Fork: a Storyteller book opens its description page first, which offers
+    // Read, Download or Cancel (queued); holding Select deletes a downloaded one.
+    openPublication(entry);
     return;
   }
   if (entry.type == OpdsEntryType::BOOK && downloaded.test(selectorIndex)) {
@@ -247,7 +248,7 @@ void OpdsBookBrowserActivity::onDescriptionEvent(const fui::ActionEvent& event, 
   if (event.value == 0)
     self->activateFromDescription();
   else
-    self->scrollDescription(event.value);
+    self->showAdjacentBook(event.value);
 }
 
 void OpdsBookBrowserActivity::loop() {
@@ -289,8 +290,18 @@ void OpdsBookBrowserActivity::loop() {
       scrollDescription(1);
     else if (swipe == MappedInputManager::SwipeDir::Down)
       scrollDescription(-1);
-    buttonNavigator.onNext([this] { scrollDescription(1); });
-    buttonNavigator.onPrevious([this] { scrollDescription(-1); });
+    // Fork: the front Previous/Next buttons show the neighbouring book; the
+    // side buttons scroll a description longer than the page.
+    if (mappedInput.wasReleased(MappedInputManager::Button::Right)) {
+      showAdjacentBook(1);
+      return;
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Left)) {
+      showAdjacentBook(-1);
+      return;
+    }
+    if (mappedInput.wasPressed(MappedInputManager::Button::Down)) scrollDescription(1);
+    if (mappedInput.wasPressed(MappedInputManager::Button::Up)) scrollDescription(-1);
     return;
   }
 
@@ -366,12 +377,27 @@ void OpdsBookBrowserActivity::loop() {
       confirmDeleteDownloaded();
       return;
     }
+    if (storytellerLibrary && mappedInput.isPressed(MappedInputManager::Button::Confirm) &&
+        mappedInput.getHeldTime() >= DELETE_ALL_HOLD_MS && entries && selectorIndex >= 0 &&
+        selectorIndex < static_cast<int>(entryCount) && entries[selectorIndex].type == OpdsEntryType::BOOK &&
+        downloaded.test(selectorIndex)) {
+      confirmLongPressCaptured = true;
+      confirmDeleteBook();
+      return;
+    }
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       activateSelected();
     } else if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
       navigateBack();
     } else if (mappedInput.wasReleased(MappedInputManager::Button::Left)) {
-      if (!searchTemplate.empty() && selectorIndex == 0) launchSearch();
+      // Fork: row 0 of a later page is the previous-page row, so moving past
+      // the top there turns the page (below); search is offered on page 1 only.
+      if (searchOnFirstPage() && selectorIndex == 0) {
+        // Return so the navigator below does not also wrap the selection to
+        // the last row behind the search screen.
+        launchSearch();
+        return;
+      }
     }
 
     // Touch goes through the FreeInkApp: render() registered every tap target
@@ -534,7 +560,7 @@ void OpdsBookBrowserActivity::screenHeader(UiApp::ScreenType& screen, const bool
 }
 
 void OpdsBookBrowserActivity::buildBrowsingScreen(UiApp::ScreenType& screen) {
-  screenHeader(screen, true);
+  screenHeader(screen, !hasPrevPageRow);
 
   if (entryCount == 0) {
     screen.centeredText(tr(STR_NO_ENTRIES), screen.theme().bodyText);
@@ -639,15 +665,13 @@ void OpdsBookBrowserActivity::buildDescriptionScreen(UiApp::ScreenType& screen) 
                          descriptionLines[descriptionTop + row].c_str(), theme.bodyText);
   }
   const int16_t width = actions.width / 3;
-  const char* labels[] = {tr(STR_PREV_PAGE), descriptionActionLabel(), tr(STR_NEXT_PAGE)};
+  const char* labels[] = {tr(STR_PREV_BOOK), descriptionActionLabel(), tr(STR_NEXT_BOOK)};
   for (int i = 0; i < 3; ++i) {
     fui::ButtonProps button;
     button.label = labels[i];
     button.action = ACTION_DESCRIPTION;
     button.value = i - 1;
-    button.enabled = i == 1 ? (!book.unsupportedAcquisition && !book.href.empty())
-                            : (i == 0 ? descriptionTop > 0
-                                      : descriptionTop + descriptionRows < static_cast<int>(descriptionLines.size()));
+    button.enabled = i == 1 ? (!book.unsupportedAcquisition && !book.href.empty()) : adjacentBookIndex(i - 1) >= 0;
     screen.button(button, fui::Rect{static_cast<int16_t>(actions.x + i * width), actions.y, width, actions.height});
   }
 }
@@ -731,24 +755,23 @@ void OpdsBookBrowserActivity::render(RenderLock&&) {
   MappedInputManager::Labels labels;
   switch (state) {
     case BrowserState::BROWSING: {
-      const bool alreadyDownloaded = entryCount > 0 && downloaded.test(selectorIndex);
-      const bool waiting = entryCount > 0 && storytellerLibrary && queued.test(selectorIndex) &&
-                           entries[selectorIndex].type == OpdsEntryType::BOOK;
-      const char* confirmLabel =
-          waiting ? tr(STR_CANCEL)
-          : (entryCount > 0 && !alreadyDownloaded && entries[selectorIndex].type == OpdsEntryType::BOOK &&
-             !entries[selectorIndex].description[0] && entries[selectorIndex].selfHref.empty() &&
-             !entries[selectorIndex].indirect && !entries[selectorIndex].unsupportedAcquisition)
-              ? tr(STR_DOWNLOAD)
-              : tr(STR_OPEN);
-      const char* searchLabel = (!searchTemplate.empty() && selectorIndex == 0) ? tr(STR_SEARCH) : tr(STR_DIR_UP);
+      const bool isBook = entryCount > 0 && entries[selectorIndex].type == OpdsEntryType::BOOK;
+      // A Storyteller book opens its description page (Download, Read or
+      // Cancel there); elsewhere a plain book row downloads straight away.
+      const bool downloadsDirectly = isBook && !storytellerLibrary && !downloaded.test(selectorIndex) &&
+                                     !entries[selectorIndex].description[0] &&
+                                     entries[selectorIndex].selfHref.empty() && !entries[selectorIndex].indirect &&
+                                     !entries[selectorIndex].unsupportedAcquisition;
+      const char* confirmLabel = downloadsDirectly ? tr(STR_DOWNLOAD) : tr(STR_OPEN);
+      const char* searchLabel = (searchOnFirstPage() && selectorIndex == 0) ? tr(STR_SEARCH) : tr(STR_DIR_UP);
       labels =
           mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), confirmLabel, searchLabel, tr(STR_DIR_DOWN));
       break;
     }
     case BrowserState::DESCRIPTION:
       labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), descriptionActionLabel(),
-                                     tr(STR_PREV_PAGE), tr(STR_NEXT_PAGE));
+                                     adjacentBookIndex(-1) >= 0 ? tr(STR_PREV_BOOK) : "",
+                                     adjacentBookIndex(1) >= 0 ? tr(STR_NEXT_BOOK) : "");
       break;
     case BrowserState::DOWNLOADING:
       labels = mappedInput.mapLabels(tr(STR_CANCEL), "", "", "");

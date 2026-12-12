@@ -562,6 +562,11 @@ class Handler(BaseHTTPRequestHandler):
                 next_link += (f'  <opensearch:totalResults xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">{len(books)}</opensearch:totalResults>\n'
                               f'  <opensearch:itemsPerPage xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">{ARGS.page_size}</opensearch:itemsPerPage>\n')
                 books = books[start:start + ARGS.page_size]
+            if ARGS.search_link:
+                # Real Storyteller feeds carry a search link, which puts a search
+                # icon in the reader's header.
+                next_link += ('  <link rel="search" href="/opds/v1/search?query={searchTerms}" '
+                              'type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>\n')
             for book in books:
                 entries.append(f"""  <entry>
     <title>{escape(book["title"])}</title>
@@ -611,6 +616,8 @@ def main():
                         help="--collection books carry HTML in their summaries (tags and entities)")
     parser.add_argument("--collection", type=int, default=0,
                         help="serve a 'Big collection' of this many books (Storyteller's feed shape)")
+    parser.add_argument("--search-link", action="store_true",
+                        help="the All books feed carries an OPDS search link, like a real Storyteller server")
     parser.add_argument("--covers", action="store_true",
                         help="serve a 147x225 JPEG cover per book (Storyteller's format=jpeg thumbnails)")
     parser.add_argument("--audio-only", type=int, default=0,

@@ -626,6 +626,23 @@ void OpdsBookBrowserActivity::startDownloadAll() {
   if (noEbook > 0) showSkippedNoEbook(noEbook);
 }
 
+namespace {
+// A downloaded book's file and everything the reader keeps about it (cache,
+// pending sync, recent list). Used by Delete downloaded and by deleting one book.
+bool deleteDownloadedFile(const std::string& path) {
+  BookActions::clearFileMetadata(path);
+  if (!Storage.remove(path.c_str())) {
+    LOG_ERR("OPDS", "Delete downloaded: could not delete %s", path.c_str());
+    return false;
+  }
+  SyncPending::removePath(path);
+  BookSyncFile::onDeleted(path);
+  RECENT_BOOKS.removeByPath(path);
+  LOG_INF("OPDS", "Deleted %s", path.c_str());
+  return true;
+}
+}  // namespace
+
 bool OpdsBookBrowserActivity::walkDownloadedBooks(const bool remove, size_t& count) {
   // The page shown, as Download all (its books are already loaded). Only
   // books listed here are looked at, and only files the reader saved for
@@ -642,18 +659,7 @@ bool OpdsBookBrowserActivity::walkDownloadedBooks(const bool remove, size_t& cou
   // already had them (sync matched them by title), so they live in a folder
   // of the reader's own. Only their file names are known.
   std::vector<std::string> elsewhere;
-  auto deleteBook = [](const std::string& path) {
-    BookActions::clearFileMetadata(path);
-    if (!Storage.remove(path.c_str())) {
-      LOG_ERR("OPDS", "Delete downloaded: could not delete %s", path.c_str());
-      return false;
-    }
-    SyncPending::removePath(path);
-    BookSyncFile::onDeleted(path);
-    RECENT_BOOKS.removeByPath(path);
-    LOG_INF("OPDS", "Deleted %s", path.c_str());
-    return true;
-  };
+  auto deleteBook = [](const std::string& path) { return deleteDownloadedFile(path); };
   {
     // Only the page shown, as Download all: its books are already loaded.
     const size_t entriesOnPage = entryCount;
@@ -1224,8 +1230,83 @@ void OpdsBookBrowserActivity::activateFromDescription() {
 
 const char* OpdsBookBrowserActivity::descriptionActionLabel() const {
   if (entryCount > 0 && selectorIndex >= 0 && selectorIndex < static_cast<int>(entryCount)) {
-    if (downloaded.test(selectorIndex)) return tr(STR_OPEN);
+    if (downloaded.test(selectorIndex)) return tr(STR_READ);
     if (storytellerLibrary && queued.test(selectorIndex)) return tr(STR_CANCEL);
   }
   return tr(STR_DOWNLOAD);
+}
+
+void OpdsBookBrowserActivity::confirmDeleteBook() {
+  if (!entries || selectorIndex < 0 || selectorIndex >= static_cast<int>(entryCount)) return;
+  if (OpdsDownloadQueue::instance().running()) {
+    // The worker writes to the card; deleting waits until it stops, as Delete downloaded does.
+    auto notice =
+        makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_DELETE_DOWNLOADED_STOP_FIRST), "");
+    if (!notice) return;
+    notice->setSingleOption();
+    startActivityForResult(std::move(notice), [this](const ActivityResult&) { requestUpdate(); });
+    return;
+  }
+  const int index = selectorIndex;
+  auto dialog =
+      makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_DELETE_BOOK_CONFIRM), entries[index].title);
+  if (!dialog) {
+    LOG_ERR("OPDS", "Cannot allocate the delete-book dialog");
+    return;
+  }
+  dialog->setOptionLabels(StrId::STR_CANCEL, StrId::STR_DELETE);
+  startActivityForResult(std::move(dialog), [this, index](const ActivityResult& result) {
+    if (result.isCancelled || !entries || index >= static_cast<int>(entryCount)) {
+      requestUpdate();
+      return;
+    }
+    const auto& book = entries[index];
+    std::string forget;  // the download record names files by their base name
+    std::string path;
+    if (findDownloadedPath(book, path)) {
+      if (!deleteDownloadedFile(path)) {
+        requestUpdate();
+        return;
+      }
+      forget = baseName(path);
+    } else if (!mappedFileName(book, forget)) {
+      LOG_ERR("OPDS", "Delete book: no file or record for %s", book.title.c_str());
+    }
+    if (!forget.empty()) {
+      std::vector<std::string> names;
+      if (reserveOneMore(names)) {
+        names.push_back(std::move(forget));
+        StorytellerSync::forgetDownloads(names);
+      }
+    }
+    RenderLock lock;
+    // The record changed: rebuild the index of downloaded books from scratch.
+    std::vector<uint32_t>().swap(mappedBooks);
+    std::vector<NameOwner>().swap(mappedNames);
+    mapOffset = 0;
+    mapIndexOk = true;
+    library::invalidateLibraryIndex();
+    refreshDownloadAllRow();
+    requestUpdate();
+  });
+}
+
+int OpdsBookBrowserActivity::adjacentBookIndex(const int direction) const {
+  if (!entries || direction == 0 || selectorIndex < 0 || selectorIndex >= static_cast<int>(entryCount)) return -1;
+  for (int i = selectorIndex + direction; i >= 0 && i < static_cast<int>(entryCount); i += direction) {
+    if (entries[i].type == OpdsEntryType::BOOK) return i;
+  }
+  return -1;
+}
+
+void OpdsBookBrowserActivity::showAdjacentBook(const int direction) {
+  const int next = adjacentBookIndex(direction);
+  if (next < 0) return;
+  {
+    RenderLock lock;
+    selectorIndex = next;
+    // Back returns to the list with this book selected and on screen.
+    topIndex = followListSelection(selectorIndex, topIndex, visibleRows, static_cast<int>(entryCount));
+  }
+  openPublication(entries[next]);
 }
