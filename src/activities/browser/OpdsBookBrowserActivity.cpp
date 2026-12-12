@@ -1882,6 +1882,44 @@ void OpdsBookBrowserActivity::setDownloadFailedMessage(const HttpDownloader::Fai
   errorMessage = tr(STR_DOWNLOAD_FAILED);
 }
 
+namespace {
+// Megabytes to the nearest tenth ("10.4"), without floating-point printf.
+void formatMegabytes(char* out, const size_t size, const size_t bytes) {
+  const uint64_t tenths = (static_cast<uint64_t>(bytes) * 10 + 512 * 1024) / (1024 * 1024);
+  snprintf(out, size, "%u.%u", static_cast<unsigned>(tenths / 10), static_cast<unsigned>(tenths % 10));
+}
+}  // namespace
+
+void OpdsBookBrowserActivity::setCardFailedMessage(const char* step, const HttpDownloader::FailureInfo& failure) {
+  // Which SD step failed (HttpDownloader::lastFileErrorStep), in the reader's
+  // words; a write says how far the book got, as a card that stops at the same
+  // point every time is a different problem from one that fails at random.
+  const auto is = [step](const char* name) { return step && strcmp(step, name) == 0; };
+  if (is("write") || is("sync")) {
+    char got[16];
+    formatMegabytes(got, sizeof(got), failure.received);
+    char text[160];
+    if (failure.total > 0) {
+      char of[16];
+      formatMegabytes(of, sizeof(of), failure.total);
+      snprintf(text, sizeof(text), tr(STR_DOWNLOAD_FAILED_CARD_WRITE_FORMAT), got, of);
+    } else {
+      snprintf(text, sizeof(text), tr(STR_DOWNLOAD_FAILED_CARD_WRITE_AT_FORMAT), got);
+    }
+    errorMessage = text;
+  } else if (is("open") || is("stage") || is("partial") || is("recover")) {
+    errorMessage = tr(STR_DOWNLOAD_FAILED_CARD_CREATE);
+  } else if (is("close")) {
+    errorMessage = tr(STR_DOWNLOAD_FAILED_CARD_FINISH);
+  } else if (is("publish")) {
+    errorMessage = tr(STR_DOWNLOAD_FAILED_CARD_MOVE);
+  } else {
+    errorMessage = tr(STR_DOWNLOAD_FAILED);
+  }
+  LOG_ERR("OPDS", "Download not saved: SD step %s at %zu of %zu bytes", step && *step ? step : "?", failure.received,
+          failure.total);
+}
+
 void OpdsBookBrowserActivity::finishDownload(DownloadRequest request, const HttpDownloader::DownloadError result,
                                              const std::string& resolvedPath,
                                              const HttpDownloader::FailureInfo& failure) {
@@ -1917,10 +1955,12 @@ void OpdsBookBrowserActivity::finishDownload(DownloadRequest request, const Http
     state = BrowserState::ERROR;
     if (result == HttpDownloader::INSUFFICIENT_SPACE) {
       errorMessage = tr(STR_SD_CARD_FULL);
-    } else if (result == HttpDownloader::UNAUTHORIZED && linkedAccount()) {
-      errorMessage = tr(STR_STORYTELLER_LINK_EXPIRED);
+    } else if (result == HttpDownloader::UNAUTHORIZED) {
+      errorMessage = linkedAccount() ? tr(STR_STORYTELLER_LINK_EXPIRED) : tr(STR_FEED_UNAUTHORIZED);
     } else if (result == HttpDownloader::HTTP_ERROR) {
       setDownloadFailedMessage(failure);
+    } else if (result == HttpDownloader::FILE_ERROR) {
+      setCardFailedMessage(HttpDownloader::lastFileErrorStep(), failure);
     } else {
       errorMessage = tr(STR_DOWNLOAD_FAILED);
     }

@@ -1062,6 +1062,15 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
       LOG_ERR("HTTP", "Simulated SD write failure");
       return false;
     }
+    // Test hook: every write at or past this byte fails, as a card that stops
+    // taking a large book at the same point each time (an X3, 2026-12-12).
+    static const char* simWriteLimit = std::getenv("CROSSINK_SIM_FAIL_DOWNLOAD_WRITES_FROM");
+    if (simWriteLimit && sink.downloaded + len > std::strtoull(simWriteLimit, nullptr, 10)) {
+      fileErrorStep = "write";
+      checkpointFailed = true;  // as a real failed write below, so it is retried
+      LOG_ERR("HTTP", "Simulated SD write failure at byte %zu", sink.downloaded);
+      return false;
+    }
 #endif
     if (data && file.write(data, len) == len) {
       unsyncedBytes += len;
@@ -1147,6 +1156,10 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
     }
   } while (true);
   if (insufficientSpace) result = INSUFFICIENT_SPACE;
+  if (options.failure) {
+    options.failure->received = sink.downloaded;
+    options.failure->total = sink.total;
+  }
 
   // Why an HTTP_ERROR failed, for the message the reader shows.
   const auto noteFailure = [&](const FailureCause known) {

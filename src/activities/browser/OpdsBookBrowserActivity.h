@@ -383,6 +383,8 @@ class OpdsBookBrowserActivity final : public Activity {
                       const HttpDownloader::FailureInfo& failure = {});
   // The error screen's words for a failed download: why, where it is known.
   void setDownloadFailedMessage(const HttpDownloader::FailureInfo& failure);
+  // The error screen's words for a download the SD card did not save.
+  void setCardFailedMessage(const char* step, const HttpDownloader::FailureInfo& failure);
   void restoreCatalogAfterDownload();
   void launchSearch();
   // Fork: search is offered on a list's first page only; later pages start

@@ -1,0 +1,27 @@
+# A 16 MB book downloads whole on the X3/X4 heap model, with memory flat the
+# whole way (2026-12-12: The Alchemists, 16 MB, stopped above 10 MB on an X3).
+@tags gate
+@timeout 300
+@storyteller --big-book 16
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Download all.*Big Book 30
+key DOWN
+key ENTER
+screen Big Book.*Download 20
+key ENTER
+screen Open the book now\?.*Big Book 150
+log \[HTTP\].*files
+expect-no Transfer failed
+heap-min-free 100000
