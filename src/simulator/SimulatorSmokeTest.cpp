@@ -108,6 +108,7 @@
 #include "activities/reader/XtcReaderMenuActivity.h"
 #include "activities/settings/AboutActivity.h"
 #include "activities/settings/AssetDownloadActivity.h"
+#include "activities/settings/BatteryCurrentActivity.h"
 #include "activities/settings/DictionarySelectActivity.h"
 #include "activities/settings/FontDownloadActivity.h"
 #include "activities/settings/FontSelectionActivity.h"
@@ -748,6 +749,14 @@ struct ReaderDrawerLayoutSmokeTest {
             {
               AboutActivity screen(renderer, mappedInputManager);
               verifyScreen(screen, "about");
+            }
+            {
+              BatteryCurrentActivity screen(renderer, mappedInputManager);
+              verifyScreen(screen, "battery-current");
+              if (!screen.simulatorReadOk() || screen.simulatorRowCount() != 6) {
+                LOG_ERR("SMOKE", "Battery Current screen did not read the simulated gauge");
+                valid = false;
+              }
             }
             {
               KeyboardLayoutsActivity screen(renderer, mappedInputManager);
