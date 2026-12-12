@@ -331,6 +331,13 @@ class OpdsBookBrowserActivity final : public Activity {
   // Delete all (hold Select on Download all, or the Delete downloaded row):
   // the books of this list, across its pages, that are on the card.
   void confirmDeleteDownloaded();
+  // Fork: holding Select on a downloaded Storyteller book deletes that book.
+  void confirmDeleteBook();
+  // Fork: the description page's Previous/Next show the neighbouring book of
+  // the page; only that book's description is laid out (entries hold each
+  // book's short preview already, so nothing else is loaded).
+  int adjacentBookIndex(int direction) const;
+  void showAdjacentBook(int direction);
   // Walks this list's pages; counts (and with `remove`, deletes) its books
   // that are on the card. False when a page could not be loaded.
   bool walkDownloadedBooks(bool remove, size_t& count);
@@ -370,6 +377,9 @@ class OpdsBookBrowserActivity final : public Activity {
   void finishDownload(DownloadRequest request, HttpDownloader::DownloadError result, const std::string& resolvedPath);
   void restoreCatalogAfterDownload();
   void launchSearch();
+  // Fork: search is offered on a list's first page only; later pages start
+  // with the previous-page row.
+  bool searchOnFirstPage() const { return !searchTemplate.empty() && !hasPrevPageRow; }
   void performSearch(const std::string& query);
   bool preventAutoSleep() override;
 };

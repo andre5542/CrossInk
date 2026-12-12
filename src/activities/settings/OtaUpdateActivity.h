@@ -31,6 +31,10 @@ class OtaUpdateActivity : public Activity {
 
   void onWifiSelectionComplete(bool success);
   void runUpdateInstall();
+  // Fork: the failure screen offers Retry. A failed install retries the
+  // download of the release already found; a failed check checks again.
+  bool canRetry() const { return failureMessage != StrId::STR_FIRMWARE_WRONG_DEVICE; }
+  void retryAfterFailure();
 
  public:
   explicit OtaUpdateActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)

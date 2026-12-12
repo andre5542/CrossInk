@@ -190,7 +190,14 @@ void OtaUpdateActivity::render(RenderLock&&) {
   } else if (state == FAILED) {
     UITheme::drawCenteredText(renderer, safe, UI_10_FONT_ID, top, I18n::getInstance().get(failureMessage), true,
                               EpdFontFamily::BOLD);
-    const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), "", "", "");
+    const bool retry = canRetry();
+    if (retry && mappedInput.hasTouch()) {
+      const auto actions = getOtaActionLayout(renderer);
+      const char* touchLabels[] = {tr(STR_RETRY), tr(STR_BACK)};
+      TouchActionButtons::draw(renderer, actions, touchLabels, 0, -1, UI_10_FONT_ID);
+    }
+    const auto labels =
+        mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), retry ? tr(STR_RETRY) : "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   } else if (state == FINISHED) {
     UITheme::drawCenteredText(renderer, safe, UI_10_FONT_ID, top, tr(STR_UPDATE_COMPLETE), true, EpdFontFamily::BOLD);
@@ -201,6 +208,26 @@ void OtaUpdateActivity::render(RenderLock&&) {
   }
 
   renderer.displayBuffer(screenTransitionRefresh.modeFor(static_cast<uint8_t>(state)));
+}
+
+void OtaUpdateActivity::retryAfterFailure() {
+  LOG_INF("OTA", "Retrying after failure (%s)", updater.isUpdateNewer() ? "install" : "check");
+  if (!hasActiveWifiConnection()) {
+    // Wi-Fi dropped: rejoin, then check again from the start.
+    {
+      RenderLock lock(*this);
+      state = WIFI_SELECTION;
+    }
+    WiFi.mode(WIFI_STA);
+    startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
+                           [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });
+    return;
+  }
+  if (updater.isUpdateNewer()) {
+    runUpdateInstall();
+  } else {
+    onWifiSelectionComplete(true);
+  }
 }
 
 void OtaUpdateActivity::runUpdateInstall() {
@@ -291,10 +318,28 @@ void OtaUpdateActivity::loop() {
   }
 
   if (state == FAILED) {
+    if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+      finish();
+      return;
+    }
+    const bool retry = canRetry();
     int x = 0;
     int y = 0;
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(x, y)) {
-      finish();
+    if (mappedInput.wasScreenTapped(x, y)) {
+      if (!retry) {
+        finish();
+        return;
+      }
+      const int action = TouchActionButtons::indexAt(getOtaActionLayout(renderer), x, y);
+      if (action == 0) {
+        retryAfterFailure();
+      } else if (action == 1) {
+        finish();
+      }
+      return;
+    }
+    if (retry && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      retryAfterFailure();
     }
     return;
   }
