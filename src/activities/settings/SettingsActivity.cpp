@@ -18,6 +18,7 @@
 #include "AppCapabilities.h"
 #include "AppVersion.h"
 #include "BackupStatsActivity.h"
+#include "BatteryCurrentActivity.h"
 #include "ButtonRemapActivity.h"
 #include "ClearCacheActivity.h"
 #include "ClockOffsetActivity.h"
@@ -1571,6 +1572,15 @@ void SettingsActivity::toggleCurrentSetting() {
           return;
         }
         startActivityForResult(std::move(about), [this](const ActivityResult&) { requestUpdate(); });
+        break;
+      }
+      case SettingAction::BatteryCurrent: {
+        auto battery = makeUniqueNoThrow<BatteryCurrentActivity>(renderer, mappedInput);
+        if (!battery) {
+          LOG_ERR("SET", "OOM: Battery Current activity");
+          return;
+        }
+        startActivityForResult(std::move(battery), [this](const ActivityResult&) { requestUpdate(); });
         break;
       }
       case SettingAction::RemapFrontButtons:
