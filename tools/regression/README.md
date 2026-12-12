@@ -49,7 +49,8 @@ A crash also writes `crash-backtrace.txt` (the backtrace resolved with
 | `storyteller-10000-books` | 10,000 books in All books: first page and the next page, memory stays flat |
 | `storyteller-go-to-page` | Go to page 14 of a 706-book list (the second half of a server page), then the next page and back |
 | `storyteller-download-page` | A 40-book collection with covers: Download all takes the 25 books of the page shown, the next page loads mid-download, all 25 finish, the page then offers Delete downloaded |
-| `storyteller-open-list` | Up at the top of page 2 turns back a page (Search only on page 1), Select opens a book's description, Prev/Next Book, download, hold Select to delete the book |
+| `storyteller-open-list` | Up at the top of page 2 turns back a page, Up at the top of page 1 moves to the last row (no search), the menu's Search row opens search, Select opens a book's description, Prev/Next Book, download, hold Select to delete the book |
+| `opds-search-row` | A plain OPDS catalog (the mock server, `@opds`): a Search row at the top of page 1 opens search, Up at the top moves to the last row, page 2 has no Search row |
 | `storyteller-description-memory` | With covers on, Next Book through a whole 25-book page and Prev Book back, heap checked before and after; a downloaded book's description offers Read |
 | `storyteller-download-errors` | A download the server answers with 404: the error screen says the server no longer has the book's file, not just `Download failed` |
 | `storyteller-failed-rows` | One book refused during a slow Download all: its row shows `Failed` mid-run and after the run (not `Queued`), and Resume retries it |

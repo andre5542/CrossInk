@@ -73,6 +73,8 @@ bool simulatorDemoCatalog() {
 namespace {
 // The "Go to page" row of a long paged list.
 constexpr char GOTO_PAGE_HREF[] = "crossink:go-to-page";
+// The Search row on page 1 of a catalog that offers search.
+constexpr char SEARCH_ROW_HREF[] = "crossink:search";
 constexpr size_t OPDS_DOWNLOAD_BUFFER_SIZE = 2048;
 constexpr fui::ActionId ACTION_ROW = 1;
 constexpr fui::ActionId ACTION_SEARCH = 2;
@@ -389,16 +391,9 @@ void OpdsBookBrowserActivity::loop() {
       activateSelected();
     } else if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
       navigateBack();
-    } else if (mappedInput.wasReleased(MappedInputManager::Button::Left)) {
-      // Fork: row 0 of a later page is the previous-page row, so moving past
-      // the top there turns the page (below); search is offered on page 1 only.
-      if (searchOnFirstPage() && selectorIndex == 0) {
-        // Return so the navigator below does not also wrap the selection to
-        // the last row behind the search screen.
-        launchSearch();
-        return;
-      }
     }
+    // Up never opens search: paging up past the top of a list only moves the
+    // selection (below). Search is a row the reader selects and confirms.
 
     // Touch goes through the FreeInkApp: render() registered every tap target
     // (rows, header search button); route the snapshot and let the registered
@@ -765,9 +760,8 @@ void OpdsBookBrowserActivity::render(RenderLock&&) {
                                      entries[selectorIndex].selfHref.empty() && !entries[selectorIndex].indirect &&
                                      !entries[selectorIndex].unsupportedAcquisition;
       const char* confirmLabel = downloadsDirectly ? tr(STR_DOWNLOAD) : tr(STR_OPEN);
-      const char* searchLabel = (searchOnFirstPage() && selectorIndex == 0) ? tr(STR_SEARCH) : tr(STR_DIR_UP);
-      labels =
-          mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), confirmLabel, searchLabel, tr(STR_DIR_DOWN));
+      labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), confirmLabel, tr(STR_DIR_UP),
+                                     tr(STR_DIR_DOWN));
       break;
     }
     case BrowserState::DESCRIPTION:
@@ -1162,6 +1156,7 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
     clearEntries();
   }
   addGoToPageRow();
+  addSearchRow();
   if (storytellerLibrary) {
     markDownloadedEntries();
     addDownloadAllRow();
@@ -1254,7 +1249,7 @@ void OpdsBookBrowserActivity::navigateToEntry(const OpdsEntry& entry, const bool
     confirmDeleteDownloaded();
     return;
   }
-  if (storytellerLibrary && entry.href == STORYTELLER_SEARCH_HREF) {
+  if (entry.href == SEARCH_ROW_HREF || (storytellerLibrary && entry.href == STORYTELLER_SEARCH_HREF)) {
     launchSearch();
     return;
   }
@@ -1331,7 +1326,7 @@ int OpdsBookBrowserActivity::firstContentRow() const {
   int row = hasPrevPageRow ? 1 : 0;
   while (row < static_cast<int>(entryCount) &&
          (entries[row].href == DOWNLOAD_ALL_HREF || entries[row].href == DELETE_DOWNLOADED_HREF ||
-          entries[row].href == GOTO_PAGE_HREF)) {
+          entries[row].href == GOTO_PAGE_HREF || entries[row].href == SEARCH_ROW_HREF)) {
     ++row;
   }
   return std::min(row, std::max(0, static_cast<int>(entryCount) - 1));
@@ -1415,6 +1410,16 @@ void OpdsBookBrowserActivity::addGoToPageRow() {
   const size_t at = hasPrevPageRow ? 1 : 0;  // a previous-page row stays first
   for (size_t i = entryCount; i > at; --i) entries[i] = std::move(entries[i - 1]);
   entries[at] = OpdsEntry{OpdsEntryType::NAVIGATION, label, "", GOTO_PAGE_HREF, ""};
+  entryCount++;
+}
+
+void OpdsBookBrowserActivity::addSearchRow() {
+  // Storyteller keeps its Search row in the menu; a plain catalog gets one at
+  // the top of the first page of each list that offers search. The slot is
+  // the one a Storyteller list uses for Download all, so capacity is unchanged.
+  if (storytellerLibrary || !searchOnFirstPage() || entryCount == 0 || entryCount >= entryCapacity()) return;
+  for (size_t i = entryCount; i > 0; --i) entries[i] = std::move(entries[i - 1]);
+  entries[0] = OpdsEntry{OpdsEntryType::NAVIGATION, tr(STR_SEARCH), "", SEARCH_ROW_HREF, ""};
   entryCount++;
 }
 

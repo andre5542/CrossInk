@@ -1,0 +1,33 @@
+# Plain OPDS catalog (2026-12-12): search is a Search row at the top of a
+# list's first page that the reader selects and confirms. Up at the top of
+# page 1 moves to the last row and never opens search; page 2 has no Search row.
+@tags gate
+@storyteller --virtual 40 --page-size 20 --search-link
+@opds
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*OPDS Browser
+key DOWN
+key ENTER
+screen Mock OPDS.*All books 20
+key ENTER
+screen Mock OPDS  1-20 of 46 \| > \| Search \| Block Font Sizes 20
+shot p1
+key ENTER
+screen Search .*Hold UP to edit entry 10
+shot search
+key BACK
+screen Mock OPDS  1-20 of 46 \| > \| Search \| Block Font Sizes 20
+key LEFT
+sleep 2
+screen-not Hold UP to edit entry
+screen Mock OPDS  1-20 .*Next Page 20
+shot p1-up
+key DOWN
+screen Mock OPDS  21-40 of 46 \| > \| « Previous Page \| Virtual 00014 20
+screen-not \| Search \|
+shot p2
