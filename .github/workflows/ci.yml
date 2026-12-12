@@ -80,7 +80,10 @@ jobs:
   # Every native test. The download/OPDS tests once failed locally for days
   # without anyone noticing because nothing ran them; now the whole suite runs.
   native-tests:
-    runs-on: ubuntu-latest
+    # Pinned to Ubuntu 24.04 (GCC 13): the GCC 15 on ubuntu-latest reports a
+    # false array-bounds error on std::vector::resize in LanguageCacheTest,
+    # which builds with -Werror. GCC 13 and 14 build every test cleanly.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
