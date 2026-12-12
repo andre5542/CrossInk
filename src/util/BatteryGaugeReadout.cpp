@@ -50,6 +50,8 @@ TwoWire& gaugeWire() {
 }
 
 bool readReg16(const uint8_t addr, const uint8_t reg, uint16_t& out) {
+  // RAII guard: holds the shared I2C bus for the whole transfer.
+  // cppcheck-suppress unusedVariable
   const freeink::I2cBusLock busLock;
   TwoWire& wire = gaugeWire();
   wire.beginTransmission(addr);
