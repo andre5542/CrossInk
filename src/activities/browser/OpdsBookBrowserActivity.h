@@ -374,7 +374,10 @@ class OpdsBookBrowserActivity final : public Activity {
   void requestDownload(const OpdsEntry& book);
   void confirmDownload(DownloadRequest request, const std::string& destination);
   void downloadBook(DownloadRequest request, const std::string& approvedPath = "");
-  void finishDownload(DownloadRequest request, HttpDownloader::DownloadError result, const std::string& resolvedPath);
+  void finishDownload(DownloadRequest request, HttpDownloader::DownloadError result, const std::string& resolvedPath,
+                      const HttpDownloader::FailureInfo& failure = {});
+  // The error screen's words for a failed download: why, where it is known.
+  void setDownloadFailedMessage(const HttpDownloader::FailureInfo& failure);
   void restoreCatalogAfterDownload();
   void launchSearch();
   // Fork: search is offered on a list's first page only; later pages start

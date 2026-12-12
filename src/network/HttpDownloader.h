@@ -41,6 +41,22 @@ class HttpDownloader {
     FILE_EXISTS,  // Resolved destination needs explicit replacement approval.
   };
 
+  // Why an HTTP_ERROR download failed, so the reader can say more than
+  // "Download failed". Filled only by downloadToFile, only for HTTP_ERROR.
+  enum class FailureCause : uint8_t {
+    NONE,
+    UNREACHABLE,      // No response at all (DNS, connect, TLS or a dead server).
+    NOT_FOUND,        // 404 or 410: the server does not have the file.
+    SERVER_ERROR,     // 5xx.
+    HTTP_STATUS,      // Any other unexpected status.
+    CONNECTION_LOST,  // The transfer started, then stopped and did not recover.
+    DAMAGED,          // The whole file arrived but is empty or not what it should be.
+  };
+  struct FailureInfo {
+    FailureCause cause = FailureCause::NONE;
+    int status = 0;  // Last HTTP status seen, 0 when none.
+  };
+
   enum class Transport {
     ESP_HTTP,
     WOLFSSL,
@@ -149,6 +165,8 @@ class HttpDownloader {
     // an ABORTED download, so a later call with resumePartial continues it
     // (the background queue pauses a book this way for a page load).
     const bool* keepPartialOnAbort = nullptr;
+    // Borrowed for this synchronous call: receives why an HTTP_ERROR failed.
+    FailureInfo* failure = nullptr;
   };
 
   // The SD step behind the last FILE_ERROR (for example "write" or "publish"),

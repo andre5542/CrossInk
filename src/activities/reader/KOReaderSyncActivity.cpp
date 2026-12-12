@@ -1316,7 +1316,14 @@ void KOReaderSyncActivity::loop() {
       if (!quietResultShown) {
         {
           RenderLock lock(*this);
-          GUI.drawPopup(renderer, tr(STR_PROGRESS_SYNCED));
+          // The panel keeps showing the note, but the framebuffer gets the
+          // page back under it, so the next screen (the "Sleeping" note when
+          // the sync ran on power off) replaces it instead of being drawn on
+          // top of it. The saved strip is the note's own rectangle (about
+          // 2 KB), freed before drawPopup returns; without it, draw as before.
+          if (GUI.drawPopup(renderer, tr(STR_PROGRESS_SYNCED), true).width <= 0) {
+            GUI.drawPopup(renderer, tr(STR_PROGRESS_SYNCED));
+          }
         }
         quietResultShown = true;
         markAutoReturn();

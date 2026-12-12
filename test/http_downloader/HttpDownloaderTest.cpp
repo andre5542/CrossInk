@@ -57,12 +57,14 @@ class HttpDownloaderTest : public testing::TestWithParam<HttpDownloader::Transpo
     reply.disposition = "attachment; filename=\"" + name + "\"";
     return reply;
   }
+  HttpDownloader::FailureInfo failure;
   HttpDownloader::DownloadError download(HttpDownloader::CancelCallback cancel = nullptr, bool strictCleanup = false) {
     HttpDownloader::DownloadOptions options;
     options.transport = GetParam();
     options.stageAsPart = true;
     options.shouldCancel = cancel;
     options.requireBackupCleanup = strictCleanup;
+    options.failure = &failure;
     return HttpDownloader::downloadToFile("https://example.com/book", "/book", nullptr, nullptr, "user", "pass",
                                           options);
   }
@@ -135,6 +137,27 @@ TEST_P(HttpDownloaderTest, StopsAfterThreeStalls) {
   replies = {{200, "", 6, "", false}, {200, "", 6, "", false}, {200, "", 6, "", false}, {200, "abcdef", 6}};
   EXPECT_EQ(download(), HttpDownloader::HTTP_ERROR);
   EXPECT_EQ(nextReply, 3u);
+}
+TEST_P(HttpDownloaderTest, FailureSaysWhy) {
+  const auto causeOf = [&](std::vector<Reply> list) {
+    replies = std::move(list);
+    nextReply = 0;
+    EXPECT_EQ(download(), HttpDownloader::HTTP_ERROR);
+    return failure;
+  };
+  EXPECT_EQ(causeOf({{404, "", 0}}).cause, HttpDownloader::FailureCause::NOT_FOUND);
+  EXPECT_EQ(causeOf({{410, "", 0}}).cause, HttpDownloader::FailureCause::NOT_FOUND);
+  const auto server = causeOf({{503, "", 0}});
+  EXPECT_EQ(server.cause, HttpDownloader::FailureCause::SERVER_ERROR);
+  EXPECT_EQ(server.status, 503);
+  const auto refused = causeOf({{400, "", 0}});
+  EXPECT_EQ(refused.cause, HttpDownloader::FailureCause::HTTP_STATUS);
+  EXPECT_EQ(refused.status, 400);
+  EXPECT_EQ(causeOf({{-1, "", 0}}).cause, HttpDownloader::FailureCause::UNREACHABLE);
+  EXPECT_EQ(causeOf({{200, "", 0}}).cause, HttpDownloader::FailureCause::DAMAGED);
+  // Started, then the server stopped answering on every reconnect.
+  EXPECT_EQ(causeOf({{200, "abc", 6, "", false}, {-1, "", 0}, {-1, "", 0}, {-1, "", 0}}).cause,
+            HttpDownloader::FailureCause::CONNECTION_LOST);
 }
 TEST_P(HttpDownloaderTest, CancellationAndSdFailureNeverRetry) {
   replies = {{200, "abc", 6, "", false}, {206, "def", 3, "bytes 3-5/6", true}};
