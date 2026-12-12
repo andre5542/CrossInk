@@ -15,6 +15,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
+#include <numeric>
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
@@ -76,18 +78,19 @@ RTC_NOINIT_ATTR
 WifiApHint sApHint;
 
 uint32_t ssidHash(const std::string& ssid) {
-  uint32_t hash = 2166136261u;  // FNV-1a
-  for (const char c : ssid) {
-    hash = (hash ^ static_cast<uint8_t>(c)) * 16777619u;
-  }
-  return hash;
+  // FNV-1a
+  return std::accumulate(ssid.begin(), ssid.end(), 2166136261u, [](const uint32_t hash, const char c) {
+    return (hash ^ static_cast<uint8_t>(c)) * 16777619u;
+  });
 }
 
 uint8_t apHintCheck(const WifiApHint& hint) {
-  uint8_t check = 0xA5 ^ hint.channel;
-  for (int shift = 0; shift < 32; shift += 8) check ^= static_cast<uint8_t>(hint.ssidHash >> shift);
-  for (const uint8_t b : hint.bssid) check = static_cast<uint8_t>((check << 1) | (check >> 7)) ^ b;
-  return check;
+  const uint32_t h = hint.ssidHash;
+  const uint8_t seed = 0xA5 ^ hint.channel ^ static_cast<uint8_t>(h) ^ static_cast<uint8_t>(h >> 8) ^
+                       static_cast<uint8_t>(h >> 16) ^ static_cast<uint8_t>(h >> 24);
+  return std::accumulate(std::begin(hint.bssid), std::end(hint.bssid), seed, [](const uint8_t check, const uint8_t b) {
+    return static_cast<uint8_t>(static_cast<uint8_t>((check << 1) | (check >> 7)) ^ b);
+  });
 }
 
 void clearApHint() { sApHint.magic = 0; }
