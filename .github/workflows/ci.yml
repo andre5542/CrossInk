@@ -100,6 +100,13 @@ jobs:
             -DCMAKE_CXX_FLAGS="-Wno-error=format-truncation -Wno-error=restrict"
           cmake --build build-tests -j"$(nproc)"
 
+      # TlsFragmentConfigRegression reads every profile through
+      # `pio project config`. Installed after the build so CMake keeps the
+      # runner's own Python for the test scripts.
+      - uses: $/.github/actions/setup-platformio
+        with:
+          cache-scope: native-tests
+
       # Left out:
       # - CrashTaskContext, PluginDownloadLifecycle, EegoFrontlightVariant and
       #   EegoUid compile their own sources with -Werror, which GCC rejects
