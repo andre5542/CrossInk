@@ -1,7 +1,8 @@
 # Open list items 2-4 (2026-12-11): Up at the top of page 2 turns back a page
 # instead of opening search, Select on a book opens its description, Previous/
 # Next Book move between books there, and holding Select on a downloaded book
-# deletes it.
+# deletes it. Since 2026-12-12 Up at the top of page 1 does not open search
+# either (it moves to the last row); Search is the menu row you confirm.
 @tags gate
 @storyteller --virtual 40 --page-size 20 --search-link
 screen What's New 30
@@ -20,12 +21,10 @@ key ENTER
 screen Storyteller  1-20 30
 shot p1
 key LEFT
-screen Search 10
+sleep 2
+screen-not Hold UP to edit entry
+screen Storyteller  1-20 .*Next Page 20
 shot p1-left
-key BACK
-screen Storyteller  1-20 20
-shot p1-back
-key DOWN 4000
 key DOWN
 screen Storyteller  21-40 30
 shot p2
@@ -41,6 +40,17 @@ screen Storyteller  1-20 30
 shot p2-top-left
 key BACK
 screen Currently Reading.*All books 20
+key UP
+key UP
+key UP
+key ENTER
+screen Search .*Hold UP to edit entry 10
+shot menu-search
+key BACK
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
 key ENTER
 screen Storyteller  1-20 30
 key DOWN

@@ -116,6 +116,7 @@ struct OpdsBookBrowserActivity {
   void markDownloadedEntries() {}
   void addDownloadAllRow() {}
   void addGoToPageRow() {}
+  void addSearchRow() {}
   enum class PageJump { None, Skip, PageParam };
   PageJump pageJump = PageJump::None;
   size_t pageFirstItem = 0, pageItems = 0, fullPageItems = 0;
