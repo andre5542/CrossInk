@@ -917,6 +917,27 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
     }
   }
 
+  // A part kept by an earlier failed call for this same staged file, with the
+  // version it belongs to: carry on from it (the bytes after it are rewritten).
+  bool carryOn = false;
+  if (outputPrepared && resumeOffset == 0 && options.resumePoint && options.resumePoint->bytes > 0 &&
+      !options.resumePoint->validator.empty() && options.resumePoint->path == writePath) {
+    FsFile existingFile;
+    if (Storage.openFileForRead("HTTP", writePath.c_str(), existingFile)) {
+      const size_t existingSize = existingFile.fileSize();
+      if (!existingFile.close()) {
+        LOG_ERR("HTTP", "Could not close partial file before resuming");
+        fileErrorStep = "partial";
+        return FILE_ERROR;
+      }
+      if (existingSize >= options.resumePoint->bytes) {
+        resumeOffset = options.resumePoint->bytes;
+        carryOn = true;
+        LOG_INF("HTTP", "Carrying on the saved download at byte %zu", resumeOffset);
+      }
+    }
+  }
+
   if (outputPrepared && resumeOffset == 0 && Storage.exists(writePath.c_str())) {
     Storage.remove(writePath.c_str());
   }
@@ -928,6 +949,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
   sink.cancelFlag = cancelFlag;
   sink.shouldCancel = std::move(options.shouldCancel);
   sink.resumeOffset = resumeOffset;
+  if (carryOn) sink.validator = options.resumePoint->validator;  // sent as If-Range
 
   if (options.useServerFilename) {
     sink.prepareDestination = [&](std::string_view disposition) {
@@ -996,7 +1018,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
   size_t unsyncedBytes = 0;
   // After a failed SD write, the next attempt reopens the file at syncedBytes
   // (overwriting anything after it) instead of appending.
-  bool reopenAtSynced = false;
+  bool reopenAtSynced = carryOn;
   uint8_t writeRetries = 0;
 #ifndef SIMULATOR
   bool spaceChecked = false;
@@ -1026,7 +1048,9 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
       }
     }
 #endif
-    if (reopenAtSynced) {
+    // Only with something to keep: a restart from 0 (the server sent the whole,
+    // changed file) recreates the file below.
+    if (reopenAtSynced && sink.resumeOffset > 0) {
       file = Storage.open(writePath.c_str(), O_WRONLY);
       if (file && !file.seekSet(sink.resumeOffset)) file.close();
     } else if (sink.resumeOffset > 0) {
@@ -1064,8 +1088,13 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
     }
     // Test hook: every write at or past this byte fails, as a card that stops
     // taking a large book at the same point each time (an X3, 2026-12-12).
+    // ..._FROM_TIMES=N stops failing after N failed writes (a card that recovers).
     static const char* simWriteLimit = std::getenv("CROSSINK_SIM_FAIL_DOWNLOAD_WRITES_FROM");
-    if (simWriteLimit && sink.downloaded + len > std::strtoull(simWriteLimit, nullptr, 10)) {
+    static int simLimitFailures = std::getenv("CROSSINK_SIM_FAIL_DOWNLOAD_WRITES_FROM_TIMES")
+                                      ? std::atoi(std::getenv("CROSSINK_SIM_FAIL_DOWNLOAD_WRITES_FROM_TIMES"))
+                                      : -1;
+    if (simWriteLimit && simLimitFailures != 0 && sink.downloaded + len > std::strtoull(simWriteLimit, nullptr, 10)) {
+      if (simLimitFailures > 0) --simLimitFailures;
       fileErrorStep = "write";
       checkpointFailed = true;  // as a real failed write below, so it is retried
       LOG_ERR("HTTP", "Simulated SD write failure at byte %zu", sink.downloaded);
@@ -1156,6 +1185,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
     }
   } while (true);
   if (insufficientSpace) result = INSUFFICIENT_SPACE;
+  if (options.resumePoint) options.resumePoint->bytes = 0;  // set again below only if a part is kept
   if (options.failure) {
     options.failure->received = sink.downloaded;
     options.failure->total = sink.total;
@@ -1189,8 +1219,19 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
             static_cast<int>(result), sink.downloaded, sink.total, options.preservePartial, options.resumePartial);
     const bool keepPaused = result == ABORTED && options.keepPartialOnAbort && *options.keepPartialOnAbort &&
                             !checkpointFailed && outputPrepared;
+    // Lost connection or a card that stopped taking writes: what is synced is
+    // good, so keep it for the caller's retry. Only with a validator, so the
+    // retry can ask for this exact version, and never for a cancel.
+    const bool keepForRetry = options.resumePoint && outputPrepared && !options.useServerFilename && syncedBytes > 0 &&
+                              !sink.validator.empty() && !sink.invalidResponse && !sink.rangeIgnored &&
+                              (result == HTTP_ERROR || (result == FILE_ERROR && checkpointFailed));
     if (keepPaused) {
       LOG_INF("HTTP", "Paused at byte %zu; the partial file is kept", sink.downloaded);
+    } else if (keepForRetry) {
+      options.resumePoint->bytes = syncedBytes;
+      options.resumePoint->validator = sink.validator;
+      options.resumePoint->path = writePath;
+      LOG_INF("HTTP", "Kept %zu saved bytes for a retry", syncedBytes);
     } else if (outputPrepared && (result == ABORTED || !options.preservePartial || checkpointFailed)) {
       if (!Storage.remove(writePath.c_str())) LOG_ERR("HTTP", "Could not remove uncheckpointed partial file");
     }
