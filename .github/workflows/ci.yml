@@ -77,25 +77,46 @@ jobs:
           raise SystemExit(main())
           PY
 
-  # Native download/OPDS tests. They failed locally for days without anyone
-  # noticing because nothing ran them; keep them in the required checks.
+  # Every native test. The download/OPDS tests once failed locally for days
+  # without anyone noticing because nothing ran them; now the whole suite runs.
   native-tests:
-    runs-on: ubuntu-latest
+    # Pinned to Ubuntu 24.04 (GCC 13): the GCC 15 on ubuntu-latest reports a
+    # false array-bounds error on std::vector::resize in LanguageCacheTest,
+    # which builds with -Werror. GCC 13 and 14 build every test cleanly.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
         with:
           submodules: recursive
 
-      - name: Build download and OPDS tests
+      # A few test targets build with -Werror, and GCC reports possible
+      # snprintf truncation and overlap in the language-pack code. Keep those
+      # two as warnings so the rest of the suite can run.
+      - name: Build native tests
         run: |
           set -euo pipefail
-          cmake -S test -B build-tests -G 'Unix Makefiles'
-          cmake --build build-tests -j"$(nproc)" --target \
-            HttpDownloaderTest HttpDownloaderDevicePathTest HttpRedirectPolicyTest HttpHeaderTest \
-            OpdsParserTest OpdsServerStoreTest
+          cmake -S test -B build-tests -G 'Unix Makefiles' \
+            -DCMAKE_CXX_FLAGS="-Wno-error=format-truncation -Wno-error=restrict"
+          cmake --build build-tests -j"$(nproc)"
 
-      - name: Run download and OPDS tests
-        run: ctest --test-dir build-tests --output-on-failure -R 'HttpDownloader|HttpRedirect|HttpHeader|OpdsParser|OpdsServerStore|OpdsFeedRecovery'
+      # TlsFragmentConfigRegression reads every profile through
+      # `pio project config`. Installed after the build so CMake keeps the
+      # runner's own Python for the test scripts.
+      - uses: $/.github/actions/setup-platformio
+        with:
+          cache-scope: native-tests
+
+      # Left out:
+      # - CrashTaskContext, PluginDownloadLifecycle, EegoFrontlightVariant and
+      #   EegoUid compile their own sources with -Werror, which GCC rejects
+      #   (range-loop copies, a missing <cmath> in the SDK, a UID buffer).
+      # - I18nTranslation wants every language to translate every key; this
+      #   fork adds English-only strings (see docs/languages.md).
+      - name: Run native tests
+        run: >-
+          ctest --test-dir build-tests --output-on-failure -j"$(nproc)"
+          -E '^(CrashTaskContextRegression|PluginDownloadLifecycleRegression|EegoFrontlightVariantRegression|EegoUidRegression|I18nTranslationTest)$'
 
   build:
     # Firmware artifacts are validated on pull requests; release builds stay
