@@ -40,6 +40,10 @@ class HalStorage {
   // False preserves the mount so the caller can report failure and retry.
   bool shutdown();
   bool syncFilesystem();
+  // The SD card driver's last error (SdFat's SD_CARD_ERROR_* code and its data
+  // byte), for logs after a failed write. False where the transport has none
+  // (SDMMC, simulator).
+  bool lastCardError(uint8_t& code, uint32_t& data);
   uint64_t totalBytes() const;
   uint64_t usedBytes();
   std::vector<String> listFiles(const char* path = "/", int maxFiles = 200);
@@ -160,6 +164,10 @@ class HalFile : public Print {
   size_t write(const uint8_t* buf, size_t count) override { return write(static_cast<const void*>(buf), count); }
   size_t write(uint8_t b) override;
   bool sync();
+  // For a caller that syncs on its own schedule (a large download every few
+  // hundred KB): stop the extra sync every 32 KB of growth. The first write is
+  // still anchored. Each sync rewrites the directory entry and FAT sectors.
+  void relaxGrowthCheckpoints();
   bool rename(const char* newPath);
   bool isDirectory() const;
   void rewindDirectory();

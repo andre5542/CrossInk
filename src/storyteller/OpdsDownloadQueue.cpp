@@ -52,30 +52,6 @@ constexpr uint8_t SLOW_MAX_RESTARTS = 3;
 constexpr const char* DIAG_PATH = "/.crosspoint/download_log.txt";
 constexpr size_t DIAG_MAX_BYTES = 24 * 1024;
 
-void appendDiag(const char* format, ...) {
-  char line[160];
-  va_list args;
-  va_start(args, format);
-  const int n = vsnprintf(line, sizeof(line) - 1, format, args);
-  va_end(args);
-  if (n <= 0) return;
-  size_t length = std::min(static_cast<size_t>(n), sizeof(line) - 2);
-  line[length++] = '\n';
-  if (!Storage.ensureDirectoryExists("/.crosspoint")) return;
-  {
-    FsFile existing;
-    if (Storage.exists(DIAG_PATH) && Storage.openFileForRead(TAG, DIAG_PATH, existing)) {
-      const size_t size = existing.size();
-      existing.close();
-      if (size > DIAG_MAX_BYTES) Storage.remove(DIAG_PATH);  // keep the newest, bounded
-    }
-  }
-  HalFile file = Storage.open(DIAG_PATH, O_WRONLY | O_CREAT | O_APPEND);
-  if (!file) return;
-  file.write(line, length);
-  file.close();
-}
-
 int wifiRssi() { return WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0; }
 
 bool appendLine(const char* path, const std::string& a, const std::string& b, const std::string& c) {
@@ -122,6 +98,30 @@ bool isEpubArchive(const std::string& path) {
   return zip.getInflatedFileSize("META-INF/container.xml", &size) && size > 0;
 }
 }  // namespace
+
+void appendDownloadLog(const char* format, ...) {
+  char line[224];
+  va_list args;
+  va_start(args, format);
+  const int n = vsnprintf(line, sizeof(line) - 1, format, args);
+  va_end(args);
+  if (n <= 0) return;
+  size_t length = std::min(static_cast<size_t>(n), sizeof(line) - 2);
+  line[length++] = '\n';
+  if (!Storage.ensureDirectoryExists("/.crosspoint")) return;
+  {
+    FsFile existing;
+    if (Storage.exists(DIAG_PATH) && Storage.openFileForRead(TAG, DIAG_PATH, existing)) {
+      const size_t size = existing.size();
+      existing.close();
+      if (size > DIAG_MAX_BYTES) Storage.remove(DIAG_PATH);  // keep the newest, bounded
+    }
+  }
+  HalFile file = Storage.open(DIAG_PATH, O_WRONLY | O_CREAT | O_APPEND);
+  if (!file) return;
+  file.write(line, length);
+  file.close();
+}
 
 class OpdsDownloadQueue::FileLock {
  public:
@@ -656,6 +656,8 @@ void OpdsDownloadQueue::run() {
     options.validate = &isEpubArchive;
     std::string resolvedPath;
     options.resolvedPath = &resolvedPath;
+    HttpDownloader::FailureInfo failure;
+    options.failure = &failure;
 
     LOG_DBG(TAG, "Downloading %s -> %s", UrlUtils::forLog(url).c_str(), path);
     HttpDownloader::DownloadError result;
@@ -693,9 +695,9 @@ void OpdsDownloadQueue::run() {
         LOG_ERR(TAG, "%s crawls (%u of %u bytes, rssi %d, free %u); reconnecting (%u/%u)", title,
                 static_cast<unsigned>(bytesDone_.load()), static_cast<unsigned>(bytesTotal_.load()), wifiRssi(),
                 static_cast<unsigned>(ESP.getFreeHeap()), slowRestarts, SLOW_MAX_RESTARTS);
-        appendDiag("slow %s: %u/%u B after %lu s, rssi %d, free %u, reconnect %u", title,
-                   static_cast<unsigned>(bytesDone_.load()), static_cast<unsigned>(bytesTotal_.load()), bookMs / 1000,
-                   wifiRssi(), static_cast<unsigned>(ESP.getFreeHeap()), slowRestarts);
+        appendDownloadLog("slow %s: %u/%u B after %lu s, rssi %d, free %u, reconnect %u", title,
+                          static_cast<unsigned>(bytesDone_.load()), static_cast<unsigned>(bytesTotal_.load()),
+                          bookMs / 1000, wifiRssi(), static_cast<unsigned>(ESP.getFreeHeap()), slowRestarts);
       }
       // Paused for a page load (or a crawling connection): let the page have
       // the network, then continue this book from its partial file on a new
@@ -738,10 +740,12 @@ void OpdsDownloadQueue::run() {
       LOG_INF(TAG, "Saved %s: %u KB, %u KB in %lu s (%lu KB/s)", title, static_cast<unsigned>(bytes / 1024),
               static_cast<unsigned>(fetched / 1024), bookMs / 1000,
               bookMs ? static_cast<unsigned long>(static_cast<uint64_t>(fetched) * 1000 / bookMs / 1024) : 0UL);
-      appendDiag("saved %s: %u KB in %lu s (%lu KB/s), rssi %d, free %u, reconnects %u", title,
-                 static_cast<unsigned>(bytes / 1024), bookMs / 1000,
-                 bookMs ? static_cast<unsigned long>(static_cast<uint64_t>(fetched) * 1000 / bookMs / 1024) : 0UL,
-                 wifiRssi(), static_cast<unsigned>(ESP.getFreeHeap()), slowBook == book ? slowRestarts : 0);
+      appendDownloadLog(
+          "saved %s: %u KB in %lu s (%lu KB/s), rssi %d, free %u, reconnects %u, card fails %u", title,
+          static_cast<unsigned>(bytes / 1024), bookMs / 1000,
+          bookMs ? static_cast<unsigned long>(static_cast<uint64_t>(fetched) * 1000 / bookMs / 1024) : 0UL, wifiRssi(),
+          static_cast<unsigned>(ESP.getFreeHeap()), slowBook == book ? slowRestarts : 0,
+          static_cast<unsigned>(failure.cardWriteFailures));
       StorytellerSync::rememberDownload(url, resolvedPath);
       if (!clearBookCachePreservingUserState(resolvedPath, true)) {
         LOG_ERR(TAG, "Saved %s, but its cache could not be refreshed", resolvedPath.c_str());
@@ -754,8 +758,13 @@ void OpdsDownloadQueue::run() {
       ++doneCount;
     } else {
       LOG_ERR(TAG, "Download failed (%d): %s", static_cast<int>(result), title);
-      appendDiag("failed %s: error %d after %lu s, rssi %d, free %u", title, static_cast<int>(result), bookMs / 1000,
-                 wifiRssi(), static_cast<unsigned>(ESP.getFreeHeap()));
+      const char* step = result == HttpDownloader::FILE_ERROR ? HttpDownloader::lastFileErrorStep() : "";
+      appendDownloadLog(
+          "failed %s: error %d%s%s at %u of %u B after %lu s, card fails %u (err 0x%02X/0x%02X), rssi %d, free %u",
+          title, static_cast<int>(result), *step ? " sd " : "", step, static_cast<unsigned>(failure.received),
+          static_cast<unsigned>(failure.total), bookMs / 1000, static_cast<unsigned>(failure.cardWriteFailures),
+          static_cast<unsigned>(failure.cardErrorCode), static_cast<unsigned>(failure.cardErrorData & 0xFF), wifiRssi(),
+          static_cast<unsigned>(ESP.getFreeHeap()));
       {
         FileLock lock(*this);  // the browser reads this list to mark failed rows
         appendLine(FAILED_PATH, url, path, title);

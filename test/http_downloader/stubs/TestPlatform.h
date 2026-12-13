@@ -57,6 +57,8 @@ inline size_t fileWriteOpens = 0, capacityChecks = 0;
 inline std::map<std::string, size_t> fileSyncCallsByPath;
 inline std::set<std::string> failRemovePaths, failRenameSources, failDirectoryIterationPaths, failClosePaths,
     failGetNamePaths;
+inline std::set<size_t> failWriteOnceAt;
+inline size_t relaxedGrowthFiles = 0;
 struct FsFile {
   std::string path;
   bool opened = false;
@@ -76,6 +78,14 @@ struct FsFile {
   }
   size_t write(const uint8_t* data, size_t n) {
     if (failWrite) return 0;
+    // One failed write as the file passes each of these sizes (a card that
+    // fails now and then); the size is used up by its failure.
+    for (auto it = failWriteOnceAt.begin(); it != failWriteOnceAt.end(); ++it) {
+      if (files[path].size() + n > *it) {
+        failWriteOnceAt.erase(it);
+        return 0;
+      }
+    }
     files[path].append((const char*)data, n);
     return n;
   }
@@ -91,6 +101,7 @@ struct FsFile {
   bool isDirectory() const { return directory; }
   bool iterationFailed() const { return iterationFailedState; }
   bool allocationFailed() const { return allocationFailedState; }
+  void relaxGrowthCheckpoints() { ++relaxedGrowthFiles; }
   bool sync() {
     ++fileSyncCallsByPath[path];
     return !failSync;
@@ -103,6 +114,11 @@ struct FsFile {
 using HalFile = FsFile;
 struct StorageFake {
   bool ensureDirectoryExists(const char*) { return true; }
+  bool lastCardError(uint8_t& code, uint32_t& data) {
+    code = 0x0F;  // a write that the card did not accept
+    data = 0x0D;
+    return true;
+  }
   bool syncFilesystem() {
     ++filesystemSyncCalls;
     return !failFilesystemSync;

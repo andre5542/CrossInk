@@ -41,6 +41,11 @@
  * Cancelling a book overwrites the first byte of its line with '#', which
  * every reader of the queue skips; the book in flight is aborted.
  */
+// Appends one line to /.crosspoint/download_log.txt (kept under 24 KB): speed,
+// signal and memory per book, and why a download failed, so a problem on the
+// reader can be looked at afterwards without a serial cable.
+void appendDownloadLog(const char* format, ...) __attribute__((format(printf, 1, 2)));
+
 class OpdsDownloadQueue {
  public:
   // Heap stack of the worker, allocated for each run.
