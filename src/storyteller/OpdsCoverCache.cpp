@@ -13,7 +13,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 
 #include "network/HttpDownloader.h"
@@ -280,57 +279,6 @@ FetchResult fetch(const std::string& thumbnailUrl, const std::string& cachePath,
     Storage.remove(cachePath.c_str());
   }
   return converted ? FetchResult::OK : FetchResult::FAILED;
-}
-
-namespace {
-std::string coversOffPath(const std::string& serverUrl) {
-  char name[64];
-  snprintf(name, sizeof(name), "%s/off_%016llx.txt", DIRECTORY, static_cast<unsigned long long>(fnv1a64(serverUrl)));
-  return name;
-}
-}  // namespace
-
-bool coversKnownOff(const std::string& serverUrl) {
-  const std::string path = coversOffPath(serverUrl);
-  if (!Storage.exists(path.c_str())) return false;
-  // "<visits> <reason>": a few bytes, read into a small stack buffer.
-  char text[48] = {};
-  {
-    FsFile file;
-    if (!Storage.openFileForRead(TAG, path, file)) return false;
-    file.read(reinterpret_cast<uint8_t*>(text), sizeof(text) - 1);
-    file.close();
-  }
-  const unsigned visits = static_cast<unsigned>(strtoul(text, nullptr, 10)) + 1;
-  if (visits >= RECHECK_VISITS) {
-    LOG_INF(TAG, "Trying covers again after %u visits without them", visits);
-    Storage.remove(path.c_str());
-    return false;
-  }
-  const char* space = strchr(text, ' ');
-  char updated[48];
-  const int length = snprintf(updated, sizeof(updated), "%u %s", visits, space ? space + 1 : "\n");
-  FsFile file;
-  if (length > 0 && Storage.openFileForWrite(TAG, path, file)) {
-    file.write(reinterpret_cast<const uint8_t*>(updated), std::min(static_cast<size_t>(length), sizeof(updated) - 1));
-    file.close();
-  }
-  LOG_INF(TAG, "Lists start without covers (they failed before; trying again in %u visits)",
-          static_cast<unsigned>(RECHECK_VISITS - visits));
-  return true;
-}
-
-void rememberCoversOff(const std::string& serverUrl, const char* reason) {
-  if (!Storage.ensureDirectoryExists(DIRECTORY)) return;
-  char text[48];
-  const int length = snprintf(text, sizeof(text), "0 %s\n", reason);
-  FsFile file;
-  if (length <= 0 || !Storage.openFileForWrite(TAG, coversOffPath(serverUrl), file)) {
-    LOG_ERR(TAG, "Cannot remember that covers are off");
-    return;
-  }
-  file.write(reinterpret_cast<const uint8_t*>(text), std::min(static_cast<size_t>(length), sizeof(text) - 1));
-  file.close();
 }
 
 bool loadBw1(const std::string& cachePath, uint8_t* out, const size_t capacity, uint16_t& width, uint16_t& height) {

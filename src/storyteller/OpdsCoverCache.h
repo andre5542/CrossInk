@@ -43,13 +43,4 @@ FetchResult fetch(const std::string& thumbnailUrl, const std::string& cachePath,
 // ink). `capacity` bounds the bytes written; width/height receive the size.
 bool loadBw1(const std::string& cachePath, uint8_t* out, size_t capacity, uint16_t& width, uint16_t& height);
 
-// Covers that failed on an earlier visit to this server (a format this build
-// cannot show, a refused sign-in, or repeated failures) are remembered on the
-// card, so the next lists start without the cover column instead of drawing
-// it and taking it away a second later. Each call counts a visit; after
-// RECHECK_VISITS visits it forgets, and that visit tries covers again.
-constexpr uint8_t RECHECK_VISITS = 10;
-bool coversKnownOff(const std::string& serverUrl);
-void rememberCoversOff(const std::string& serverUrl, const char* reason);
-
 }  // namespace OpdsCoverCache

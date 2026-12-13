@@ -1047,6 +1047,92 @@ void OpdsBookBrowserActivity::resetCovers() {
   coverFailed.reset();
   coversDirty = false;
   listHasBooks = false;
+  // The description cover names an entry by index; a new list reuses them.
+  descriptionCoverFor = -1;
+  descriptionCoverTried = -1;
+}
+
+bool OpdsBookBrowserActivity::descriptionCoverWanted() const {
+  if (!storytellerLibrary || coversOff || !entries || selectorIndex < 0 ||
+      selectorIndex >= static_cast<int>(entryCount) || descriptionCoverTried == selectorIndex) {
+    return false;
+  }
+  const auto& book = entries[selectorIndex];
+  return book.type == OpdsEntryType::BOOK && !book.thumbnailHref.empty();
+}
+
+void OpdsBookBrowserActivity::releaseDescriptionCover() {
+  RenderLock lock;
+  descriptionCoverPixels.reset();
+  descriptionCoverFor = -1;
+}
+
+void OpdsBookBrowserActivity::pumpDescriptionCover() {
+  if (!descriptionCoverWanted() || descriptionCoverFor == selectorIndex) return;
+  const int target = selectorIndex;
+  const std::string feedUrl = UrlUtils::buildUrl(server.url, currentPath);
+  const std::string url = UrlUtils::resolveReference(feedUrl, entries[target].thumbnailHref);
+  const std::string path = OpdsCoverCache::pathFor(url, DESCRIPTION_COVER_WIDTH, DESCRIPTION_COVER_HEIGHT);
+  bool ok = Storage.exists(path.c_str());
+  // A fetch holds the loop for a TLS round trip: wait until the buttons rest,
+  // so stepping through books with Next stays quick.
+  if (!ok && millis() - lastInputMs < DESCRIPTION_COVER_IDLE_MS) return;
+  if (!ok) {
+    auto result = OpdsCoverCache::FetchResult::FAILED;
+    {
+      OpdsDownloadQueue::NetworkGuard guard{OpdsDownloadQueue::NetworkGuard::NoWait{}};
+      if (guard.busy()) return;  // a book is downloading over TLS: try once it is done
+      result = OpdsCoverCache::fetch(url, path, DESCRIPTION_COVER_WIDTH, DESCRIPTION_COVER_HEIGHT, server.username,
+                                     server.password, UrlUtils::ensureProtocol(server.url), authHeaders.get());
+    }
+    ok = result == OpdsCoverCache::FetchResult::OK;
+    if (result != OpdsCoverCache::FetchResult::NO_COVER) coverFailures = ok ? 0 : coverFailures + 1;
+    if (!ok && result != OpdsCoverCache::FetchResult::NO_COVER) {
+      // Covers never showed in the X3's lists (2026-12-13): note why on the
+      // card, with the memory left, so it can be looked at without a cable.
+      appendDownloadLog("cover failed (%s): free %u, largest %u",
+                        result == OpdsCoverCache::FetchResult::UNSUPPORTED ? "not supported" : "error",
+                        static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
+    }
+    if (result == OpdsCoverCache::FetchResult::UNSUPPORTED || coverFailures >= COVER_MAX_FAILURES) {
+      LOG_INF("OPDS", "Covers off for this visit (%s)",
+              result == OpdsCoverCache::FetchResult::UNSUPPORTED ? "not supported by the server" : "repeated failures");
+      {
+        RenderLock lock;
+        coversOff = true;
+        descriptionCoverPixels.reset();
+        descriptionCoverFor = -1;
+      }
+      requestUpdate();
+      return;
+    }
+  }
+  if (ok && !descriptionCoverPixels) {
+    // One cover at a time: 2.7 KB while a description page is open.
+    descriptionCoverPixels = makeUniqueNoThrow<uint8_t[]>(DESCRIPTION_COVER_BYTES);
+    if (!descriptionCoverPixels) {
+      LOG_ERR("OPDS", "Cannot allocate the description cover (%u bytes)",
+              static_cast<unsigned>(DESCRIPTION_COVER_BYTES));
+      ok = false;
+    }
+  }
+  uint16_t width = 0;
+  uint16_t height = 0;
+  // descriptionCoverFor is not target here, so render() does not read the
+  // buffer while it is filled.
+  ok = ok && OpdsCoverCache::loadBw1(path, descriptionCoverPixels.get(), DESCRIPTION_COVER_BYTES, width, height);
+  {
+    RenderLock lock;
+    if (state != BrowserState::DESCRIPTION || selectorIndex != target) return;  // moved on meanwhile
+    if (ok) {
+      descriptionCoverRef = fui::BitmapRef{descriptionCoverPixels.get(), width, height, fui::BitmapFormat::BW1, false};
+      descriptionCoverFor = static_cast<int16_t>(target);
+      LOG_INF("OPDS", "Description cover %ux%u (free %u)", width, height, static_cast<unsigned>(ESP.getFreeHeap()));
+    } else {
+      descriptionCoverTried = static_cast<int16_t>(target);  // lay the page out without the cover box
+    }
+  }
+  requestUpdate();
 }
 
 void OpdsBookBrowserActivity::pumpCovers() {
@@ -1108,10 +1194,8 @@ void OpdsBookBrowserActivity::pumpCovers() {
     if (result == OpdsCoverCache::FetchResult::UNSUPPORTED || coverFailures >= COVER_MAX_FAILURES) {
       // Every other cover would fail the same way: stop asking and draw the
       // list as text. Covers already on the card stay unused until next time.
-      const char* reason =
-          result == OpdsCoverCache::FetchResult::UNSUPPORTED ? "not supported by the server" : "repeated failures";
-      LOG_INF("OPDS", "Covers off for this visit (%s)", reason);
-      OpdsCoverCache::rememberCoversOff(server.url, reason);
+      LOG_INF("OPDS", "Covers off for this visit (%s)",
+              result == OpdsCoverCache::FetchResult::UNSUPPORTED ? "not supported by the server" : "repeated failures");
       {
         RenderLock lock;
         coversOff = true;

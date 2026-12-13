@@ -1,0 +1,45 @@
+# The X3/X4 show a Storyteller book's cover only on its description page, not
+# in lists (Andre, 2026-12-13: list covers cost too much memory on the X3). The
+# list has no cover column; opening a book fetches its cover once the buttons
+# rest and draws it beside the title. Next Book shows the next cover in the
+# same 2.7 KB buffer, and Back frees it.
+@tags gate
+@storyteller --collection 40 --page-size 50 --covers
+@timeout 240
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Big collection 30
+key ENTER
+screen Storyteller  1-25 of 40.*Download all \(25\) 45
+sleep 4
+shot list-without-covers
+key DOWN
+key DOWN
+key ENTER
+screen Mock Author.*Download 20
+log Description cover [0-9]+x[0-9]+ 20
+sleep 2
+shot description-with-cover
+heap-min-free 60000
+heap-min-block 50000
+key RIGHT
+wait Description cover [0-9]+x[0-9]+ 20
+sleep 2
+shot next-book-cover
+key BACK
+screen Storyteller  1-25 of 40 20
+sleep 2
+heap-min-free 60000
+heap-min-block 50000

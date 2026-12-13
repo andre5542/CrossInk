@@ -1,5 +1,9 @@
 #pragma once
 
+#ifndef CROSSINK_OPDS_LIST_COVERS
+#define CROSSINK_OPDS_LIST_COVERS 0
+#endif
+
 #include <FreeInkApp.h>
 #include <FreeInkUIGfxRenderer.h>
 #include <OpdsParser.h>
@@ -244,9 +248,25 @@ class OpdsBookBrowserActivity final : public Activity {
   bool coversOff = false;
   uint8_t coverFailures = 0;
   static constexpr uint8_t COVER_MAX_FAILURES = 3;
-  bool coversEnabled() const { return storytellerLibrary && listHasBooks && !coversOff; }
+  // List rows draw covers only where CROSSINK_OPDS_LIST_COVERS is set (the
+  // X4 Classic); the X3/X4 show the cover on the book's description page only.
+  bool coversEnabled() const { return CROSSINK_OPDS_LIST_COVERS && storytellerLibrary && listHasBooks && !coversOff; }
   void resetCovers();
   void pumpCovers();
+
+  // The cover on a book's description page: one at a time, about 2.7 KB,
+  // allocated when the page opens and freed when it closes.
+  static constexpr int16_t DESCRIPTION_COVER_WIDTH = 120;
+  static constexpr int16_t DESCRIPTION_COVER_HEIGHT = 180;
+  static constexpr size_t DESCRIPTION_COVER_BYTES = (DESCRIPTION_COVER_WIDTH / 8) * DESCRIPTION_COVER_HEIGHT;
+  std::unique_ptr<uint8_t[]> descriptionCoverPixels;
+  freeink::ui::BitmapRef descriptionCoverRef{};
+  int16_t descriptionCoverFor = -1;                                 // entry whose cover is loaded
+  int16_t descriptionCoverTried = -1;                               // entry whose cover failed or is missing
+  static constexpr unsigned long DESCRIPTION_COVER_IDLE_MS = 1000;  // fetch once the buttons rest
+  bool descriptionCoverWanted() const;
+  void pumpDescriptionCover();
+  void releaseDescriptionCover();
 #endif
 
   freeink::ui::GfxRendererTarget uiTarget;  // must precede `app`: the app holds a reference to it
