@@ -225,7 +225,7 @@ def prepare_asset_mock(temp_root: Path, snapshot: str | None, hyphenation_only: 
 def start_ota_fixture_server(root: Path):
     """Serve GitHub-shaped release feeds for the OTA smoke stage.
 
-    Mirrors andre5542/CrossInk on 2026-12-10: the list endpoint returned the
+    Mirrors andre5542/crossInk-storyteller on 2026-12-10: the list endpoint returned the
     promoted (Latest) v2.0.0.23 ahead of the newer pre-releases v2.0.0.25 and
     v2.0.0.24. Asset downloads answer with a 302 to another path, as GitHub
     redirects release downloads to its object store.
@@ -762,7 +762,7 @@ def parse_args() -> argparse.Namespace:
                         help="Keep the simulator's X3/X4 heap limits on (off by default here; see docs/simulator-device-limits.md)")
     parser.add_argument("--status-bar-lifecycle", action="store_true", help="Exercise reader settings return and reflow")
     parser.add_argument("--ota", action="store_true", help="Run the update check, download and sha256 verification on Stable and Nightly against local GitHub-shaped feeds (promoted release listed first)")
-    parser.add_argument("--ota-live", action="store_true", help="With --ota, use the real andre5542/CrossInk GitHub releases instead of fixtures")
+    parser.add_argument("--ota-live", action="store_true", help="With --ota, use the real andre5542/crossInk-storyteller GitHub releases instead of fixtures")
     parser.add_argument("--ota-expect-stable", help="With --ota-live, the tag Stable must offer")
     parser.add_argument("--ota-expect-nightly", help="With --ota-live, the tag Nightly must offer")
     parser.add_argument("--online-updates", action="store_true", help="Check online updates are on by default and the toggle reveals Check for Updates")
