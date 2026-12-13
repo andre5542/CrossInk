@@ -1009,17 +1009,28 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
   bool checkpointFailed = false;
   // Bytes known to be on the card (synced). The card is synced every
   // CHECKPOINT_BYTES rather than after every network buffer: a sync rewrites
-  // the directory entry and FAT sectors, so syncing each 1 KB buffer turned a
-  // 16 MB book into tens of thousands of small SD writes, held the shared SPI
-  // bus away from the display and wore out the card's patience (writes started
-  // failing after a few MB on an X3).
-  constexpr size_t CHECKPOINT_BYTES = 64 * 1024;
+  // the directory entry and both FAT copies, so syncing each 1 KB buffer turned
+  // a 16 MB book into tens of thousands of small SD writes to the same few
+  // sectors, held the shared SPI bus away from the display and wore out the
+  // card's patience (writes started failing after a few MB on an X3). The
+  // file's own 32 KB growth syncs are turned off for the same reason (see
+  // openOutputFile), so a 16 MB book is about 66 syncs instead of about 530.
+  constexpr size_t CHECKPOINT_BYTES = 256 * 1024;
   size_t syncedBytes = 0;
   size_t unsyncedBytes = 0;
   // After a failed SD write, the next attempt reopens the file at syncedBytes
   // (overwriting anything after it) instead of appending.
   bool reopenAtSynced = carryOn;
+  // Failed SD writes are retried from the last synced byte. A card that fails
+  // now and then (a long busy spell, a dip in the supply while Wi-Fi sends)
+  // keeps going as long as it saves more between failures; one that fails at
+  // the same point MAX_STUCK_WRITE_RETRIES times in a row, or too often in all,
+  // ends the download. The wait before each retry grows, giving the card time.
+  constexpr uint8_t MAX_STUCK_WRITE_RETRIES = 3;
+  constexpr uint8_t MAX_WRITE_RETRIES = 40;
   uint8_t writeRetries = 0;
+  uint8_t stuckWriteRetries = 0;
+  size_t lastWriteFailureAt = 0;
 #ifndef SIMULATOR
   bool spaceChecked = false;
 #endif
@@ -1067,10 +1078,18 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
     if (!fileOpen) {
       LOG_ERR("HTTP", "Failed to open file for writing");
       fileErrorStep = "open";
+      return false;
     }
-    return fileOpen;
+#ifndef SIMULATOR                   // the simulator's storage shim has no growth syncs
+    file.relaxGrowthCheckpoints();  // synced every CHECKPOINT_BYTES below instead
+#endif
+    return true;
   };
 
+#ifdef SIMULATOR
+  // Test hook state: the last multiple of ..._EVERY bytes whose write failed.
+  size_t simFailedMultiple = 0;
+#endif
   sink.write = [&](const uint8_t* data, size_t len) {
     if (!openOutputFile()) return false;
     if (len == 0) return true;
@@ -1099,6 +1118,21 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
       checkpointFailed = true;  // as a real failed write below, so it is retried
       LOG_ERR("HTTP", "Simulated SD write failure at byte %zu", sink.downloaded);
       return false;
+    }
+    // Test hook: one write fails each time the book passes another multiple of
+    // this many bytes, then the card works again (a card that fails now and
+    // then on a long download; an X3 at low battery, 2026-12-12).
+    static const char* simWriteEvery = std::getenv("CROSSINK_SIM_FAIL_DOWNLOAD_WRITES_EVERY");
+    if (simWriteEvery) {
+      const size_t every = std::strtoull(simWriteEvery, nullptr, 10);
+      const size_t multiple = every ? (sink.downloaded + len) / every : 0;
+      if (multiple > simFailedMultiple) {
+        simFailedMultiple = multiple;
+        fileErrorStep = "write";
+        checkpointFailed = true;
+        LOG_ERR("HTTP", "Simulated passing SD write failure at byte %zu", sink.downloaded);
+        return false;
+      }
     }
 #endif
     if (data && file.write(data, len) == len) {
@@ -1146,17 +1180,43 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
         result = FILE_ERROR;
       }
     }
-    if (result == FILE_ERROR && checkpointFailed && !insufficientSpace && !sink.validator.empty() && writeRetries < 3 &&
+    if (result == FILE_ERROR && checkpointFailed) {
+      uint8_t code = 0;
+      uint32_t data = 0;
+#ifndef SIMULATOR
+      Storage.lastCardError(code, data);
+#endif
+      LOG_ERR("HTTP", "SD %s failed at byte %zu (synced %zu): card error 0x%02X data 0x%02X", fileErrorStep,
+              sink.downloaded, syncedBytes, static_cast<unsigned>(code), static_cast<unsigned>(data));
+      if (options.failure) {
+        options.failure->cardWriteFailures = static_cast<uint8_t>(writeRetries + 1);
+        options.failure->cardErrorCode = code;
+        options.failure->cardErrorData = data;
+      }
+      // More saved since the last failure: the card recovered in between.
+      if (writeRetries == 0 || syncedBytes > lastWriteFailureAt) stuckWriteRetries = 0;
+      lastWriteFailureAt = syncedBytes;
+    }
+    if (result == FILE_ERROR && checkpointFailed && !insufficientSpace && !sink.validator.empty() &&
+        stuckWriteRetries < MAX_STUCK_WRITE_RETRIES && writeRetries < MAX_WRITE_RETRIES &&
         !isCancelRequested(sink.cancelFlag, sink.shouldCancel)) {
       // A failed SD write (a busy or briefly unresponsive card) does not lose
       // the download: continue from the last synced byte with a Range request
       // for the same version (If-Range), on a fresh file handle.
       ++writeRetries;
+      ++stuckWriteRetries;
       checkpointFailed = false;
       reopenAtSynced = true;
       sink.resumeOffset = syncedBytes;
-      LOG_INF("HTTP", "SD write failed; resuming at byte %zu (retry %u)", syncedBytes, writeRetries);
-      delay(200);
+      LOG_INF("HTTP", "SD write failed; resuming at byte %zu (retry %u, %u here)", syncedBytes, writeRetries,
+              stuckWriteRetries);
+      // 0.5, 1.5, 3 s: short for a card that was only busy, longer for one that
+      // failed here before. Cancellable.
+      const unsigned waitSteps = stuckWriteRetries == 1 ? 25 : stuckWriteRetries == 2 ? 75 : 150;
+      for (unsigned i = 0; i < waitSteps; ++i) {
+        if (isCancelRequested(sink.cancelFlag, sink.shouldCancel)) break;
+        delay(20);
+      }
       continue;
     }
     if (result != HTTP_ERROR || (!sink.retryable && !sink.rangeIgnored)) break;

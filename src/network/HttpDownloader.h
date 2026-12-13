@@ -59,6 +59,11 @@ class HttpDownloader {
     // so a failed SD write can say where it stopped. Filled for any failure.
     size_t received = 0;
     size_t total = 0;
+    // SD writes that failed and were retried, and the card driver's error code
+    // and data after the last one (0 when the transport reports none).
+    uint8_t cardWriteFailures = 0;
+    uint8_t cardErrorCode = 0;
+    uint32_t cardErrorData = 0;
   };
   // The part of a failed download that is already on the card, kept so a
   // later call can carry on from it instead of starting the file over.
