@@ -1,0 +1,44 @@
+# A server whose covers this build cannot show (WebP on the X3/X4) turns
+# covers off on the first visit, and later visits start without the cover
+# column instead of drawing it for a second and taking it away (2026-12-13).
+@tags gate
+@storyteller --collection 40 --page-size 50 --webp-covers
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Big collection 30
+key ENTER
+screen Storyteller  1-25 of 40.*Download all \(25\) 45
+log Covers off for this visit \(not supported by the server\) 30
+key BACK
+screen Big collection 20
+key BACK
+screen Currently Reading.*All books 20
+key BACK
+screen No open book.*File Transfer 20
+key ENTER
+screen File Transfer.*Storyteller 20
+key ENTER
+log Lists start without covers \(they failed before; trying again in 9 visits\) 20
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Big collection 30
+key ENTER
+screen Storyteller  1-25 of 40.*Download all \(25\) 45
+shot list-without-cover-column
+heap-min-free 50000

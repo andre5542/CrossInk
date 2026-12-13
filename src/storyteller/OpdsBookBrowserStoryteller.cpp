@@ -1108,8 +1108,10 @@ void OpdsBookBrowserActivity::pumpCovers() {
     if (result == OpdsCoverCache::FetchResult::UNSUPPORTED || coverFailures >= COVER_MAX_FAILURES) {
       // Every other cover would fail the same way: stop asking and draw the
       // list as text. Covers already on the card stay unused until next time.
-      LOG_INF("OPDS", "Covers off for this visit (%s)",
-              result == OpdsCoverCache::FetchResult::UNSUPPORTED ? "not supported by the server" : "repeated failures");
+      const char* reason =
+          result == OpdsCoverCache::FetchResult::UNSUPPORTED ? "not supported by the server" : "repeated failures";
+      LOG_INF("OPDS", "Covers off for this visit (%s)", reason);
+      OpdsCoverCache::rememberCoversOff(server.url, reason);
       {
         RenderLock lock;
         coversOff = true;
