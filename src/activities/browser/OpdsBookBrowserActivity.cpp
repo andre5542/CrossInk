@@ -263,8 +263,15 @@ void OpdsBookBrowserActivity::onDescriptionEvent(const fui::ActionEvent& event, 
 void OpdsBookBrowserActivity::loop() {
   if (mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased()) lastInputMs = millis();
   if (storytellerLibrary) pollQueue();
-#if CROSSINK_OPDS_COVERS
+#if CROSSINK_OPDS_LIST_COVERS
   if (state == BrowserState::BROWSING && uiReady && coversEnabled()) pumpCovers();
+#endif
+#if CROSSINK_OPDS_COVERS
+  if (state == BrowserState::DESCRIPTION && uiReady) {
+    pumpDescriptionCover();
+  } else if (state != BrowserState::DESCRIPTION && descriptionCoverPixels) {
+    releaseDescriptionCover();  // only while a description page is open
+  }
 #endif
   if (state == BrowserState::WIFI_SELECTION || state == BrowserState::SEARCH_INPUT) {
     return;
@@ -580,7 +587,7 @@ void OpdsBookBrowserActivity::buildBrowsingScreen(UiApp::ScreenType& screen) {
   props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   props.valueInset = 8;               // air between the nav chevron and the row edge
   const auto rows = configureUiList(props, screen.theme(), screen.body(), UiListRowType::WithSubtitle);
-#if CROSSINK_OPDS_COVERS
+#if CROSSINK_OPDS_LIST_COVERS
   if (coversEnabled()) {
     // A 2:3 cover contained in a square box the height of the row's text.
     const int padding = std::max<int>(props.rowPaddingY, 4);  // -1 means the list default
@@ -629,7 +636,7 @@ void OpdsBookBrowserActivity::provideRow(void* user, const uint16_t index, fui::
       item.value = label.data();
     }
   }
-#if CROSSINK_OPDS_COVERS
+#if CROSSINK_OPDS_LIST_COVERS
   if (self.coversEnabled()) {
     // Blank until its cover arrives, so every title starts at the same x.
     static const uint8_t BLANK[1] = {0};
@@ -650,9 +657,39 @@ void OpdsBookBrowserActivity::buildDescriptionScreen(UiApp::ScreenType& screen) 
   const int16_t gap = theme.spaceMd;
   fui::TextStyle title = theme.bodyText;
   title.maxLines = 2;
-  screen.target().text(screen.takeTop(lh * 2, gap), book.title.c_str(), title);
-  if (!book.author.empty()) screen.target().text(screen.takeTop(lh, gap), book.author.c_str(), theme.smallText);
   const fui::Rect actions = screen.takeBottom(theme.rowHeight, gap);
+#if CROSSINK_OPDS_COVERS
+  // Storyteller books show their cover here, beside the title and author, and
+  // only here on the X3/X4 (list covers cost too much memory). The box stays
+  // while the cover loads and goes if it fails; a screen too short for it
+  // (landscape) keeps the text-only layout.
+  const int16_t coverBlock = static_cast<int16_t>(DESCRIPTION_COVER_HEIGHT + gap);
+  if (descriptionCoverWanted() && screen.body().height >= coverBlock + lh * 4 + theme.rowHeight) {
+    const fui::Rect top = screen.takeTop(DESCRIPTION_COVER_HEIGHT, gap).inset(fui::Insets{0, gap, 0, gap});
+    const fui::Rect cover{top.x, top.y, DESCRIPTION_COVER_WIDTH, top.height};
+    if (descriptionCoverFor == selectorIndex && descriptionCoverPixels) {
+      screen.target().bitmap(cover, descriptionCoverRef, fui::BitmapMode::Center);
+    }
+    // Title and author stacked from the top, to the right of the cover.
+    const int16_t textX = static_cast<int16_t>(cover.x + cover.width + gap);
+    const int16_t textWidth = static_cast<int16_t>(top.x + top.width - textX);
+    title.maxLines = 4;
+    const int16_t titleHeight = fui::measureWrappedText(screen.target(), book.title.c_str(), title, textWidth).height;
+    screen.target().text(fui::Rect{textX, top.y, textWidth, titleHeight}, book.title.c_str(), title);
+    if (!book.author.empty()) {
+      fui::TextStyle author = theme.smallText;
+      author.maxLines = 2;
+      const int16_t authorHeight =
+          fui::measureWrappedText(screen.target(), book.author.c_str(), author, textWidth).height;
+      screen.target().text(fui::Rect{textX, static_cast<int16_t>(top.y + titleHeight + gap), textWidth, authorHeight},
+                           book.author.c_str(), author);
+    }
+  } else
+#endif
+  {
+    screen.target().text(screen.takeTop(lh * 2, gap), book.title.c_str(), title);
+    if (!book.author.empty()) screen.target().text(screen.takeTop(lh, gap), book.author.c_str(), theme.smallText);
+  }
   const fui::Rect body = screen.body().inset(fui::Insets{0, gap, 0, gap});
   if (descriptionWidth != body.width) {
     descriptionLines = renderer.wrappedText(uiScaleSpec().bodyFontId,

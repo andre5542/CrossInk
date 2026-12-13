@@ -1,0 +1,29 @@
+# A 200 MB book downloads whole on the X3/X4 heap model while the card fails
+# a write every 25 MB, then opens. Slow (it moves 200 MB), so not in the gate.
+@tags slow
+@timeout 1500
+@storyteller --big-book 200
+@env CROSSINK_SIM_FAIL_DOWNLOAD_WRITES_EVERY=25000000
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Download all.*Big Book 30
+key DOWN
+key ENTER
+screen Big Book.*Download 20
+key ENTER
+screen Downloading.*Big Book.*[1-9][0-9]*\.[0-9] of 200\.0 MB 120
+log SD write failed; resuming at byte [0-9]+ \(retry 7, 1 here\) 1200
+screen Open the book now\?.*Big Book.*Open 1200
+expect-no stopped saving the book
+heap-min-free 100000

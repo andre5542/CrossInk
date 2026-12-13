@@ -18,6 +18,7 @@ It covers the parts of the Storyteller API that CrossInk uses:
                                              --audio-only K adds K audiobook-only books,
                                              --readaloud-only K adds K read-aloud-only books,
                                              --covers serves a JPEG thumbnail per book
+                                             (--webp-covers: a WebP one, as an older server does)
   POST /api/v2/device/start, /device/token   "Link with code" (approved at once;
                                              --pending-polls N waits N polls first;
                                              --lose-link-replies N drops the approving reply)
@@ -344,12 +345,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, [book_json(b) for b in books[offset:offset + limit]])
 
         match = re.fullmatch(r"/api/v2/books/([0-9a-f-]{36})/cover", url.path)
-        if match and ARGS.covers:
+        if match and (ARGS.covers or ARGS.webp_covers):
             if not self.require_auth():
                 return
-            data = cover_jpeg(match.group(1))
+            # --webp-covers: a server that ignores Accept and sends WebP, which
+            # builds without a WebP decoder (the X3/X4) cannot show.
+            data = b"RIFF\x24\x00\x00\x00WEBPVP8 " + bytes(28) if ARGS.webp_covers else cover_jpeg(match.group(1))
             self.send_response(200)
-            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Type", "image/webp" if ARGS.webp_covers else "image/jpeg")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -642,6 +645,8 @@ def main():
                         help="serve a 'Big collection' of this many books (Storyteller's feed shape)")
     parser.add_argument("--search-link", action="store_true",
                         help="the All books feed carries an OPDS search link, like a real Storyteller server")
+    parser.add_argument("--webp-covers", action="store_true",
+                        help="serve every cover as WebP, which builds without a WebP decoder cannot show")
     parser.add_argument("--covers", action="store_true",
                         help="serve a 147x225 JPEG cover per book (Storyteller's format=jpeg thumbnails)")
     parser.add_argument("--audio-only", type=int, default=0,

@@ -1,0 +1,41 @@
+# A server that sends WebP covers, which the X3/X4 cannot show: the description
+# page tries the first book's cover, then lays the page out without the cover
+# box, and Next Book does not ask again for the rest of the visit.
+@tags gate
+@storyteller --collection 40 --page-size 50 --webp-covers
+@timeout 240
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Big collection 30
+key ENTER
+screen Storyteller  1-25 of 40.*Download all \(25\) 45
+sleep 4
+shot list-without-covers
+key DOWN
+key DOWN
+key ENTER
+screen Mock Author.*Download 20
+log Covers off for this visit \(not supported by the server\) 20
+sleep 2
+shot description-without-cover
+key RIGHT
+screen Collected 0001 20
+sleep 3
+expect-no Description cover
+shot next-book-without-cover
+key BACK
+screen Storyteller  1-25 of 40 20
+heap-min-free 60000
+heap-min-block 50000
