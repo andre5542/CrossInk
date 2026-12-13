@@ -248,11 +248,13 @@ class OpdsBookBrowserActivity final : public Activity {
   bool coversOff = false;
   uint8_t coverFailures = 0;
   static constexpr uint8_t COVER_MAX_FAILURES = 3;
+  void resetCovers();
+#if CROSSINK_OPDS_LIST_COVERS
   // List rows draw covers only where CROSSINK_OPDS_LIST_COVERS is set (the
   // X4 Classic); the X3/X4 show the cover on the book's description page only.
-  bool coversEnabled() const { return CROSSINK_OPDS_LIST_COVERS && storytellerLibrary && listHasBooks && !coversOff; }
-  void resetCovers();
+  bool coversEnabled() const { return storytellerLibrary && listHasBooks && !coversOff; }
   void pumpCovers();
+#endif
 
   // The cover on a book's description page: one at a time, about 2.7 KB,
   // allocated when the page opens and freed when it closes.

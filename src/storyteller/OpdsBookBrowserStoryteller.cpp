@@ -1078,13 +1078,15 @@ void OpdsBookBrowserActivity::pumpDescriptionCover() {
   // so stepping through books with Next stays quick.
   if (!ok && millis() - lastInputMs < DESCRIPTION_COVER_IDLE_MS) return;
   if (!ok) {
-    auto result = OpdsCoverCache::FetchResult::FAILED;
-    {
+    bool busy = false;
+    const auto result = [&] {
       OpdsDownloadQueue::NetworkGuard guard{OpdsDownloadQueue::NetworkGuard::NoWait{}};
-      if (guard.busy()) return;  // a book is downloading over TLS: try once it is done
-      result = OpdsCoverCache::fetch(url, path, DESCRIPTION_COVER_WIDTH, DESCRIPTION_COVER_HEIGHT, server.username,
-                                     server.password, UrlUtils::ensureProtocol(server.url), authHeaders.get());
-    }
+      busy = guard.busy();
+      return busy ? OpdsCoverCache::FetchResult::FAILED
+                  : OpdsCoverCache::fetch(url, path, DESCRIPTION_COVER_WIDTH, DESCRIPTION_COVER_HEIGHT, server.username,
+                                          server.password, UrlUtils::ensureProtocol(server.url), authHeaders.get());
+    }();
+    if (busy) return;  // a book is downloading over TLS: try once it is done
     ok = result == OpdsCoverCache::FetchResult::OK;
     if (result != OpdsCoverCache::FetchResult::NO_COVER) coverFailures = ok ? 0 : coverFailures + 1;
     if (!ok && result != OpdsCoverCache::FetchResult::NO_COVER) {
@@ -1135,6 +1137,7 @@ void OpdsBookBrowserActivity::pumpDescriptionCover() {
   requestUpdate();
 }
 
+#if CROSSINK_OPDS_LIST_COVERS
 void OpdsBookBrowserActivity::pumpCovers() {
   if (coverSize <= 0 || !entries) return;  // not laid out yet
   const int boxWidth = coverSize * 2 / 3;
@@ -1229,6 +1232,7 @@ void OpdsBookBrowserActivity::pumpCovers() {
     requestUpdate();
   }
 }
+#endif  // CROSSINK_OPDS_LIST_COVERS
 #endif  // CROSSINK_OPDS_COVERS
 
 void OpdsBookBrowserActivity::offerToOpen(const std::string& path, const std::string& title) {

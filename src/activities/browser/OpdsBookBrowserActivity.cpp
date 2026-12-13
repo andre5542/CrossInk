@@ -263,8 +263,10 @@ void OpdsBookBrowserActivity::onDescriptionEvent(const fui::ActionEvent& event, 
 void OpdsBookBrowserActivity::loop() {
   if (mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased()) lastInputMs = millis();
   if (storytellerLibrary) pollQueue();
-#if CROSSINK_OPDS_COVERS
+#if CROSSINK_OPDS_LIST_COVERS
   if (state == BrowserState::BROWSING && uiReady && coversEnabled()) pumpCovers();
+#endif
+#if CROSSINK_OPDS_COVERS
   if (state == BrowserState::DESCRIPTION && uiReady) {
     pumpDescriptionCover();
   } else if (state != BrowserState::DESCRIPTION && descriptionCoverPixels) {
@@ -585,7 +587,7 @@ void OpdsBookBrowserActivity::buildBrowsingScreen(UiApp::ScreenType& screen) {
   props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   props.valueInset = 8;               // air between the nav chevron and the row edge
   const auto rows = configureUiList(props, screen.theme(), screen.body(), UiListRowType::WithSubtitle);
-#if CROSSINK_OPDS_COVERS
+#if CROSSINK_OPDS_LIST_COVERS
   if (coversEnabled()) {
     // A 2:3 cover contained in a square box the height of the row's text.
     const int padding = std::max<int>(props.rowPaddingY, 4);  // -1 means the list default
@@ -634,7 +636,7 @@ void OpdsBookBrowserActivity::provideRow(void* user, const uint16_t index, fui::
       item.value = label.data();
     }
   }
-#if CROSSINK_OPDS_COVERS
+#if CROSSINK_OPDS_LIST_COVERS
   if (self.coversEnabled()) {
     // Blank until its cover arrives, so every title starts at the same x.
     static const uint8_t BLANK[1] = {0};
