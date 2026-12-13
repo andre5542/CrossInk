@@ -9,6 +9,7 @@
 #ifdef SIMULATOR
 #include <HalGPIO.h>
 #endif
+#include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <LibraryBuilder.h>
@@ -76,6 +77,11 @@ constexpr char GOTO_PAGE_HREF[] = "crossink:go-to-page";
 // The Search row on page 1 of a catalog that offers search.
 constexpr char SEARCH_ROW_HREF[] = "crossink:search";
 constexpr size_t OPDS_DOWNLOAD_BUFFER_SIZE = 2048;
+// Megabytes to the nearest tenth ("10.4"), without floating-point printf.
+void formatMegabytes(char* out, const size_t size, const size_t bytes) {
+  const uint64_t tenths = (static_cast<uint64_t>(bytes) * 10 + 512 * 1024) / (1024 * 1024);
+  snprintf(out, size, "%u.%u", static_cast<unsigned>(tenths / 10), static_cast<unsigned>(tenths % 10));
+}
 constexpr fui::ActionId ACTION_ROW = 1;
 constexpr fui::ActionId ACTION_SEARCH = 2;
 constexpr fui::ActionId ACTION_CANCEL = 3;
@@ -685,7 +691,7 @@ void OpdsBookBrowserActivity::buildDownloadScreen(UiApp::ScreenType& screen) {
   const int16_t gap = theme.spaceMd;
   const int16_t barH = 16;
   const int16_t btnH = theme.rowHeight;
-  const int16_t blockH = static_cast<int16_t>(lh * 2 + barH + btnH + gap * 3);
+  const int16_t blockH = static_cast<int16_t>(lh * 3 + barH + btnH + gap * 4);
   const fui::Rect body = screen.body();
   if (body.height > blockH) screen.spacer(static_cast<int16_t>((body.height - blockH) / 2));
 
@@ -701,6 +707,20 @@ void OpdsBookBrowserActivity::buildDownloadScreen(UiApp::ScreenType& screen) {
     progress.borderWidth = 1;
     fui::progressBar(screen.frame(), bar, progress);
   }
+  // How much has arrived, as the download queue shows it: "4.4 of 16.5 MB".
+  char sizeText[48] = {};
+  if (downloadProgress > 0 || downloadTotal > 0) {
+    char done[16];
+    formatMegabytes(done, sizeof(done), downloadProgress);
+    if (downloadTotal > 0) {
+      char total[16];
+      formatMegabytes(total, sizeof(total), downloadTotal);
+      snprintf(sizeText, sizeof(sizeText), tr(STR_DOWNLOAD_SIZE_MB_FORMAT), done, total);
+    } else {
+      snprintf(sizeText, sizeof(sizeText), tr(STR_DOWNLOAD_SIZE_SO_FAR_MB_FORMAT), done);
+    }
+  }
+  screen.target().text(screen.takeTop(lh, gap), sizeText, centered);
 
   const fui::Rect btnArea = screen.takeTop(btnH);
   const int16_t btnW = static_cast<int16_t>(btnArea.width / 3);
@@ -1857,6 +1877,18 @@ void OpdsBookBrowserActivity::downloadBook(DownloadRequest request, const std::s
       },
       &cancelRequested, server.username, server.password, downloadOptions);
 
+  if (result != HttpDownloader::OK || failure.cardWriteFailures > 0) {
+    // Kept on the card for a look afterwards; the battery is in it because a
+    // low cell under Wi-Fi load is one suspect for failed SD writes.
+    const char* step = result == HttpDownloader::FILE_ERROR ? HttpDownloader::lastFileErrorStep() : "";
+    appendDownloadLog(
+        "single %s: error %d%s%s at %u of %u B, card fails %u (err 0x%02X/0x%02X), battery %u%%, rssi %d, free %u",
+        request.title.c_str(), static_cast<int>(result), *step ? " sd " : "", step,
+        static_cast<unsigned>(failure.received), static_cast<unsigned>(failure.total),
+        static_cast<unsigned>(failure.cardWriteFailures), static_cast<unsigned>(failure.cardErrorCode),
+        static_cast<unsigned>(failure.cardErrorData & 0xFF), static_cast<unsigned>(powerManager.getBatteryPercentage()),
+        WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0, static_cast<unsigned>(ESP.getFreeHeap()));
+  }
   if (keptDownload.bytes > 0) {
     // Part of the book is saved: Retry downloads this same book again from there.
     keptRequest = request;
@@ -1918,14 +1950,6 @@ void OpdsBookBrowserActivity::setDownloadFailedMessage(const HttpDownloader::Fai
   }
   errorMessage = tr(STR_DOWNLOAD_FAILED);
 }
-
-namespace {
-// Megabytes to the nearest tenth ("10.4"), without floating-point printf.
-void formatMegabytes(char* out, const size_t size, const size_t bytes) {
-  const uint64_t tenths = (static_cast<uint64_t>(bytes) * 10 + 512 * 1024) / (1024 * 1024);
-  snprintf(out, size, "%u.%u", static_cast<unsigned>(tenths / 10), static_cast<unsigned>(tenths % 10));
-}
-}  // namespace
 
 void OpdsBookBrowserActivity::setCardFailedMessage(const char* step, const HttpDownloader::FailureInfo& failure) {
   // Which SD step failed (HttpDownloader::lastFileErrorStep), in the reader's

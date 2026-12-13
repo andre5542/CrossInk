@@ -258,6 +258,22 @@ bool HalStorage::syncFilesystem() {
   return SDCard.syncFilesystem();
 }
 
+bool HalStorage::lastCardError(uint8_t& code, uint32_t& data) {
+  code = 0;
+  data = 0;
+#if !defined(SIMULATOR) && !FREEINK_SD_SDMMC
+  StorageLock lock;
+  // On SPI boards the block device is SdFat's own SdCard (see rawBlockDevice()).
+  auto* const card = static_cast<SdCardInterface*>(SDCard.rawBlockDevice());
+  if (!card) return false;
+  code = card->errorCode();
+  data = card->errorData();
+  return true;
+#else
+  return false;
+#endif
+}
+
 uint64_t HalStorage::totalBytes() const { return SDCard.sdTotalBytes(); }
 
 uint64_t HalStorage::usedBytes() { HAL_STORAGE_WRAPPED_CALL(sdUsedBytes); }
@@ -584,6 +600,11 @@ bool HalFile::sync() {
     impl->writeCheckpointFailed = true;
   }
   return synced;
+}
+void HalFile::relaxGrowthCheckpoints() {
+  HalStorage::StorageLock lock;
+  assert(impl != nullptr);
+  impl->growthCheckpointsEnabled = false;
 }
 bool HalFile::rename(const char* newPath) { HAL_FILE_WRAPPED_CALL(rename, newPath); }
 bool HalFile::isDirectory() const { HAL_FILE_FORWARD_CALL(isDirectory, ); }  // already thread-safe, no need to wrap

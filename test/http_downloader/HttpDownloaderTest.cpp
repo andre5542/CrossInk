@@ -29,6 +29,8 @@ class HttpDownloaderTest : public testing::TestWithParam<HttpDownloader::Transpo
     cardCapacity = cardUsedBytes = 0;
     fileWriteOpens = capacityChecks = 0;
     fileSyncCallsByPath.clear();
+    failWriteOnceAt.clear();
+    relaxedGrowthFiles = 0;
     failRemovePaths.clear();
     failRenameSources.clear();
     failDirectoryIterationPaths.clear();
@@ -248,14 +250,15 @@ TEST_P(HttpDownloaderTest, FlushFailureKeepsOriginal) {
 }
 
 TEST_P(HttpDownloaderTest, CheckpointsEveryChunkOfBytesBeforePublishing) {
-  // The card is synced every 64 KB, not per network buffer: per-buffer syncs
-  // made large books fail partway on the X3's SD card.
+  // The card is synced every 256 KB, not per network buffer (nor the file's
+  // own 32 KB growth syncs): frequent syncs made large books fail partway on
+  // the X3's SD card.
   files["/book"] = "original";
   HttpDownloader::DownloadOptions options;
   options.transport = GetParam();
   options.stageAsPart = true;
   options.bufferSize = 512;
-  constexpr size_t kBytes = 5 * 64 * 1024;
+  constexpr size_t kBytes = 5 * 256 * 1024;
   Reply reply{200, std::string(kBytes, 'x'), kBytes};
   reply.chunkSize = 512;
   replies = {reply};
@@ -263,9 +266,51 @@ TEST_P(HttpDownloaderTest, CheckpointsEveryChunkOfBytesBeforePublishing) {
   ASSERT_EQ(HttpDownloader::downloadToFile("https://example.com/book", "/book", nullptr, nullptr, "", "", options),
             HttpDownloader::OK);
   EXPECT_EQ(files["/book"], std::string(kBytes, 'x'));
-  // Five 64 KB checkpoints plus the final sync before publishing.
+  // Five 256 KB checkpoints plus the final sync before publishing.
   EXPECT_EQ(fileSyncCallsByPath["/.crosspoint/xfer/http-download/book"], 6u);
   EXPECT_EQ(fileSyncCallsByPath[FilePublication::JOURNAL], 1u);
+#ifndef SIMULATOR  // the device's file wrapper drops its own 32 KB growth syncs
+  EXPECT_EQ(relaxedGrowthFiles, 1u);
+#endif
+}
+
+TEST_P(HttpDownloaderTest, CardThatFailsNowAndThenStillSavesTheWholeBook) {
+  // A card that fails a write every few hundred KB but saves more in between
+  // keeps going past three failures (an X3 stopped a 16 MB book at 4.4 MB).
+  HttpDownloader::DownloadOptions options;
+  options.transport = GetParam();
+  options.stageAsPart = true;
+  options.bufferSize = 512;
+  HttpDownloader::FailureInfo failure;
+  options.failure = &failure;
+  constexpr size_t kBytes = 1200 * 1024;
+  const std::string body(kBytes, 'x');
+  const auto rest = [&](const size_t from) {
+    Reply reply{206, body.substr(from), kBytes - from,
+                "bytes " + std::to_string(from) + "-" + std::to_string(kBytes - 1) + "/" + std::to_string(kBytes)};
+    reply.chunkSize = 512;
+    return reply;
+  };
+  Reply whole{200, body, kBytes};
+  whole.chunkSize = 512;
+  // Each failure happens while writing the 512 bytes that pass these sizes;
+  // the card had synced everything before them, so each retry starts there.
+  failWriteOnceAt = {300 * 1024, 600 * 1024, 900 * 1024, 1100 * 1024};
+  replies = {whole, rest(300 * 1024), rest(600 * 1024), rest(900 * 1024), rest(1100 * 1024)};
+
+  ASSERT_EQ(HttpDownloader::downloadToFile("https://example.com/book", "/book", nullptr, nullptr, "", "", options),
+            HttpDownloader::OK);
+  EXPECT_EQ(files["/book"], body);
+  EXPECT_EQ(nextReply, 5u);
+  ASSERT_EQ(requests.size(), 5u);
+  EXPECT_EQ(requests[4]["Range"], "bytes=" + std::to_string(1100 * 1024) + "-");
+  EXPECT_EQ(requests[4]["If-Range"], "\"v1\"");
+  // Kept for the logs: four failed writes and the card's error after the last.
+  EXPECT_EQ(failure.cardWriteFailures, 4u);
+#ifndef SIMULATOR  // the simulator's card reports no driver error
+  EXPECT_EQ(failure.cardErrorCode, 0x0Fu);
+  EXPECT_EQ(failure.cardErrorData, 0x0Du);
+#endif
 }
 TEST_P(HttpDownloaderTest, RejectsHttpsDowngradeAndOmitsCrossOriginCredentials) {
   replies = {{302, "", 0, "", true, "http://example.com/book"}};

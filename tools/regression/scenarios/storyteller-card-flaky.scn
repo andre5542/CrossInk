@@ -1,0 +1,33 @@
+# An SD card that fails a write now and then but recovers (an X3 at 12%
+# battery stopped The Alchemists, 16 MB, at 4.4 MB on 2026-12-12). One write
+# fails every 3 MB, five in all: the reader waits, carries on from the last
+# saved byte each time and saves the whole book. The download screen shows
+# how much has arrived ("x of 16.0 MB").
+@tags gate
+@timeout 300
+@storyteller --big-book 16 --slow-download 6
+@env CROSSINK_SIM_FAIL_DOWNLOAD_WRITES_EVERY=3000000
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Download all.*Big Book 30
+key DOWN
+key ENTER
+screen Big Book.*Download 20
+key ENTER
+screen Downloading.*Big Book.*[1-9][0-9]*\.[0-9] of 16\.0 MB 60
+log SD write failed; resuming at byte [0-9]+ \(retry 4, 1 here\) 120
+log SD write failed; resuming at byte [0-9]+ \(retry 5, 1 here\) 120
+screen Open the book now\?.*Big Book 150
+expect-no stopped saving the book
+heap-min-free 100000

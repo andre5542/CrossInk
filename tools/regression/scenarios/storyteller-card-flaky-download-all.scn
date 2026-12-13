@@ -1,0 +1,29 @@
+# Download all with a 16 MB book among small ones, on an SD card that fails a
+# write every 2 MB and recovers (an X3 failed The Alchemists inside a
+# multi-book download on 2026-12-12). The queue saves every book, the big one
+# after eight failed writes, and the download log on the card says so.
+@tags gate
+@timeout 400
+@storyteller --big-book 16
+@env CROSSINK_SIM_FAIL_DOWNLOAD_WRITES_EVERY=2000000
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Download all.*Big Book 30
+sleep 3
+key ENTER
+log Download all queued 7 books of this page 30
+log SD write failed; resuming at byte [0-9]+ \(retry 8, 1 here\) 240
+log Download run finished: 7 done, 0 failed 240
+expect-no stopped saving the book
+heap-min-free 30000
