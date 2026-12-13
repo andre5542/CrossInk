@@ -52,7 +52,7 @@ Refer to https://freeink.org/llms.txt for guidance.
 
 ## Fork releases / OTA
 
-- OTA reads `andre5542/CrossInk` `/releases/latest` (`src/network/OtaUpdater.h`), which skips pre-releases. `.github/workflows/storyteller-firmware.yml` publishes each `main` push as `v<base>.<run number>` with `firmware-x3-x4.bin` / `firmware-x4-classic.bin`; the four-part version is what makes each build compare newer.
+- OTA reads `andre5542/crossInk-storyteller` `/releases/latest` (`src/network/OtaUpdater.h`), which skips pre-releases. `.github/workflows/storyteller-firmware.yml` publishes each `main` push as `v<base>.<run number>` with `firmware-x3-x4.bin` / `firmware-x4-classic.bin`; the four-part version is what makes each build compare newer.
 - GitHub disables Actions on forks until re-enabled in the repo settings; with them off, pushes create no check suites at all. Workflow dispatch is refused from cloud sessions (403), so a build is started by merging a commit into `main`.
 
 ## Simulator heap model
