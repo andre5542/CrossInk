@@ -33,8 +33,14 @@ harness = r'''
 #include <string>
 #include <vector>
 #define LOG_DBG(...) ((void)0)
+#define LOG_INF(...) ((void)0)
+// Last access point hint (RTC memory in production); counts forgets here.
+int apHintClears = 0;
+void clearApHint() { ++apHintClears; }
 
 struct WifiCredential { std::string ssid, password; };
+// Open network joined this session (CrossInk PR #1); empty in these tests.
+WifiCredential sSessionCredential;
 struct WifiNetworkInfo { std::string ssid; bool hasSavedPassword; };
 struct {
   std::vector<WifiCredential> credentials{{"home", "password"}, {"backup", "password"}};
@@ -52,6 +58,7 @@ struct WifiSelectionActivity {
   std::string selectedSSID, enteredPassword;
   bool selectedRequiresPassword = false, usedSavedPassword = false;
   bool autoConnecting = false, manualNetworkListRequested = false;
+  bool hintedAttempt = false;
   bool radioReleased = false;
   size_t selectedNetworkIndex = 0;
   unsigned scans = 0;
@@ -98,6 +105,20 @@ int main() {
   assert(retry.state == WifiSelectionState::NETWORK_LIST);
   assert(!retry.autoConnecting && retry.radioReleased && retry.scans == 1);
   assert(!retry.tryNextSavedNetworkFromScan());
+
+  // A failed direct join to the last access point forgets it and scans all
+  // channels, so the retry from the scan does not reuse the stale hint.
+  WifiSelectionActivity hinted;
+  assert(hinted.tryAutoConnectCredential(home));
+  hinted.hintedAttempt = true;
+  apHintClears = 0;
+  hinted.handleAutoConnectFailure();
+  assert(apHintClears == 1 && !hinted.hintedAttempt);
+  assert(hinted.scans == 1 && hinted.autoConnecting);
+  hinted.networks = {{"home", true}, {"Add hidden network", false}};
+  assert(hinted.tryNextSavedNetworkFromScan());
+  hinted.handleAutoConnectFailure();
+  assert(apHintClears == 1 && hinted.state == WifiSelectionState::NETWORK_LIST);
 
   // An absent last-used AP must not be retried from stale credentials.
   WifiSelectionActivity absent;

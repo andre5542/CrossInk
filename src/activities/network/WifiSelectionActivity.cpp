@@ -9,10 +9,14 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #ifndef SIMULATOR
+#include <esp_attr.h>
 #include <esp_mac.h>
 #endif
 
 #include <algorithm>
+#include <cstring>
+#include <iterator>
+#include <numeric>
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
@@ -51,6 +55,70 @@ bool sWifiEventLoggingRegistered = false;
 // turns Wi-Fi off around each book; this lets it rejoin without asking again.
 // Used by shared connect logic, so it is declared for the simulator too.
 WifiCredential sSessionCredential;
+
+// Where the last successful connection found its access point. A normal
+// connect scans every channel before joining; with this hint the next
+// automatic connect to the same network joins that access point on its
+// channel directly, which keeps the radio on for less time per sync.
+// RTC_NOINIT memory keeps it through deep sleep and the silent restart that
+// auto-sync does, without an SD write, and loses it on power loss; magic and
+// check reject the random contents left after a cold boot.
+struct WifiApHint {
+  uint32_t magic;
+  uint32_t ssidHash;
+  uint8_t bssid[6];
+  uint8_t channel;
+  uint8_t check;
+};
+constexpr uint32_t WIFI_AP_HINT_MAGIC = 0x57494831;  // "WIH1"
+
+#ifndef SIMULATOR
+RTC_NOINIT_ATTR
+#endif
+WifiApHint sApHint;
+
+uint32_t ssidHash(const std::string& ssid) {
+  // FNV-1a
+  return std::accumulate(ssid.begin(), ssid.end(), 2166136261u, [](const uint32_t hash, const char c) {
+    return (hash ^ static_cast<uint8_t>(c)) * 16777619u;
+  });
+}
+
+uint8_t apHintCheck(const WifiApHint& hint) {
+  const uint32_t h = hint.ssidHash;
+  const uint8_t seed = 0xA5 ^ hint.channel ^ static_cast<uint8_t>(h) ^ static_cast<uint8_t>(h >> 8) ^
+                       static_cast<uint8_t>(h >> 16) ^ static_cast<uint8_t>(h >> 24);
+  return std::accumulate(std::begin(hint.bssid), std::end(hint.bssid), seed, [](const uint8_t check, const uint8_t b) {
+    return static_cast<uint8_t>(static_cast<uint8_t>((check << 1) | (check >> 7)) ^ b);
+  });
+}
+
+void clearApHint() { sApHint.magic = 0; }
+
+// Fills bssid/channel and returns true when a valid hint exists for this SSID.
+bool loadApHint(const std::string& ssid, uint8_t (&bssid)[6], uint8_t& channel) {
+  if (sApHint.magic != WIFI_AP_HINT_MAGIC || sApHint.check != apHintCheck(sApHint) ||
+      sApHint.ssidHash != ssidHash(ssid) || sApHint.channel < 1 || sApHint.channel > 14) {
+    return false;
+  }
+  memcpy(bssid, sApHint.bssid, sizeof(bssid));
+  channel = sApHint.channel;
+  return true;
+}
+
+#ifndef SIMULATOR
+void storeApHint(const std::string& ssid) {
+  WifiApHint hint{};
+  if (WiFi.BSSID(hint.bssid) == nullptr) return;
+  const int32_t channel = WiFi.channel();
+  if (channel < 1 || channel > 14) return;
+  hint.magic = WIFI_AP_HINT_MAGIC;
+  hint.ssidHash = ssidHash(ssid);
+  hint.channel = static_cast<uint8_t>(channel);
+  hint.check = apHintCheck(hint);
+  sApHint = hint;
+}
+#endif
 
 std::string getDisplayMacAddress() {
   uint8_t mac[6] = {};
@@ -249,6 +317,7 @@ void WifiSelectionActivity::onEnter() {
   savePromptSelection = 0;
   forgetPromptSelection = 0;
   autoConnecting = false;
+  hintedAttempt = false;
   lastConnectionStatusLogTime = 0;
   lastLoggedWifiStatus = -1;
   manualNetworkListRequested = false;
@@ -630,6 +699,13 @@ bool WifiSelectionActivity::tryNextSavedNetworkFromScan() {
 void WifiSelectionActivity::handleAutoConnectFailure() {
   LOG_DBG("WIFI", "Saved network failed: %s", selectedSSID.c_str());
   WiFi.disconnect();
+  if (hintedAttempt) {
+    // The access point moved or is gone: forget it, and let the retry below
+    // scan every channel as before.
+    LOG_INF("WIFI", "Direct join to last access point failed; scanning instead");
+    clearApHint();
+    hintedAttempt = false;
+  }
   if (selectedSSID == sSessionCredential.ssid) {
     sSessionCredential = WifiCredential{};  // ask again next time
   }
@@ -672,6 +748,7 @@ void WifiSelectionActivity::showNetworkListFromAutoConnect() {
 
 void WifiSelectionActivity::attemptConnection() {
   state = autoConnecting ? WifiSelectionState::AUTO_CONNECTING : WifiSelectionState::CONNECTING;
+  hintedAttempt = false;
   connectionStartTime = millis();
   connectedIP.clear();
   connectionError.clear();
@@ -713,9 +790,19 @@ void WifiSelectionActivity::attemptConnection() {
   sConnectionAttemptLoggingActive = true;
 #endif
 
-  // Scan all channels so networks with multiple APs use the strongest matching
-  // BSSID instead of the first match found by the framework's default fast scan.
-  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  // An automatic connect to the network joined last goes straight to the
+  // access point and channel that worked then. Otherwise scan all channels so
+  // networks with multiple APs use the strongest matching BSSID instead of the
+  // first match found by the framework's default fast scan.
+  uint8_t hintBssid[6] = {};
+  uint8_t hintChannel = 0;
+  hintedAttempt = autoConnecting && loadApHint(selectedSSID, hintBssid, hintChannel);
+  if (hintedAttempt) {
+    LOG_INF("WIFI", "Joining last access point directly on channel %u", static_cast<unsigned>(hintChannel));
+    WiFi.setScanMethod(WIFI_FAST_SCAN);
+  } else {
+    WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  }
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
 
   // Set hostname so routers show "CrossPoint-Reader-AABBCCDDEEFF" instead of "esp32-XXXXXXXXXXXX"
@@ -738,9 +825,17 @@ void WifiSelectionActivity::attemptConnection() {
   }
 
   wl_status_t beginStatus = WL_IDLE_STATUS;
-  if (selectedRequiresPassword && !enteredPassword.empty()) {
-    beginStatus = WiFi.begin(selectedSSID.c_str(), enteredPassword.c_str());
-  } else {
+  const char* passphrase = (selectedRequiresPassword && !enteredPassword.empty()) ? enteredPassword.c_str() : nullptr;
+  bool begun = false;
+#ifndef SIMULATOR
+  if (hintedAttempt) {
+    beginStatus = WiFi.begin(selectedSSID.c_str(), passphrase, hintChannel, hintBssid);
+    begun = true;
+  }
+#endif
+  if (!begun && passphrase != nullptr) {
+    beginStatus = WiFi.begin(selectedSSID.c_str(), passphrase);
+  } else if (!begun) {
     beginStatus = WiFi.begin(selectedSSID.c_str());
   }
   LOG_INF("WIFI", "WiFi.begin returned status=%d/%s", static_cast<int>(beginStatus), wifiStatusName(beginStatus));
@@ -773,6 +868,10 @@ void WifiSelectionActivity::checkConnectionStatus() {
     sConnectionAttemptLoggingActive = false;
 #endif
     LOG_INF("WIFI", "Connected to ssid=%s ip=%s rssi=%d", selectedSSID.c_str(), connectedIP.c_str(), WiFi.RSSI());
+#ifndef SIMULATOR
+    storeApHint(selectedSSID);
+#endif
+    hintedAttempt = false;
 
 #if defined(ENABLE_SERIAL_LOG) && LOG_LEVEL >= 2
     uint8_t connectedBssid[6] = {};
