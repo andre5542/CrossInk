@@ -3,7 +3,7 @@
 ### Added
 
 - Downloading a single book from an OPDS or Storyteller list shows how much has arrived under the progress bar (`4.4 of 16.5 MB`), as `Download all` does.
-
+- `Battery Current` in `Settings > System > Advanced` shows what the battery chip measures on readers with a fuel gauge (the X3): the current being drawn right now, the average, the voltage, the charge left in mAh and the chip's own estimate of the time left. It refreshes every 5 seconds without resetting auto-sleep, so you can watch how much a setting, a page turn or Wi-Fi costs. Unplug USB first, since charging reverses the reading. Drains under about 5 mA can show as 0. Readers without a fuel gauge do not show the entry.
 - `Retry` on the `Update failed` screen of `Check for Updates`. Before, the only way out was Back, which restarted the reader. Retry runs the step that failed again: the update check if the release list could not be read, or the download if the firmware download or its sha256 check failed. If Wi-Fi dropped, it opens the Wi-Fi list first. A firmware built for another device still offers only Back.
 - `Prev Book` and `Next Book` on a Storyteller book's description page (the Left and Right buttons, or the buttons on touch readers) move to the neighbouring book in the list without going back to it. The side buttons scroll a long description.
 - Hold Select for a second on a downloaded Storyteller book to delete it from the reader. It asks `Delete this book from the reader?` first, and the row and `Download all` count update straight away. While `Download all` runs, it asks you to stop the downloads first.
@@ -26,6 +26,7 @@
 
 ### Changed
 
+- Automatic Wi-Fi connections (auto-sync, Sync Books and the other screens that join a saved network) are quicker after the first one. The reader remembers which access point and channel worked last and joins it directly, instead of scanning every channel first, so the radio is on for less time per sync. If that access point is gone or has changed channel, it scans as before. The memory survives sleep and the silent restart that auto-sync uses, but not a power loss, so the first connection after the battery runs flat scans as before.
 - Selecting a book in a Storyteller list opens its description page first, where `Download`, `Read` (when it is on the reader) or `Cancel` (when it is waiting in the download queue) does the rest. Before, Select downloaded or opened the book straight away, so a stray press could start a download. The list's hint says `Open` on book rows.
 - In a long OPDS or Storyteller list, Up at the top of page 2 or later turns back to the previous page. Before, it opened Search, so the previous-page row could not be reached with Up. Backing out of Search keeps your place in the list instead of jumping to its last row.
 - `Retry` after a book download that failed partway carries on from the part already on the SD card instead of downloading the whole book again, so a 16 MB book that stopped at 10 MB only fetches the last 6 MB. Picking the same book again after going Back does the same. It asks the server for the rest of the same version of the file (If-Range), so a book that changed in the meantime starts over. Cancelling a download still throws its part away, and leaving the library deletes a saved part nobody came back for.

@@ -1,7 +1,8 @@
 # Exercise the real device transport branch, not the simulator HTTP adapter.
 foreach(target IN ITEMS ProgressSyncTest ProgressSyncSpRsaTest)
   add_executable(${target} ProgressSyncTest.cpp
-    ${REPO_ROOT}/lib/KOReaderSync/KOReaderSyncClient.cpp ${REPO_ROOT}/lib/SyncLog/SyncLog.cpp)
+    ${REPO_ROOT}/lib/KOReaderSync/KOReaderSyncClient.cpp ${REPO_ROOT}/lib/SyncLog/SyncLog.cpp
+    stubs/StorytellerSyncStub.cpp)
   target_include_directories(${target} PRIVATE stubs
     ${REPO_ROOT}/lib/KOReaderSync ${REPO_ROOT}/lib/Storyteller ${REPO_ROOT}/lib/SyncLog
     ${REPO_ROOT}/test/clipping_sync/stubs ${REPO_ROOT}/lib/HttpHeader
