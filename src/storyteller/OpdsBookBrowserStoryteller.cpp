@@ -9,6 +9,7 @@
 #include <GfxRenderer.h>
 #include <HalStorage.h>
 #include <I18n.h>
+#include <JsonFileReader.h>
 #include <LibraryBuilder.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -21,6 +22,7 @@
 #include <strings.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -35,6 +37,7 @@
 #include "activities/ActivityManager.h"
 #include "activities/browser/OpdsBookBrowserActivity.h"
 #include "activities/home/BookActions.h"
+#include "network/HttpRequestDiagnostics.h"
 
 namespace {
 // Only Storyteller's plain ebook is downloaded: a read-aloud copy carries the
@@ -73,6 +76,66 @@ bool hasPlainEbook(const std::string& href) {
 namespace fui = freeink::ui;
 
 namespace {
+#if CROSSINK_OPDS_COVERS
+// The book's own record streams to the card and is read back through a
+// filter, so its size (the ebook manifest makes it tens of KB) never reaches
+// RAM. The cap only guards the card against a runaway reply.
+constexpr char BOOK_RECORD_PATH[] = "/.crosspoint/opds_book.json";
+constexpr size_t MAX_BOOK_RECORD_BYTES = 1024 * 1024;
+
+enum class BookRecordResult : uint8_t { OK, FAILED, REFUSED };
+
+BookRecordResult fetchBookRecord(const std::string& url, const OpdsServer& server,
+                                 const std::vector<HttpDownloader::Header>* headers, StorytellerBookInfo::Info& out) {
+  if (!Storage.ensureDirectoryExists("/.crosspoint")) return BookRecordResult::FAILED;
+  FsFile file;
+  if (!Storage.openFileForWrite("OPDS", BOOK_RECORD_PATH, file)) return BookRecordResult::FAILED;
+  // authorizationOrigin is a view: the string must outlive the request.
+  const std::string origin = UrlUtils::ensureProtocol(server.url);
+  HttpDownloader::DownloadOptions options;
+  options.transport = HttpDownloader::Transport::WOLFSSL;
+  options.authorizationOrigin = origin;
+  options.headers = headers;
+  size_t received = 0;
+  HttpRequestDiagnostics diagnostics;
+  const auto result = HttpDownloader::streamUrl(
+      url,
+      [&file, &received](const uint8_t* data, const size_t len) {
+        received += len;
+        return received <= MAX_BOOK_RECORD_BYTES && file.write(data, len) == len;
+      },
+      nullptr, server.username, server.password, options, &diagnostics);
+  file.close();
+  if (result != HttpDownloader::OK) {
+    Storage.remove(BOOK_RECORD_PATH);
+    LOG_ERR("OPDS", "Book record failed (%d, HTTP %d, %u bytes): %s", static_cast<int>(result), diagnostics.status,
+            static_cast<unsigned>(received), UrlUtils::forLog(url).c_str());
+    // A server without this route, or an account without the right to read
+    // records, answers every book the same way.
+    const int status = diagnostics.status;
+    return status == 401 || status == 403 || status == 404 || status == 405 ? BookRecordResult::REFUSED
+                                                                            : BookRecordResult::FAILED;
+  }
+  if (!Storage.openFileForRead("OPDS", BOOK_RECORD_PATH, file)) return BookRecordResult::FAILED;
+  JsonDocument filter;
+  StorytellerBookInfo::buildFilter(filter);
+  JsonDocument doc;
+  serialization::JsonFileReader reader(file);
+  const auto error = deserializeJson(doc, reader, DeserializationOption::Filter(filter));
+  file.close();
+  Storage.remove(BOOK_RECORD_PATH);
+  if (error || reader.failed()) {
+    LOG_ERR("OPDS", "Cannot read the book record (%u bytes): %s", static_cast<unsigned>(received),
+            reader.failed() ? "card read failed" : error.c_str());
+    return BookRecordResult::FAILED;
+  }
+  StorytellerBookInfo::fill(doc.as<JsonVariantConst>(), out);
+  LOG_INF("OPDS", "Book record: %u bytes (free %u, largest %u)", static_cast<unsigned>(received),
+          static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
+  return BookRecordResult::OK;
+}
+#endif
+
 // "1.2" or "14" (MB): tenths below 10 MB, whole numbers above.
 void formatMegabytes(const uint32_t bytes, char* out, const size_t capacity) {
   const uint32_t tenths = static_cast<uint32_t>(static_cast<uint64_t>(bytes) * 10 / (1024 * 1024));
@@ -1052,6 +1115,8 @@ void OpdsBookBrowserActivity::resetCovers() {
   // The description cover names an entry by index; a new list reuses them.
   descriptionCoverFor = -1;
   descriptionCoverTried = -1;
+  descriptionInfoFor = -1;
+  descriptionInfoTried = -1;
 }
 
 bool OpdsBookBrowserActivity::descriptionCoverWanted() const {
@@ -1067,6 +1132,140 @@ void OpdsBookBrowserActivity::releaseDescriptionCover() {
   RenderLock lock;
   descriptionCoverPixels.reset();
   descriptionCoverFor = -1;
+  descriptionInfo.reset();
+  descriptionInfoFor = -1;
+}
+
+bool OpdsBookBrowserActivity::descriptionInfoWanted() const {
+  if (!storytellerLibrary || descriptionInfoOff || !entries || selectorIndex < 0 ||
+      selectorIndex >= static_cast<int>(entryCount) || descriptionInfoTried == selectorIndex) {
+    return false;
+  }
+  const auto& book = entries[selectorIndex];
+  char uuid[37];
+  return book.type == OpdsEntryType::BOOK && StorytellerBookInfo::uuidFromEntryId(book.id, uuid);
+}
+
+void OpdsBookBrowserActivity::pumpDescriptionInfo() {
+  if (!descriptionInfoWanted() || descriptionInfoFor == selectorIndex) return;
+  // The cover first: the page is laid out around it and it is the slower fetch.
+  if (descriptionCoverWanted() && descriptionCoverFor != selectorIndex) return;
+  // A request holds the loop for a round trip: wait until the buttons rest.
+  if (millis() - lastInputMs < DESCRIPTION_COVER_IDLE_MS) return;
+  const int target = selectorIndex;
+  char uuid[37];
+  StorytellerBookInfo::uuidFromEntryId(entries[target].id, uuid);
+  // The catalog is <base>/opds/v1 (StorytellerLibrary::makeServer); the
+  // record sits beside it, under the same base, at /api/v2/books/<uuid>.
+  std::string url = UrlUtils::ensureProtocol(server.url);
+  constexpr std::string_view CATALOG = "/opds/v1";
+  if (url.size() >= CATALOG.size() && std::string_view(url).substr(url.size() - CATALOG.size()) == CATALOG) {
+    url.resize(url.size() - CATALOG.size());
+  }
+  url.append("/api/v2/books/").append(uuid);
+  if (ESP.getMaxAllocHeap() < DESCRIPTION_COVER_MIN_BLOCK) {
+    LOG_INF("OPDS", "Closing the catalog connection for a book record (largest block %u)",
+            static_cast<unsigned>(ESP.getMaxAllocHeap()));
+    catalogClient.reset();
+  }
+  if (!descriptionInfo) {
+    auto info = makeUniqueNoThrow<StorytellerBookInfo::Info>();
+    if (!info) {
+      LOG_ERR("OPDS", "Cannot allocate the book facts (%u bytes)",
+              static_cast<unsigned>(sizeof(StorytellerBookInfo::Info)));
+      descriptionInfoTried = static_cast<int16_t>(target);
+      return;
+    }
+    RenderLock lock;
+    descriptionInfo = std::move(info);
+  }
+  bool busy = false;
+  // descriptionInfoFor is not target here, so render() does not read the
+  // struct while it is filled.
+  const auto result = [&] {
+    OpdsDownloadQueue::NetworkGuard guard{OpdsDownloadQueue::NetworkGuard::NoWait{}};
+    busy = guard.busy();
+    return busy ? BookRecordResult::FAILED : fetchBookRecord(url, server, authHeaders.get(), *descriptionInfo);
+  }();
+  if (busy) return;  // a book is downloading: try once it is done
+  {
+    RenderLock lock;
+    if (result == BookRecordResult::REFUSED) {
+      LOG_INF("OPDS", "Book facts off for this visit (the server refused a book record)");
+      descriptionInfoOff = true;
+    }
+    if (state != BrowserState::DESCRIPTION || selectorIndex != target) return;  // moved on meanwhile
+    if (result == BookRecordResult::OK && !StorytellerBookInfo::empty(*descriptionInfo)) {
+      descriptionInfoFor = static_cast<int16_t>(target);
+    } else {
+      descriptionInfoTried = static_cast<int16_t>(target);
+    }
+  }
+  requestUpdate();
+}
+
+bool OpdsBookBrowserActivity::descriptionInfoLine(const size_t index, char* out, const size_t size) const {
+  if (!descriptionInfo || descriptionInfoFor != selectorIndex || size == 0) return false;
+  const auto& info = *descriptionInfo;
+  // Joins two parts with " · "; an empty part drops out.
+  const auto join = [out, size](const char* a, const char* b) {
+    snprintf(out, size, "%s%s%s", a, *a && *b ? " \xC2\xB7 " : "", b);
+  };
+  // Lines are built one at a time into `out`, so a render needs one line's
+  // buffer rather than the whole list. Most useful first: where the reader
+  // stands, what a download costs, then where the book belongs.
+  size_t found = 0;
+  for (int field = 0; field < 6; ++field) {
+    out[0] = '\0';
+    switch (field) {
+      case 0: {
+        // "Read" already says 100%, and 0% says nothing beside "To read".
+        char percent[8] = "";
+        const bool finished = info.percent >= 100 || strcasecmp(info.status, "Read") == 0;
+        if (info.percent > 0 && !finished) snprintf(percent, sizeof(percent), "%d%%", info.percent);
+        join(info.status, percent);
+        break;
+      }
+      case 1: {
+        char megabytes[12];
+        char sizeText[24] = "";
+        if (info.fileSizeBytes) {
+          // A book under 0.1 MB still shows as 0.1, not 0.0.
+          constexpr uint32_t TENTH_MB = 1024 * 1024 / 10 + 1;
+          formatMegabytes(std::max(info.fileSizeBytes, TENTH_MB), megabytes, sizeof(megabytes));
+          snprintf(sizeText, sizeof(sizeText), tr(STR_DOWNLOAD_SIZE_SO_FAR_MB_FORMAT), megabytes);
+        }
+        char pages[24] = "";
+        if (info.pageCount) {
+          snprintf(pages, sizeof(pages), tr(STR_BOOK_PAGES_FORMAT), static_cast<unsigned>(info.pageCount));
+        }
+        join(sizeText, pages);
+        break;
+      }
+      case 2:
+        snprintf(out, size, "%s", info.series);
+        break;
+      case 3:
+        if (info.collections[0]) snprintf(out, size, "%s: %s", tr(STR_STORYTELLER_COLLECTIONS), info.collections);
+        break;
+      case 4: {
+        char year[8] = "";
+        if (info.year) snprintf(year, sizeof(year), "%u", static_cast<unsigned>(info.year));
+        char language[sizeof(info.language)];
+        for (size_t i = 0; i < sizeof(language); ++i) {
+          language[i] = static_cast<char>(toupper(static_cast<unsigned char>(info.language[i])));
+        }
+        join(year, language);
+        break;
+      }
+      default:
+        if (info.tags[0]) snprintf(out, size, "%s: %s", tr(STR_STORYTELLER_TAGS), info.tags);
+        break;
+    }
+    if (out[0] && found++ == index) return true;
+  }
+  out[0] = '\0';
+  return false;
 }
 
 void OpdsBookBrowserActivity::pumpDescriptionCover() {
