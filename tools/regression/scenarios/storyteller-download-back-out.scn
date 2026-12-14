@@ -28,6 +28,7 @@ key BACK
 screen Currently Reading.*All books 20
 key DOWN
 key DOWN
+key DOWN
 key ENTER
 screen Fixture Author 30
 key BACK

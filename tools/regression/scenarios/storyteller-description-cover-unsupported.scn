@@ -26,7 +26,7 @@ shot list-without-covers
 key DOWN
 key DOWN
 key ENTER
-screen Mock Author.*Download 20
+screen « Back \| Download \|.*Mock Author 20
 log Covers off for this visit \(not supported by the server\) 20
 sleep 2
 shot description-without-cover

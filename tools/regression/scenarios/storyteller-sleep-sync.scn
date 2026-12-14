@@ -25,7 +25,7 @@ sleep 3
 key DOWN
 key DOWN
 key ENTER
-screen Fixture Author.*Download 20
+screen « Back \| Download \|.*Fixture Author 20
 key ENTER
 screen Open the book now\?.*Stay here.*Open 60
 key RIGHT

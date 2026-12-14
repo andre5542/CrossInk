@@ -150,6 +150,8 @@ void OpdsBookBrowserActivity::buildStorytellerMenu() {
   appendEntry(OpdsEntry{OpdsEntryType::NAVIGATION, tr(STR_STORYTELLER_ALL_BOOKS), "",
                         base + "/books?sort=title&order=asc", ""});
   appendEntry(OpdsEntry{OpdsEntryType::NAVIGATION, tr(STR_STORYTELLER_COLLECTIONS), "", base + "/collections", ""});
+  // Storyteller's reading statuses (To read, Reading, Read), per user.
+  appendEntry(OpdsEntry{OpdsEntryType::NAVIGATION, tr(STR_STORYTELLER_STATUS), "", base + "/statuses", ""});
   appendEntry(OpdsEntry{OpdsEntryType::NAVIGATION, tr(STR_LIBRARY_SERIES), "", base + "/series", ""});
   appendEntry(OpdsEntry{OpdsEntryType::NAVIGATION, tr(STR_STORYTELLER_AUTHORS), "", base + "/authors", ""});
   // The header search works from the menu without loading a feed first.
@@ -1078,6 +1080,14 @@ void OpdsBookBrowserActivity::pumpDescriptionCover() {
   // so stepping through books with Next stays quick.
   if (!ok && millis() - lastInputMs < DESCRIPTION_COVER_IDLE_MS) return;
   if (!ok) {
+    if (ESP.getMaxAllocHeap() < DESCRIPTION_COVER_MIN_BLOCK) {
+      // A cover needs its own TLS session and a JPEG decoder. On the C3 the
+      // catalog's kept-alive connection can leave too little room for both,
+      // so let it go; the next page or book reconnects.
+      LOG_INF("OPDS", "Closing the catalog connection for a cover (largest block %u)",
+              static_cast<unsigned>(ESP.getMaxAllocHeap()));
+      catalogClient.reset();
+    }
     bool busy = false;
     const auto result = [&] {
       OpdsDownloadQueue::NetworkGuard guard{OpdsDownloadQueue::NetworkGuard::NoWait{}};
@@ -1089,13 +1099,6 @@ void OpdsBookBrowserActivity::pumpDescriptionCover() {
     if (busy) return;  // a book is downloading over TLS: try once it is done
     ok = result == OpdsCoverCache::FetchResult::OK;
     if (result != OpdsCoverCache::FetchResult::NO_COVER) coverFailures = ok ? 0 : coverFailures + 1;
-    if (!ok && result != OpdsCoverCache::FetchResult::NO_COVER) {
-      // Covers never showed in the X3's lists (2026-12-13): note why on the
-      // card, with the memory left, so it can be looked at without a cable.
-      appendDownloadLog("cover failed (%s): free %u, largest %u",
-                        result == OpdsCoverCache::FetchResult::UNSUPPORTED ? "not supported" : "error",
-                        static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
-    }
     if (result == OpdsCoverCache::FetchResult::UNSUPPORTED || coverFailures >= COVER_MAX_FAILURES) {
       LOG_INF("OPDS", "Covers off for this visit (%s)",
               result == OpdsCoverCache::FetchResult::UNSUPPORTED ? "not supported by the server" : "repeated failures");

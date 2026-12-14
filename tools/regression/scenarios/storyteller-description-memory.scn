@@ -25,7 +25,7 @@ sleep 8
 key DOWN
 key DOWN
 key ENTER
-screen Fixture Author.*Download 20
+screen « Back \| Download \|.*Fixture Author 20
 heap-min-free 60000
 heap-min-block 50000
 key RIGHT x24
@@ -42,7 +42,7 @@ screen Open the book now\?.*Stay here.*Open 60
 key BACK
 screen Downloaded 20
 key ENTER
-screen Fixture Author.*Read 20
+screen « Back \| Read \|.*Fixture Author 20
 shot downloaded-desc
 heap-min-free 60000
 heap-min-block 50000

@@ -23,7 +23,7 @@ key ENTER
 screen Download all.*Big Book 30
 key DOWN
 key ENTER
-screen Big Book.*Download 20
+screen « Back \| Download \|.*Big Book 20
 key ENTER
 screen Downloading.*Big Book.*[1-9][0-9]*\.[0-9] of 16\.0 MB 60
 log SD write failed; resuming at byte [0-9]+ \(retry 4, 1 here\) 120

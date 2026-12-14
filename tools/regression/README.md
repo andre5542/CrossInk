@@ -51,7 +51,7 @@ A crash also writes `crash-backtrace.txt` (the backtrace resolved with
 | `storyteller-200mb-download` | Slow, not in the gate (about 15 minutes): a 200 MB book with a card write failing every 25 MB downloads whole, with memory flat |
 | `storyteller-card-write-reselect` | The card refuses four writes past 10 MB, then recovers: Back, then the same book again, carries on at 10 MB and the book is saved whole, with free memory as for a whole download |
 | `storyteller-card-write-retry` | As above, but with `Retry` on the error screen (which connects Wi-Fi first in the simulator) |
-| `storyteller-browse` | Storyteller root, All books, Collections, Authors |
+| `storyteller-browse` | Storyteller root, All books, Collections, Reading status (To read, Reading, Read), Authors |
 | `storyteller-download-back-out` | Download all, leave the list, open other lists while it runs; all 16 finish |
 | `storyteller-delete-downloaded` | Download a list, Delete downloaded, result dialog, list offers Download all again |
 | `storyteller-300-collection` | A 300-book collection in Storyteller's feed shape, paged; Download all; back out |
