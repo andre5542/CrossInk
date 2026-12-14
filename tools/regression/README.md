@@ -41,6 +41,8 @@ A crash also writes `crash-backtrace.txt` (the backtrace resolved with
 | `boot-home` | First boot, What's New, Home; memory after boot |
 | `settings-tour` | Every Settings tab and System > Device |
 | `library-empty` | Library, Sort and Menu popups |
+| `image-zoom` | EPUB reader with the side Down button set to Full-Page Image: a page without a picture says so, a JPEG picture opens full width in black and white and the button goes back to the page |
+| `image-zoom-png` | The same with a PNG picture and grayscale pictures on, checking the decode log and memory floors |
 | `library-grid-buttons` | Library grid of 11 recent books: front Left and Right move one book, holding Right jumps a page, the side buttons open Sort and the menu |
 | `sleep-wake` | Sleep from Home, wake with Power, back on Home |
 | `storyteller-big-download` | A 16 MB book downloads whole, with free memory staying above 100 KB the whole way |
