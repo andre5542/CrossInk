@@ -33,7 +33,7 @@ class JsonFileReader {
 
  private:
   FsFile& file;
-  uint8_t buffer[128];
+  uint8_t buffer[128] = {};
   size_t offset = 0;
   size_t size = 0;
   bool failed_ = false;

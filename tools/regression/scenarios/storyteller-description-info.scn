@@ -1,0 +1,53 @@
+# A Storyteller book's description page shows a few facts from the book's own
+# record beside and under the cover (Andre, 2026-12-14: "size in mb,
+# collections it's part of, status ... As long as it doesn't overwhelm the
+# screen"): reading status and position, download size and pages, series,
+# collections, year and language, tags. The record is one request per book
+# opened, after the cover; it is about 45 KB here (the ebook manifest), so it
+# streams to the card and only the facts are kept. One book has a long
+# summary, the next a one-line one.
+@tags gate
+@storyteller --collection 40 --page-size 50 --covers --mixed-summaries
+@timeout 240
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Big collection 30
+key ENTER
+screen Storyteller  1-25 of 40.*Download all \(25\) 45
+key DOWN
+key DOWN
+key ENTER
+screen « Back \| Download \|.*Mock Author 20
+log Description cover [0-9]+x[0-9]+ 20
+log Book record: [0-9]+ bytes 20
+sleep 2
+shot long-summary-facts
+heap-min-free 60000
+heap-min-block 50000
+key RIGHT
+wait Book record: [0-9]+ bytes 20
+sleep 2
+shot short-summary-facts
+key RIGHT
+wait Book record: [0-9]+ bytes 20
+sleep 2
+shot third-book-facts
+key BACK
+screen Storyteller  1-25 of 40 20
+sleep 2
+heap-min-free 60000
+heap-min-block 50000
+expect-no Cannot read the book record
+expect-no Book record failed

@@ -269,7 +269,8 @@ void OpdsBookBrowserActivity::loop() {
 #if CROSSINK_OPDS_COVERS
   if (state == BrowserState::DESCRIPTION && uiReady) {
     pumpDescriptionCover();
-  } else if (state != BrowserState::DESCRIPTION && descriptionCoverPixels) {
+    pumpDescriptionInfo();
+  } else if (state != BrowserState::DESCRIPTION && (descriptionCoverPixels || descriptionInfo)) {
     releaseDescriptionCover();  // only while a description page is open
   }
 #endif
@@ -667,6 +668,19 @@ void OpdsBookBrowserActivity::buildDescriptionScreen(UiApp::ScreenType& screen) 
   // while the cover loads and goes if it fails; a screen too short for it
   // (landscape) keeps the text-only layout.
   const int16_t coverBlock = static_cast<int16_t>(DESCRIPTION_COVER_HEIGHT + gap);
+  const int16_t smallLh = screen.target().lineHeight(theme.smallText.font);
+  // Facts from `first` on, as full-width lines under what is drawn so far,
+  // lined up with what is above them (`inset` from the edge).
+  const auto drawFactsBelow = [&](const size_t first, const size_t most, const int16_t inset) {
+    char fact[INFO_LINE_BYTES];
+    size_t shown = 0;
+    while (shown < most && descriptionInfoLine(first + shown, fact, sizeof(fact))) ++shown;
+    for (size_t i = 0; i < shown; ++i) {
+      descriptionInfoLine(first + i, fact, sizeof(fact));
+      screen.target().text(screen.takeTop(smallLh, i + 1 == shown ? gap : 0).inset(fui::Insets{0, inset, 0, inset}),
+                           fact, theme.smallText);
+    }
+  };
   if (descriptionCoverWanted() && screen.body().height >= coverBlock + lh * 4 + theme.rowHeight) {
     const fui::Rect top = screen.takeTop(DESCRIPTION_COVER_HEIGHT, gap).inset(fui::Insets{0, gap, 0, gap});
     const fui::Rect cover{top.x, top.y, DESCRIPTION_COVER_WIDTH, top.height};
@@ -679,19 +693,33 @@ void OpdsBookBrowserActivity::buildDescriptionScreen(UiApp::ScreenType& screen) 
     title.maxLines = 4;
     const int16_t titleHeight = fui::measureWrappedText(screen.target(), book.title.c_str(), title, textWidth).height;
     screen.target().text(fui::Rect{textX, top.y, textWidth, titleHeight}, book.title.c_str(), title);
+    int16_t y = static_cast<int16_t>(top.y + titleHeight + gap);
     if (!book.author.empty()) {
       fui::TextStyle author = theme.smallText;
       author.maxLines = 2;
       const int16_t authorHeight =
           fui::measureWrappedText(screen.target(), book.author.c_str(), author, textWidth).height;
-      screen.target().text(fui::Rect{textX, static_cast<int16_t>(top.y + titleHeight + gap), textWidth, authorHeight},
-                           book.author.c_str(), author);
+      screen.target().text(fui::Rect{textX, y, textWidth, authorHeight}, book.author.c_str(), author);
+      y = static_cast<int16_t>(y + authorHeight + gap);
     }
+    // The book's facts (status, size, series, ...) fill the space beside the
+    // cover, one short line each; what does not fit goes under the cover, two
+    // lines at most, so the summary keeps the rest of the page.
+    char fact[INFO_LINE_BYTES];
+    size_t index = 0;
+    for (; y + smallLh <= top.y + top.height && descriptionInfoLine(index, fact, sizeof(fact)); ++index) {
+      screen.target().text(fui::Rect{textX, y, textWidth, smallLh}, fact, theme.smallText);
+      y = static_cast<int16_t>(y + smallLh);
+    }
+    drawFactsBelow(index, 2, gap);  // under the cover
   } else
 #endif
   {
     screen.target().text(screen.takeTop(lh * 2, gap), book.title.c_str(), title);
     if (!book.author.empty()) screen.target().text(screen.takeTop(lh, gap), book.author.c_str(), theme.smallText);
+#if CROSSINK_OPDS_COVERS
+    drawFactsBelow(0, 2, 0);  // under the author, at its edge
+#endif
   }
   const fui::Rect body = screen.body().inset(fui::Insets{0, gap, 0, gap});
   if (descriptionWidth != body.width) {
