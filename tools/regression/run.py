@@ -55,6 +55,8 @@ Header lines, before the first step:
                                list as a plain catalog (OPDS Browser, live, not the demo)
   @library-grid <count>        put <count> fixture books on the card, all in recent books,
                                with the library showing them as a grid
+  @reader-book <fixture.epub>  put one fixture book on the card as the only recent book
+  @settings <json object>      merge these values into the reader's settings file
   @wifi                        offer one open Wi-Fi network
   @ota-fixture                 serve GitHub-shaped release feeds for Check for Updates
   @env KEY=VALUE               extra simulator environment
@@ -305,6 +307,8 @@ class Scenario:
     known_issue: str = ""
     opds: bool = False
     library_grid: int = 0
+    reader_book: str = ""
+    settings: dict = field(default_factory=dict)
     smoke: list | None = None
     steps: list = field(default_factory=list)  # (line number, text)
 
@@ -331,6 +335,10 @@ def load_scenario(path: Path) -> Scenario:
                 sc.opds = True
             elif head == "library-grid":
                 sc.library_grid = int(rest)
+            elif head == "reader-book":
+                sc.reader_book = rest
+            elif head == "settings":
+                sc.settings.update(json.loads(rest))
             elif head == "wifi":
                 sc.wifi = True
             elif head == "ota-fixture":
@@ -418,6 +426,28 @@ def seed_library_grid(sd: Path, count: int) -> None:
     state.mkdir(parents=True, exist_ok=True)
     (state / "recent.json").write_text(json.dumps({"books": recent}))
     (state / "crossink-settings.json").write_text(json.dumps({"recentBooksView": 1, "librarySortMethod": 4}))
+
+
+def seed_reader_book(sd: Path, fixture: str) -> None:
+    """One fixture book on the card as the only recent book, so Home opens on it."""
+    books = sd / "Books"
+    books.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(FIXTURE_BOOKS / fixture, books / fixture)
+    state = sd / ".crosspoint"
+    state.mkdir(parents=True, exist_ok=True)
+    title = Path(fixture).stem
+    (state / "recent.json").write_text(json.dumps({"books": [
+        {"path": f"/Books/{fixture}", "title": title, "author": "Fixture Author", "coverBmpPath": "",
+         "coverState": 0}]}))
+
+
+def merge_settings(sd: Path, values: dict) -> None:
+    """Add `values` to the reader's settings file."""
+    path = sd / ".crosspoint" / "crossink-settings.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    current = json.loads(path.read_text()) if path.exists() else {}
+    current.update(values)
+    path.write_text(json.dumps(current))
 
 
 def seed_opds_catalog(sd: Path, base_url: str) -> None:
@@ -600,6 +630,10 @@ def run_scenario(sc: Scenario, args, program: Path, out_root: Path) -> Result:
         try:
             if sc.library_grid:
                 seed_library_grid(sd, sc.library_grid)
+            if sc.reader_book:
+                seed_reader_book(sd, sc.reader_book)
+            if sc.settings:
+                merge_settings(sd, sc.settings)
             if sc.wifi:
                 env.setdefault("CROSSPOINT_SIM_WIFI_NETWORKS", "regression-wifi:-40:open")
             if sc.storyteller is not None:

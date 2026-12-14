@@ -16,6 +16,11 @@ class ImageBlock final : public Block {
   int16_t getWidth() const { return width; }
   int16_t getHeight() const { return height; }
 
+  // The same image drawn at another size, for the reader's full-page image
+  // view. The copy keeps its own pixel cache files, so the page's cached
+  // image stays valid, and its failures do not mark the page image as failed.
+  std::unique_ptr<ImageBlock> resizedCopy(int16_t newWidth, int16_t newHeight) const;
+
   void prepareCache(bool grayscale) const;
   bool hasValidCache(bool grayscale) const;
   bool needsDecode(bool grayscale) const;
@@ -44,6 +49,10 @@ class ImageBlock final : public Block {
   std::string sourcePath;
   int16_t width;
   int16_t height;
+  bool resized = false;
+
+  std::string cachePath(bool grayscale) const;
+  void noteFailure(bool grayscale) const;
 
   static void* extractContext;
   static ExtractFn extractFn;

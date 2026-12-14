@@ -58,6 +58,7 @@
 #include "EpubReaderUtils.h"
 #include "GlobalActions.h"
 #include "HyphenationPackStore.h"
+#include "ImageZoomActivity.h"
 #include "KOReaderCredentialStore.h"
 #include "KOReaderSyncActivity.h"
 #include "LookedUpWordsActivity.h"
@@ -5781,6 +5782,9 @@ void EpubReaderActivity::executeReaderQuickAction(CrossPointSettings::LONG_PRESS
     case CrossPointSettings::LONG_MENU_FOOTNOTES:
       executeFootnoteQuickAction();
       break;
+    case CrossPointSettings::LONG_MENU_IMAGE_ZOOM:
+      openImageZoom();
+      break;
     case CrossPointSettings::LONG_MENU_FILE_BROWSER:
       activityManager.goToFileBrowser(epub ? epub->getPath() : "");
       break;
@@ -5893,6 +5897,9 @@ bool EpubReaderActivity::handleShortcutAction(const uint8_t rawAction) {
     case CrossPointSettings::SHORT_PWRBTN::FOOTNOTES:
       executeFootnoteQuickAction();
       return true;
+    case CrossPointSettings::SHORT_PWRBTN::IMAGE_ZOOM:
+      openImageZoom();
+      return true;
     case CrossPointSettings::SHORT_PWRBTN::FILE_BROWSER:
       executeReaderQuickAction(CrossPointSettings::LONG_MENU_FILE_BROWSER);
       return true;
@@ -6003,6 +6010,9 @@ bool EpubReaderActivity::handleShortcutAction(const CrossPointSettings::SHORT_PW
       return true;
     case CrossPointSettings::SHORT_PWRBTN::FOOTNOTES:
       executeFootnoteQuickAction();
+      return true;
+    case CrossPointSettings::SHORT_PWRBTN::IMAGE_ZOOM:
+      openImageZoom();
       return true;
     case CrossPointSettings::SHORT_PWRBTN::TOGGLE_HOME_BUTTON_IN_READER:
       toggleHomeButtonInReader();
@@ -6129,6 +6139,74 @@ void EpubReaderActivity::openFootnoteSelect(const bool returnToReaderMenu) {
   }
 }
 
+void EpubReaderActivity::openImageZoom() {
+  clearPendingManualPageTurns();
+  std::unique_ptr<ImageBlock> zoomed;
+  int drawX = 0;
+  int drawY = 0;
+  bool pageHasImage = false;
+  {
+    RenderLock lock(*this);
+    std::unique_ptr<Page> page;
+    if (section) page = section->loadPageFromSectionFile();
+    // The biggest picture on the page is the one a reader wants to see larger.
+    const ImageBlock* largest = nullptr;
+    int64_t largestArea = 0;
+    if (page) {
+      for (const auto& element : page->elements) {
+        if (element->getTag() != TAG_PageImage) continue;
+        const auto& block = static_cast<const PageImage&>(*element).getImageBlock();
+        const int64_t area = static_cast<int64_t>(block.getWidth()) * block.getHeight();
+        if (area > largestArea) {
+          largestArea = area;
+          largest = &block;
+        }
+      }
+    }
+    if (largest) {
+      pageHasImage = true;
+      int top = 0;
+      int right = 0;
+      int bottom = 0;
+      int left = 0;
+      renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+      const int boxWidth = renderer.getScreenWidth() - left - right;
+      const int boxHeight = renderer.getScreenHeight() - top - bottom;
+      int width = 0;
+      int height = 0;
+      if (ImageZoomActivity::fitInside(largest->getWidth(), largest->getHeight(), boxWidth, boxHeight, width, height)) {
+        drawX = left + (boxWidth - width) / 2;
+        drawY = top + (boxHeight - height) / 2;
+        zoomed = largest->resizedCopy(static_cast<int16_t>(width), static_cast<int16_t>(height));
+      }
+    }
+    // The page (and its text blocks) is released here, before the bigger
+    // picture is decoded.
+  }
+
+  if (!zoomed) {
+    if (!pageHasImage) {
+      drawToast(renderer, tr(STR_NO_IMAGE_ON_PAGE));
+      delay(1000);
+    }
+    requestUpdate();
+    return;
+  }
+
+  auto viewer = makeUniqueNoThrow<ImageZoomActivity>(renderer, mappedInput, std::move(zoomed), drawX, drawY,
+                                                     SETTINGS.imageGrayscale != 0);
+  if (!viewer) {
+    LOG_ERR("ZOOM", "OOM allocating the full-page image screen");
+    requestUpdate();
+    return;
+  }
+  pauseReadingPaceTimer("image_zoom");
+  startActivityForResult(std::move(viewer), [this](const ActivityResult&) {
+    resumeReadingPaceTimer("image_zoom");
+    requestUpdate();
+  });
+}
+
 void EpubReaderActivity::executeFootnoteQuickAction(const bool suppressInitialPowerRelease) {
   clearPendingManualPageTurns();
   if (footnoteDepth > 0 && SETTINGS.pwrBtnFootnoteBack) {
@@ -6202,6 +6280,9 @@ bool EpubReaderActivity::executeShortPowerButtonAction() {
       return true;
     case CrossPointSettings::SHORT_PWRBTN::FOOTNOTES:
       executeFootnoteQuickAction();
+      return true;
+    case CrossPointSettings::SHORT_PWRBTN::IMAGE_ZOOM:
+      openImageZoom();
       return true;
     case CrossPointSettings::SHORT_PWRBTN::FILE_BROWSER:
       executeReaderQuickAction(CrossPointSettings::LONG_MENU_FILE_BROWSER);
@@ -6325,6 +6406,9 @@ bool EpubReaderActivity::executeLongPowerButtonAction() {
       return true;
     case CrossPointSettings::SHORT_PWRBTN::FOOTNOTES:
       executeFootnoteQuickAction(/*suppressInitialPowerRelease=*/true);
+      return true;
+    case CrossPointSettings::SHORT_PWRBTN::IMAGE_ZOOM:
+      openImageZoom();
       return true;
     case CrossPointSettings::SHORT_PWRBTN::FILE_BROWSER:
       executeReaderQuickAction(CrossPointSettings::LONG_MENU_FILE_BROWSER);

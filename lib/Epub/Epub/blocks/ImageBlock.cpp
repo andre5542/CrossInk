@@ -38,11 +38,13 @@ void ImageBlock::setExtractor(void* context, ExtractFn extract, SeedCacheFn seed
 
 namespace {
 
-std::string getCachePath(const std::string& imagePath, const bool grayscale) {
+std::string getCachePath(const std::string& imagePath, const bool grayscale, const bool resized = false) {
   // Never resize or reinterpret already-quantized pixels. Gray revision 4
   // invalidates old resized optimizer pixels; mono stores only 0/3 endpoints.
+  // The full-page view's copy has its own files beside the page's.
   const size_t dotPos = imagePath.rfind('.');
-  const char* suffix = grayscale ? "_gray_v4.pxc" : "_mono_v1.pxc";
+  const char* suffix =
+      resized ? (grayscale ? "_zoom_gray_v1.pxc" : "_zoom_mono_v1.pxc") : (grayscale ? "_gray_v4.pxc" : "_mono_v1.pxc");
   return (dotPos != std::string::npos ? imagePath.substr(0, dotPos) : imagePath) + suffix;
 }
 
@@ -419,10 +421,27 @@ bool renderFromCache(GfxRenderer& renderer, const std::string& cachePath, int x,
 
 }  // namespace
 
+std::unique_ptr<ImageBlock> ImageBlock::resizedCopy(const int16_t newWidth, const int16_t newHeight) const {
+  auto* copy = new (std::nothrow) ImageBlock(imagePath, sourcePath, newWidth, newHeight);
+  if (!copy) {
+    LOG_ERR("IMG", "Could not allocate the resized image %dx%d", newWidth, newHeight);
+    return nullptr;
+  }
+  copy->resized = true;
+  return std::unique_ptr<ImageBlock>(copy);
+}
+
+std::string ImageBlock::cachePath(const bool grayscale) const { return getCachePath(imagePath, grayscale, resized); }
+
+void ImageBlock::noteFailure(const bool grayscale) const {
+  // A failed resized copy (for example, out of memory at the bigger size)
+  // must not turn the page's image into a placeholder for the session.
+  if (!resized) rememberImageFailure(imagePath, grayscale);
+}
+
 bool ImageBlock::hasValidCache(const bool grayscale) const {
-  const auto cachePath = getCachePath(imagePath, grayscale);
   FsFile cacheFile;
-  if (!Storage.openFileForRead("IMG", cachePath, cacheFile)) {
+  if (!Storage.openFileForRead("IMG", cachePath(grayscale), cacheFile)) {
     return false;
   }
 
@@ -438,12 +457,13 @@ void ImageBlock::prepareCache(const bool grayscale) const {
     return;
   }
   if (sourcePath.empty()) return;
-  const std::string cache = getCachePath(imagePath, grayscale);
+  const std::string cache = cachePath(grayscale);
   // Seed/extract replaces this path's PXC payload. Invalidate before it is
   // regenerated so a retained previous payload cannot outlive that write.
   invalidateRetainedPxcPath(cache);
-  // Bundled optimizer pixels are already four-level output, not luminance.
-  if (grayscale && seedCacheFn) {
+  // Bundled optimizer pixels are already four-level output, not luminance,
+  // at the page's size only.
+  if (grayscale && seedCacheFn && !resized) {
     Storage.remove((cache + ".optimizer.tmp").c_str());
     if (seedCacheFn(extractContext, sourcePath.c_str(), width, height, cache.c_str())) return;
   }
@@ -524,8 +544,8 @@ bool ImageBlock::render(GfxRenderer& renderer, const int x, const int y, const b
 
   // Inverted pages have no grayscale overlay; use the monochrome cache.
   const bool grayscale = imageGrayscale && !renderer.isDisplayInverted();
-  std::string cachePath = getCachePath(imagePath, grayscale);
-  if (renderFromCache(renderer, cachePath, x, y, width, height, grayscale)) {
+  const std::string pixelCachePath = cachePath(grayscale);
+  if (renderFromCache(renderer, pixelCachePath, x, y, width, height, grayscale)) {
     renderer.preserveImagePolarity(x, y, width, height);
     return true;  // Successfully rendered from cache
   }
@@ -539,7 +559,7 @@ bool ImageBlock::render(GfxRenderer& renderer, const int x, const int y, const b
   // Regenerating after a cache read failure can choose a different low-memory
   // fallback. Let the reader discard the whole gray pass instead.
   if (renderer.getRenderMode() != GfxRenderer::BW) {
-    LOG_ERR("IMG", "Grayscale cache replay failed: %s", cachePath.c_str());
+    LOG_ERR("IMG", "Grayscale cache replay failed: %s", pixelCachePath.c_str());
     return false;
   }
 
@@ -551,7 +571,7 @@ bool ImageBlock::render(GfxRenderer& renderer, const int x, const int y, const b
       source = loadFn(extractContext, sourcePath.c_str(), sourceSize);
     if (!source && extractFn && !extractFn(extractContext, sourcePath.c_str(), imagePath.c_str())) {
       LOG_ERR("IMG", "Image extraction failed: %s", sourcePath.c_str());
-      rememberImageFailure(imagePath, grayscale);
+      noteFailure(grayscale);
       renderPlaceholder(renderer, x, y, foregroundBlack);
       return true;
     }
@@ -563,7 +583,7 @@ bool ImageBlock::render(GfxRenderer& renderer, const int x, const int y, const b
     file.close();
     if (fileSize == 0) {
       LOG_ERR("IMG", "Missing or empty image: %s", imagePath.c_str());
-      rememberImageFailure(imagePath, grayscale);
+      noteFailure(grayscale);
       renderPlaceholder(renderer, x, y, foregroundBlack);
       return true;
     }
@@ -584,14 +604,14 @@ bool ImageBlock::render(GfxRenderer& renderer, const int x, const int y, const b
   if (fullyOnScreen) {
     // The decoder will replace this PXC path. Drop any retained payload first
     // so the next grayscale pass cannot draw its previous generation.
-    invalidateRetainedPxcPath(cachePath);
-    config.cachePath = cachePath;  // Enable caching during decode
+    invalidateRetainedPxcPath(pixelCachePath);
+    config.cachePath = pixelCachePath;  // Enable caching during decode
   }
 
   ImageToFramebufferDecoder* decoder = ImageDecoderFactory::getDecoder(imagePath);
   if (!decoder) {
     LOG_ERR("IMG", "No decoder found for image: %s", imagePath.c_str());
-    rememberImageFailure(imagePath, grayscale);
+    noteFailure(grayscale);
     renderPlaceholder(renderer, x, y, foregroundBlack);
     return true;
   }
@@ -599,7 +619,7 @@ bool ImageBlock::render(GfxRenderer& renderer, const int x, const int y, const b
   bool success = decoder->decodeToFramebuffer(imagePath, renderer, config);
   if (!success) {
     LOG_ERR("IMG", "Failed to decode image: %s", imagePath.c_str());
-    rememberImageFailure(imagePath, grayscale);
+    noteFailure(grayscale);
     renderPlaceholder(renderer, x, y, foregroundBlack);
     return true;
   }

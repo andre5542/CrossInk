@@ -5450,9 +5450,17 @@ class SimulatorSmokeTest {
       fail("Quick Actions is missing from the Power + Up chord setting");
     }
     if (CrossPointSettings::HOME_READER != 36 || CrossPointSettings::SELECT_CHAPTER != 38 ||
-        CrossPointSettings::SHORT_PWRBTN_COUNT != 41 || CrossPointSettings::CHORD_HOME_READER != 32 ||
-        CrossPointSettings::CHORD_SELECT_CHAPTER != 34 || CrossPointSettings::POWER_CHORD_ACTION_COUNT != 37) {
+        CrossPointSettings::SHORT_PWRBTN_COUNT != 42 || CrossPointSettings::CHORD_HOME_READER != 32 ||
+        CrossPointSettings::CHORD_SELECT_CHAPTER != 34 || CrossPointSettings::POWER_CHORD_ACTION_COUNT != 38) {
       fail("Home/Reader changed persisted shortcut IDs or counts");
+    }
+    if (CrossPointSettings::IMAGE_ZOOM != 41 || CrossPointSettings::CHORD_IMAGE_ZOOM != 37 ||
+        CrossPointSettings::LONG_MENU_IMAGE_ZOOM != 30 ||
+        static_cast<uint8_t>(ButtonShortcutController::ChordAction::ImageZoom) !=
+            CrossPointSettings::CHORD_IMAGE_ZOOM ||
+        QuickActions::actionLabel(CrossPointSettings::IMAGE_ZOOM) != StrId::STR_IMAGE_ZOOM ||
+        !QuickActions::isQuickActionSlotActionAvailable(CrossPointSettings::IMAGE_ZOOM)) {
+      fail("Full-page image shortcut IDs or label changed");
     }
     if (QuickActions::actionLabel(CrossPointSettings::HOME_READER) != StrId::STR_HOME_READER) {
       fail("Home/Reader shortcut label mismatch");
