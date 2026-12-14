@@ -43,6 +43,7 @@
 #include "BookStatsActivity.h"
 #include "BookStatsTracking.h"
 #include "ClipSelectionActivity.h"
+#include "ClipSelectionPaging.h"
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
@@ -5323,7 +5324,14 @@ void EpubReaderActivity::startClipSelection(const DictionaryClippingRequest* dic
       }
     }
     const int lineHeight = renderer.getLineHeight(readerFontId);
-    const int pagesToLoad = std::min(3, section->pageCount - startPage);
+    // Three pages of text. A page that is only a picture has no words to
+    // select, so it does not count: otherwise a full-page picture would cut
+    // the selection short one page after it.
+    static constexpr int CLIP_TEXT_PAGES = 3;
+    static constexpr int CLIP_MAX_SCANNED_PAGES = 6;
+    const int pagesToLoad =
+        std::min(dictionaryRequest ? CLIP_TEXT_PAGES : CLIP_MAX_SCANNED_PAGES, section->pageCount - startPage);
+    int textPagesLoaded = 0;
     static constexpr size_t MAX_CLIP_SELECTION_WORDS = 240;
     static constexpr uint32_t CLIP_SELECTION_WORD_RESERVE_HEADROOM = 16U * 1024U;
     static constexpr size_t CLIP_SELECTION_INITIAL_TEXT_RESERVE = 4U * 1024U;
@@ -5346,8 +5354,9 @@ void EpubReaderActivity::startClipSelection(const DictionaryClippingRequest* dic
     bool textPoolLimitLogged = false;
     bool textPoolFull = false;
 
-    for (int pageIdx = 0; pageIdx < pagesToLoad; ++pageIdx) {
+    for (int pageIdx = 0; pageIdx < pagesToLoad && textPagesLoaded < CLIP_TEXT_PAGES; ++pageIdx) {
       if (textPoolFull) break;
+      const size_t wordsBeforePage = wordStore.words.size();
       section->currentPage = startPage + pageIdx;
       auto page = section->loadPage(section->currentPage);
       if (!page) break;
@@ -5511,10 +5520,12 @@ void EpubReaderActivity::startClipSelection(const DictionaryClippingRequest* dic
           word.hasSpaceBefore = wordHasSpaceBefore;
           word.followsWordInBlock = followsWordInBlock;
           word.trackingJoinSlack = trackingJoinSlack;
+          word.lineJustified = block.getBlockStyle().alignment == CssTextAlign::Justify;
           wordStore.words.push_back(word);
         }
         return !textPoolFull && wordStore.words.size() < maxSelectableWords;
       });
+      if (wordStore.words.size() > wordsBeforePage) ++textPagesLoaded;
       MemoryBudget::logHeapShape("clip.after_word_store");
     }
 
@@ -5525,6 +5536,8 @@ void EpubReaderActivity::startClipSelection(const DictionaryClippingRequest* dic
       return word.textLength > 0 && text[word.textLength - 1] == '-';
     };
     const int indentThreshold = renderer.getLineHeight(readerFontId) / 2;
+    const int columnRight = ClipSelectionPaging::justifiedColumnRight(wordStore.words);
+    const int shortLineSlack = std::max(4, renderer.getLineHeight(readerFontId) / 4);
     int previousLineFirstIdx = -1;
     for (int i = 0; i < static_cast<int>(wordStore.words.size()); ++i) {
       const bool newLine = i == 0 || wordStore.words[i].pageIdx != wordStore.words[i - 1].pageIdx ||
@@ -5535,7 +5548,13 @@ void EpubReaderActivity::startClipSelection(const DictionaryClippingRequest* dic
       const bool byIndent = !byEmSpace && previousLineFirstIdx >= 0 &&
                             wordStore.words[i].x > wordStore.words[previousLineFirstIdx].x + indentThreshold &&
                             !endsWithHyphen(wordStore.words[i - 1]);
-      if (byEmSpace || byIndent) {
+      // A paragraph that opens a page (after a page break or a picture page)
+      // shows no spacing or indent there; the short last line before it does.
+      const bool afterPageBreak =
+          !byEmSpace && !byIndent && i > 0 && wordStore.words[i].pageIdx != wordStore.words[i - 1].pageIdx &&
+          !endsWithHyphen(wordStore.words[i - 1]) &&
+          ClipSelectionPaging::endsJustifiedParagraph(wordStore.words[i - 1], columnRight, shortLineSlack);
+      if (byEmSpace || byIndent || afterPageBreak) {
         wordStore.words[i].paragraphStart = true;
       }
       previousLineFirstIdx = i;
