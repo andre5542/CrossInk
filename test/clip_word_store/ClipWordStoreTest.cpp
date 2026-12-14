@@ -168,6 +168,39 @@ TEST(ClipSelectionPaging, HoldEndsOnTheLastWordOfAUnitOnceTheStartIsMarked) {
   EXPECT_EQ(target(4, HoldStep::Word, false), 3);
 }
 
+TEST(ClipSelectionPaging, ReadsAParagraphEndFromAShortJustifiedLine) {
+  std::vector<WordRef> words(3);
+  for (auto& word : words) {
+    word.lineJustified = true;
+    word.w = 40;
+  }
+  words[0].x = 400;  // ends at the column edge: a full justified line
+  words[1].x = 300;  // ends 100 px short: a paragraph's last line
+  words[2].x = 420;
+  words[2].lineIsRtl = true;  // right-to-left lines are left alone
+  const int right = ClipSelectionPaging::justifiedColumnRight(words);
+  EXPECT_EQ(right, 440);
+  EXPECT_FALSE(ClipSelectionPaging::endsJustifiedParagraph(words[0], right, 8));
+  EXPECT_TRUE(ClipSelectionPaging::endsJustifiedParagraph(words[1], right, 8));
+  words[1].lineJustified = false;  // ragged-right text ends short on every line
+  EXPECT_FALSE(ClipSelectionPaging::endsJustifiedParagraph(words[1], right, 8));
+  words[2].lineIsRtl = false;
+  words[2].lineJustified = false;
+  EXPECT_EQ(ClipSelectionPaging::justifiedColumnRight({words[1], words[2]}), 0);
+}
+
+TEST(ClipSelectionPaging, HoldKeepsMovingByLinePastTheLastLoadedParagraph) {
+  const auto words = holdStepWords();
+  const uint16_t order[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+  using ClipSelectionPaging::HoldStep;
+  // Word 8 starts the last loaded paragraph; its next line (10, page 2) has no
+  // paragraph flag, so the hold moves there instead of staying put.
+  EXPECT_EQ(ClipSelectionPaging::holdStepTarget(words, order, std::size(order), 8, HoldStep::Paragraph, true, false),
+            10);
+  EXPECT_EQ(ClipSelectionPaging::holdStepTarget(words, order, std::size(order), 10, HoldStep::Paragraph, true, false),
+            10);
+}
+
 TEST(ClipSelectionPaging, ReadsParagraphFlagsOnRightToLeftLinesAndFallsBackForBadSettings) {
   std::vector<WordRef> words(4);
   for (size_t i = 0; i < words.size(); ++i) {

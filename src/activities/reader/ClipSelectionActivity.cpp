@@ -362,8 +362,10 @@ void ClipSelectionActivity::loop() {
   auto holdTarget = [this, holdStep](const bool forward) {
     const int target = ClipSelectionPaging::holdStepTarget(wordStore.words, readingOrder.data(), readingOrderSize,
                                                            cursorIdx, holdStep, forward, startMarkIdx != -1);
-    LOG_INF("CLIP", "Hold %s by step %u: word %d -> %d", forward ? "forward" : "back", static_cast<unsigned>(holdStep),
-            cursorIdx, target);
+    const WordRef& landed = wordStore.words[readingOrder[target]];
+    LOG_INF("CLIP", "Hold %s by step %u: word %d -> %d (%.*s, page %d)", forward ? "forward" : "back",
+            static_cast<unsigned>(holdStep), cursorIdx, target, static_cast<int>(landed.textLength),
+            wordStore.text(landed), static_cast<int>(landed.pageIdx));
     return target;
   };
   buttonNavigator.onRelease({Button::Left}, [this, &moveCursor] {

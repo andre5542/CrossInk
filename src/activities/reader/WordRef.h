@@ -25,6 +25,7 @@ struct WordRef {
   bool hasSpaceBefore : 1 = false;
   bool followsWordInBlock : 1 = false;
   uint8_t trackingJoinSlack : 2 = 0;
+  bool lineJustified : 1 = false;  // laid out justified: only a paragraph's last line stops short
   uint32_t sourceStart = UINT32_MAX;
   uint32_t sourceEnd = UINT32_MAX;
 };

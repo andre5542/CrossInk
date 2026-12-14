@@ -67,6 +67,24 @@ inline HoldStep holdStepFromSetting(const uint8_t value) {
 
 inline bool sameLine(const WordRef& a, const WordRef& b) { return a.pageIdx == b.pageIdx && a.y == b.y; }
 
+// The right edge of the text column: where justified lines end. 0 when no
+// left-to-right justified text is loaded.
+inline int justifiedColumnRight(const std::vector<WordRef>& words) {
+  int right = 0;
+  for (const WordRef& word : words) {
+    if (word.lineJustified && !word.lineIsRtl && word.x + word.w > right) right = word.x + word.w;
+  }
+  return right;
+}
+
+// True when lastWord ends the last line of a justified paragraph. Justified
+// lines run to the column's right edge, except a paragraph's last line, which
+// stops short. Used where a page break hides the paragraph spacing.
+inline bool endsJustifiedParagraph(const WordRef& lastWord, const int columnRight, const int slack) {
+  return columnRight > 0 && lastWord.lineJustified && !lastWord.lineIsRtl &&
+         lastWord.x + lastWord.w < columnRight - slack;
+}
+
 // True when orderIdx is the first word, in reading order, of a unit of the
 // given step. Words outside the loaded range never start a unit.
 inline bool startsUnit(const std::vector<WordRef>& words, const uint16_t* readingOrder, const size_t readingOrderSize,
@@ -125,7 +143,13 @@ inline int holdStepTarget(const std::vector<WordRef>& words, const uint16_t* rea
   if (forward) {
     if (!selectingEnd) {
       const int next = nextStartAfter(cursorIdx);
-      return next < total ? next : cursorIdx;
+      if (next < total) return next;
+      // The next paragraph or page is past the loaded text: keep moving a
+      // line at a time to the last loaded line rather than stopping dead.
+      for (int i = cursorIdx + 1; i < total; ++i) {
+        if (startsUnit(words, readingOrder, readingOrderSize, i, HoldStep::Line)) return i;
+      }
+      return cursorIdx;
     }
     int end = nextStartAfter(cursorIdx) - 1;
     if (end == cursorIdx && end + 1 < total) end = nextStartAfter(end + 1) - 1;
