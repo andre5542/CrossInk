@@ -1,0 +1,53 @@
+# Clipping Hold Moves By set to Paragraph, in a book whose paragraphs have no
+# indent and are set apart by spacing (clip-paragraphs.epub). Andre found
+# on 2026-12-14 that Paragraph hold misbehaved at new pages and pictures:
+# a paragraph that opens a page after a page break was skipped, because the
+# page break hides its spacing, and a page holding only a picture used up one
+# of the three loaded pages, so the hold stopped dead before the text after it.
+# Holding Down from the end of Delta must land on Echo (top of the next page),
+# then Foxtrot, then Golf (after the full-page picture). Holding Up goes back
+# to Foxtrot; marking it and holding Down ends the clipping on its last word.
+@tags gate
+@reader-book clip-paragraphs.epub
+@settings {"shortPwrBtn": 21, "clipHoldStep": 2}
+@timeout 150
+screen What's New 30
+key BACK
+screen Browse Files
+key ENTER
+screen Paragraph hold 40
+sleep 2
+key RIGHT
+sleep 2
+key RIGHT
+sleep 2
+key RIGHT
+screen 4/9 15
+sleep 2
+key POWER
+log Entering activity: ClipSelection 15
+sleep 3
+key DOWN 700
+log CLIP.*Hold forward by step 2: word \d+ -> \d+ \(Echo, page 1\) 10
+sleep 2
+shot echo-at-page-top
+key DOWN 700
+log CLIP.*Hold forward by step 2: word \d+ -> \d+ \(Foxtrot, page 1\) 10
+sleep 2
+key DOWN 700
+log CLIP.*Hold forward by step 2: word \d+ -> \d+ \(Golf, page 3\) 10
+sleep 3
+shot golf-after-picture
+key UP 700
+log CLIP.*Hold back by step 2: word \d+ -> \d+ \(Foxtrot, page 1\) 10
+sleep 2
+key ENTER
+sleep 2
+key DOWN 700
+log CLIP.*Hold forward by step 2: word \d+ -> \d+ \(nobody\., page 1\) 10
+sleep 2
+key ENTER
+screen Clipping saved 15
+expect-no Low heap assembling selection|Reading order cap hit
+heap-min-free 60000
+heap-min-block 40000
