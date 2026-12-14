@@ -1,4 +1,5 @@
-# Storyteller library: root, All books, Collections, Authors; back to Home.
+# Storyteller library: root, All books, Collections, Reading status (To read,
+# Reading, Read), Authors; back to Home.
 @tags gate
 @storyteller --virtual 40 --page-size 20
 screen What's New 30
@@ -24,6 +25,11 @@ key DOWN
 key ENTER
 screen Collections 1.*Collections 2 30
 shot collections
+key BACK
+key DOWN
+key ENTER
+screen To read.*Reading.*Read 30
+shot statuses
 key BACK
 key DOWN
 key DOWN

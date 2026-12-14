@@ -1,0 +1,35 @@
+# Library grid on a button reader: the front Left and Right buttons move one
+# book at a time, holding Right jumps to the next page, and the side buttons
+# open Sort (Up) and the menu (Down), with their hints beside the grid.
+@tags gate
+@library-grid 11
+@timeout 120
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen Library.*Grid Book 01.*Left \| Right 20
+sleep 2
+shot grid
+key RIGHT
+screen Library.*Grid Book 02 10
+key RIGHT
+key RIGHT
+key RIGHT
+screen Library.*Grid Book 05 10
+key LEFT
+screen Library.*Grid Book 04 10
+shot grid-moved
+key RIGHT 800
+screen Library.*Grid Book 1[0-1] 10
+key UP
+screen Sort By:.*Title.*Author 10
+key BACK
+screen Library.*Grid Book 1[0-1] 10
+key DOWN
+screen Menu.*Refresh Library 10
+key BACK
+key BACK
+screen Browse Files.*Library 10

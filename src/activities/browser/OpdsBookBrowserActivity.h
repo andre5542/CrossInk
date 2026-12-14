@@ -266,6 +266,7 @@ class OpdsBookBrowserActivity final : public Activity {
   int16_t descriptionCoverFor = -1;                                 // entry whose cover is loaded
   int16_t descriptionCoverTried = -1;                               // entry whose cover failed or is missing
   static constexpr unsigned long DESCRIPTION_COVER_IDLE_MS = 1000;  // fetch once the buttons rest
+  static constexpr size_t DESCRIPTION_COVER_MIN_BLOCK = 48 * 1024;  // below this, free the catalog connection
   bool descriptionCoverWanted() const;
   void pumpDescriptionCover();
   void releaseDescriptionCover();

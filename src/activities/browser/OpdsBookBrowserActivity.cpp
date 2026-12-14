@@ -657,7 +657,10 @@ void OpdsBookBrowserActivity::buildDescriptionScreen(UiApp::ScreenType& screen) 
   const int16_t gap = theme.spaceMd;
   fui::TextStyle title = theme.bodyText;
   title.maxLines = 2;
-  const fui::Rect actions = screen.takeBottom(theme.rowHeight, gap);
+  // Touch screens get on-screen buttons; button devices already show the same
+  // actions in the button hints below, so a second row would only repeat them.
+  const bool touchButtons = mappedInput.hasTouchHardware();
+  const fui::Rect actions = touchButtons ? screen.takeBottom(theme.rowHeight, gap) : fui::Rect{};
 #if CROSSINK_OPDS_COVERS
   // Storyteller books show their cover here, beside the title and author, and
   // only here on the X3/X4 (list covers cost too much memory). The box stays
@@ -705,6 +708,7 @@ void OpdsBookBrowserActivity::buildDescriptionScreen(UiApp::ScreenType& screen) 
     screen.target().text(fui::Rect{body.x, static_cast<int16_t>(body.y + row * lh), body.width, lh},
                          descriptionLines[descriptionTop + row].c_str(), theme.bodyText);
   }
+  if (!touchButtons) return;
   const int16_t width = actions.width / 3;
   const char* labels[] = {tr(STR_PREV_BOOK), descriptionActionLabel(), tr(STR_NEXT_BOOK)};
   for (int i = 0; i < 3; ++i) {

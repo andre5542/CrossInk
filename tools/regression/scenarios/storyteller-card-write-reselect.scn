@@ -22,7 +22,7 @@ key ENTER
 screen Download all.*Big Book 30
 key DOWN
 key ENTER
-screen Big Book.*Download 20
+screen « Back \| Download \|.*Big Book 20
 key ENTER
 screen The SD card stopped saving the book at 10\.0 of.*16\.0 MB 150
 log Kept [0-9]+ saved bytes for a retry
@@ -32,7 +32,7 @@ key ENTER
 screen Download all.*Big Book 30
 key DOWN
 key ENTER
-screen Big Book.*Download 20
+screen « Back \| Download \|.*Big Book 20
 key ENTER
 log Carrying on the saved download at byte 10[0-9]{6}
 screen Open the book now\?.*Big Book 120

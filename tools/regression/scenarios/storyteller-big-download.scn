@@ -19,7 +19,7 @@ key ENTER
 screen Download all.*Big Book 30
 key DOWN
 key ENTER
-screen Big Book.*Download 20
+screen « Back \| Download \|.*Big Book 20
 key ENTER
 screen Open the book now\?.*Big Book 150
 log \[HTTP\].*files

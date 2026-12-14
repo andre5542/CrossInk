@@ -22,7 +22,7 @@ sleep 3
 key DOWN
 key DOWN
 key ENTER
-screen Fixture Author.*Download 20
+screen « Back \| Download \|.*Fixture Author 20
 key ENTER
 screen Error:.*doesn't have this book's file any 60
 shot not-found

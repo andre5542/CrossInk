@@ -53,6 +53,8 @@ Header lines, before the first step:
                                the open test network saved as a known network
   @opds                        with @storyteller: add the mock server to the OPDS server
                                list as a plain catalog (OPDS Browser, live, not the demo)
+  @library-grid <count>        put <count> fixture books on the card, all in recent books,
+                               with the library showing them as a grid
   @wifi                        offer one open Wi-Fi network
   @ota-fixture                 serve GitHub-shaped release feeds for Check for Updates
   @env KEY=VALUE               extra simulator environment
@@ -302,6 +304,7 @@ class Scenario:
     env: dict = field(default_factory=dict)
     known_issue: str = ""
     opds: bool = False
+    library_grid: int = 0
     smoke: list | None = None
     steps: list = field(default_factory=list)  # (line number, text)
 
@@ -326,6 +329,8 @@ def load_scenario(path: Path) -> Scenario:
                 sc.auto_sync = int(rest)
             elif head == "opds":
                 sc.opds = True
+            elif head == "library-grid":
+                sc.library_grid = int(rest)
             elif head == "wifi":
                 sc.wifi = True
             elif head == "ota-fixture":
@@ -394,6 +399,25 @@ def seed_storyteller_account(sd: Path, base_url: str, auto_sync: int = 0) -> Non
             "credentials": [{"ssid": "regression-wifi", "password_obf": ""}],
         }))
     path.write_text(json.dumps(account))
+
+
+def seed_library_grid(sd: Path, count: int) -> None:
+    """`count` fixture books on the card, all in recent books, with the library
+    showing recent books as a grid."""
+    books = sd / "Books"
+    books.mkdir(parents=True, exist_ok=True)
+    sources = sorted(FIXTURE_BOOKS.glob("test_*.epub"))
+    recent = []
+    for i in range(count):
+        src = sources[i % len(sources)]
+        name = f"Grid Book {i + 1:02d}.epub"
+        shutil.copy2(src, books / name)
+        recent.append({"path": f"/Books/{name}", "title": f"Grid Book {i + 1:02d}", "author": "Fixture Author",
+                       "coverBmpPath": "", "coverState": 0})
+    state = sd / ".crosspoint"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "recent.json").write_text(json.dumps({"books": recent}))
+    (state / "crossink-settings.json").write_text(json.dumps({"recentBooksView": 1, "librarySortMethod": 4}))
 
 
 def seed_opds_catalog(sd: Path, base_url: str) -> None:
@@ -574,6 +598,8 @@ def run_scenario(sc: Scenario, args, program: Path, out_root: Path) -> Result:
         helpers = []
         sim = None
         try:
+            if sc.library_grid:
+                seed_library_grid(sd, sc.library_grid)
             if sc.wifi:
                 env.setdefault("CROSSPOINT_SIM_WIFI_NETWORKS", "regression-wifi:-40:open")
             if sc.storyteller is not None:
