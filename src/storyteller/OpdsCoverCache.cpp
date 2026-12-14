@@ -2,6 +2,7 @@
 
 #if CROSSINK_OPDS_COVERS
 
+#include <Arduino.h>
 #include <HalStorage.h>
 #include <JpegToBmpConverter.h>
 #include <Logging.h>
@@ -17,6 +18,7 @@
 
 #include "network/HttpDownloader.h"
 #include "network/HttpRequestDiagnostics.h"
+#include "storyteller/OpdsDownloadQueue.h"
 #include "util/UrlUtils.h"
 
 namespace OpdsCoverCache {
@@ -220,6 +222,10 @@ FetchResult fetch(const std::string& thumbnailUrl, const std::string& cachePath,
     const int status = diagnostics.status;
     LOG_ERR(TAG, "Thumbnail download failed (%d, HTTP %d): %s", static_cast<int>(result), status,
             UrlUtils::forLog(thumbnailUrl).c_str());
+    // Covers have never shown on Andre's X3 (2026-12-14): keep why on the card.
+    appendDownloadLog("cover download failed: result %d, HTTP %d, %u bytes, free %u, largest %u",
+                      static_cast<int>(result), status, static_cast<unsigned>(received),
+                      static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
     if (status == 404) return FetchResult::NO_COVER;  // Storyteller links a cover for every book
     // Only a refused sign-in (401, 403) or format (406) repeats for every
     // cover. Anything else (a server error on one image, a timeout) fails
@@ -259,6 +265,7 @@ FetchResult fetch(const std::string& thumbnailUrl, const std::string& cachePath,
     // anything else; any other surprise is treated as one bad cover.
     const bool isAvif = haveMagic && std::memcmp(magic + 4, "ftypavi", 7) == 0;
     LOG_INF(TAG, "Unsupported cover format (%02x %02x %02x %02x)", magic[0], magic[1], magic[2], magic[3]);
+    appendDownloadLog("cover format not supported: %02x %02x %02x %02x", magic[0], magic[1], magic[2], magic[3]);
     source.close();
     Storage.remove(DOWNLOAD_PATH);
     return isAvif ? FetchResult::UNSUPPORTED : FetchResult::FAILED;
@@ -276,6 +283,9 @@ FetchResult fetch(const std::string& thumbnailUrl, const std::string& cachePath,
   Storage.remove(DOWNLOAD_PATH);
   if (!converted) {
     LOG_ERR(TAG, "Cannot convert thumbnail %s", UrlUtils::forLog(thumbnailUrl).c_str());
+    appendDownloadLog("cover could not be converted (%s, %u bytes): free %u, largest %u", isPng ? "PNG" : "JPEG",
+                      static_cast<unsigned>(received), static_cast<unsigned>(ESP.getFreeHeap()),
+                      static_cast<unsigned>(ESP.getMaxAllocHeap()));
     Storage.remove(cachePath.c_str());
   }
   return converted ? FetchResult::OK : FetchResult::FAILED;

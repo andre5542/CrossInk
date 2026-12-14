@@ -10,7 +10,7 @@ It covers the parts of the Storyteller API that CrossInk uses:
   GET  /api/v3/books/<uuid>/progress?format= reading position (404 when none)
   POST /api/v3/books/<uuid>/progress?format= save a reading position
   GET  /opds/v1, /opds/v1/books              OPDS 1.2 Atom feeds (Basic or bearer)
-  GET  /opds/v1/authors, /collections, /series   folder lists (navigation only)
+  GET  /opds/v1/authors, /collections, /series, /statuses   folder lists (navigation only)
   GET  /opds/v1/collections/big/books        --collection N: one large collection in
                                              Storyteller's shape (an ebook and a
                                              readaloud entry per book, summaries,
@@ -429,7 +429,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             page = max(1, int((query.get("page") or ["1"])[0]))
             return self.send_big_collection(page)
-        match = re.fullmatch(r"/opds/v1/(authors|collections|series)/?", url.path)
+        match = re.fullmatch(r"/opds/v1/(authors|collections|series|statuses)/?", url.path)
         if match:
             # Folder lists, as Storyteller's: navigation entries only, paged
             # like the book feed.
@@ -453,6 +453,8 @@ class Handler(BaseHTTPRequestHandler):
         now = iso_now()
         if kind == "authors":
             names = sorted({b["author"] for b in BOOKS.values()})
+        elif kind == "statuses":
+            names = ["To read", "Reading", "Read"]  # Storyteller's well-known statuses
         else:
             names = [f"{kind.title()} {n}" for n in range(1, 4)]
         next_link = ""

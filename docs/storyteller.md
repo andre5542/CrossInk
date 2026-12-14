@@ -82,10 +82,10 @@ are drawn and kept on the card.
 - **X4 Classic**: Storyteller sends covers as WebP, which the X4 Classic can
   decode.
 - **X3 and X4**: these show JPEG and PNG covers only, to save space, and ask
-  the server for those. A Storyteller server running the
-  `fix/opds-jpeg-covers` branch of
-  [andre5542/storyteller](https://github.com/andre5542/storyteller) sends
-  JPEG; that change is not part of Storyteller itself yet. With any other
+  the server for those. Only the
+  [Storyteller server fork](https://github.com/andre5542/storyteller#server-changes)
+  (its `main` branch and `ghcr.io/andre5542/storyteller` image) sends JPEG;
+  that change is not part of Storyteller itself yet. With any other
   Storyteller server, the first cover arrives as WebP, so the reader stops
   asking and shows the list as text for the rest of the visit.
 
@@ -96,7 +96,11 @@ space beside the title.
 ## Sync your position
 
 Use **Sync Book** in the reader menu, or **File Transfer > Sync Books**, as
-with any sync server. Positions are exchanged as KOReader XPointers, so
+with any sync server. This needs Storyteller 3 (upstream's current beta) or the
+[server fork](https://github.com/andre5542/storyteller#server-changes);
+Storyteller 2.14 and older don't have the progress address the reader uses.
+With plain Storyteller, books that only have a read-aloud copy can fail to sync
+with a server error; the fork answers "no position" instead. Positions are exchanged as KOReader XPointers, so
 Storyteller can carry them to its read-aloud and audiobook players and back.
 
 - Books downloaded from Storyteller are recognized automatically. Other copies

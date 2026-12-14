@@ -3,11 +3,16 @@
 > **What this fork adds** (see [Storyteller](./docs/storyteller.md) and the [changelog](./CHANGELOG.md)):
 >
 > - **Position sync with Storyteller**, shared with its phone app and read-aloud player. Link the account by code (with a QR code) instead of typing a password.
-> - **Storyteller library** under `File Transfer > Storyteller`: search, collections, series and authors, with covers, and `Download all` that keeps downloading in the background while you browse.
+> - **Storyteller library** under `File Transfer > Storyteller`: search, collections, series and authors, with covers (on the X3 and X4 these need the server fork, see below), and `Download all` that keeps downloading in the background while you browse.
 > - **KOReader-style sync settings** in `Settings > System > Sync Server`: `Server is ahead` and `Server is behind`, each `Silently`, `Prompt` or `Never`. A conflict screen offers `Use server`, `Keep local and sync` and `Keep local`, and the reader menu has separate `Fetch Progress` and `Push Progress`.
 > - **Auto Sync** when a book opens, when you leave it, or both (`Book Open`, `Book Close`, `Open and Close`; off by default), over Wi-Fi the reader already knows. It waits 2 seconds with `Syncing in 2 s. Back to skip` first, then syncs quietly with the page left on screen, and only shows the full sync screen when it needs an answer or fails. `Also on Power On/Off` extends it to the power button and sleep.
 > - **Online updates from this fork's own [releases](../../releases/latest)**, not official CrossInk, so `Check for Updates` installs the newest Storyteller build. On by default (`Settings > System > Advanced > Online Updates` turns it off), and it only checks when you open `Check for Updates` and installs after you confirm.
 > - **Language packs from this fork**: `Download Languages` fetches packs built from this fork's own text.
+>
+> **Which Storyteller server:** everything above works with Storyteller 3 (upstream's current beta) or with this setup's [Storyteller server fork](https://github.com/andre5542/storyteller#server-changes). Storyteller 2.14 and older can't sync positions, because they lack the progress address the reader uses. These need the fork:
+>
+> - **Covers in the Storyteller library on the X3 and X4.** These readers can't show WebP images, and only the fork sends covers as JPEG. With plain Storyteller the lists show text only. The X4 Classic shows covers with either server.
+> - **Dependable sync for read-aloud books.** Plain Storyteller can answer with a server error when the reader asks for the position of a book that only has a read-aloud copy, and can hand back an older position after a newer one couldn't be converted. The fork answers "no position" instead, so the reader keeps its own.
 >
 > **Hardware testing: this fork has only been tested on an Xteink X3.** It builds for every device below, but the X4, X4 Pro, X4 Classic, Sticky, EEGO A4 and Picco have only been run in the simulator. Use them at your own risk. GitHub Actions builds `main` into a [release](../../releases/latest) (v<version>.<build>); Settings > System > Check for Updates installs it over Wi-Fi (Online Updates is on by default). Builds of `main` are published as untested Nightly pre-releases; the reader's `Update Channel` setting (Stable or Nightly) and the `Promote release` workflow decide who gets what: see [docs/release-channels.md](docs/release-channels.md).
 >

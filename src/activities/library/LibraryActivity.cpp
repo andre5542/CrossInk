@@ -5,6 +5,7 @@
 #include <DateFormatting.h>
 #include <Epub.h>
 #include <FsHelpers.h>
+#include <HalGPIO.h>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <LibraryBuilder.h>
@@ -22,6 +23,7 @@
 #include <functional>
 
 #include "CrossPointState.h"
+#include "DeviceCapabilities.h"
 #include "FilenameFontSystem.h"
 #include "activities/home/BookActions.h"
 #include "activities/home/FileBrowserActionActivity.h"
@@ -863,9 +865,22 @@ void LibraryActivity::latchInput() {
     buttonNavigator.onPreviousRelease([&] { queueInput(Type::Previous); });
     buttonNavigator.onNextContinuous([&] { queueInput(Type::NextPage); });
     buttonNavigator.onPreviousContinuous([&] { queueInput(Type::PreviousPage); });
+  } else if (gridEnabled()) {
+    // In the grid the front buttons move through the books, like every other
+    // screen, and the side buttons open Sort and the menu.
+    if (mappedInput.wasReleased(MappedInputManager::Button::Up)) queueInput(Type::SortRelease);
+    if (mappedInput.wasReleased(MappedInputManager::Button::Down)) queueInput(Type::MenuRelease);
+    buttonNavigator.onRelease({MappedInputManager::Button::Right, MappedInputManager::Button::Right},
+                              [&] { queueInput(Type::Next); });
+    buttonNavigator.onRelease({MappedInputManager::Button::Left, MappedInputManager::Button::Left},
+                              [&] { queueInput(Type::Previous); });
+    buttonNavigator.onContinuous({MappedInputManager::Button::Right, MappedInputManager::Button::Right},
+                                 [&] { queueInput(Type::NextPage); });
+    buttonNavigator.onContinuous({MappedInputManager::Button::Left, MappedInputManager::Button::Left},
+                                 [&] { queueInput(Type::PreviousPage); });
   } else {
-    if (mappedInput.wasReleased(MappedInputManager::Button::Left)) queueInput(Type::LeftRelease);
-    if (mappedInput.wasReleased(MappedInputManager::Button::Right)) queueInput(Type::RightRelease);
+    if (mappedInput.wasReleased(MappedInputManager::Button::Left)) queueInput(Type::SortRelease);
+    if (mappedInput.wasReleased(MappedInputManager::Button::Right)) queueInput(Type::MenuRelease);
     buttonNavigator.onRelease({MappedInputManager::Button::Down, MappedInputManager::Button::Down},
                               [&] { queueInput(Type::Next); });
     buttonNavigator.onRelease({MappedInputManager::Button::Up, MappedInputManager::Button::Up},
@@ -1005,12 +1020,12 @@ void LibraryActivity::handleInput(const LibraryInputBuffer::Event& input) {
     return;
   }
   if (!mappedInput.hasTouchHardware()) {
-    if (input.type == Type::LeftRelease) {
+    if (input.type == Type::SortRelease) {
       pendingInput.clear();
       openSortPicker();
       return;
     }
-    if (input.type == Type::RightRelease) {
+    if (input.type == Type::MenuRelease) {
       pendingInput.clear();
       openMenu();
       return;
@@ -1417,15 +1432,32 @@ void LibraryActivity::buildListScreen(UiApp::ScreenType& screen) {
   }
 }
 
+bool LibraryActivity::gridSideHintsShown() const {
+  // The side hints are drawn for portrait only; in landscape the side buttons
+  // still open Sort and the menu, without a hint.
+  return !mappedInput.hasTouchHardware() && gridEnabled() &&
+         renderer.getOrientation() == GfxRenderer::Orientation::Portrait;
+}
+
 void LibraryActivity::buildGrid(UiApp::ScreenType& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const int count = rowCount();
   const int pageCount = (count + GRID_PAGE_SIZE - 1) / GRID_PAGE_SIZE;
-  const auto title = screen.take(fui::LayoutAnchor::Top,
-                                 static_cast<int16_t>(uiTarget.lineHeight(screen.theme().bodyText.font) + GRID_GAP));
+  auto title = screen.take(fui::LayoutAnchor::Top,
+                           static_cast<int16_t>(uiTarget.lineHeight(screen.theme().bodyText.font) + GRID_GAP));
   fui::Rect pageIndicator{};
   if (pageCount > 1) pageIndicator = screen.take(fui::LayoutAnchor::Bottom, 16, GRID_GAP);
-  const fui::Rect area = screen.body();
+  fui::Rect area = screen.body();
+  if (gridSideHintsShown()) {
+    // Keep the title and covers clear of the Sort and Menu hints beside the
+    // side buttons (both edges on the X3, the right edge on the X4).
+    const int16_t hint = static_cast<int16_t>(metrics.sideButtonHintsWidth);
+    const int16_t left = deviceHasEdgeSideButtons(gpio) ? hint : 0;
+    for (fui::Rect* rect : {&title, &area}) {
+      rect->x = static_cast<int16_t>(rect->x + left);
+      rect->width = static_cast<int16_t>(std::max<int>(1, rect->width - left - hint));
+    }
+  }
   const int16_t cellWidth = std::max<int16_t>(1, (area.width - 2 * GRID_GAP) / GRID_COLUMNS);
   const int16_t cellHeight = std::max<int16_t>(1, (area.height - 2 * GRID_GAP) / GRID_COLUMNS);
   const int16_t coverHeight =
@@ -1607,11 +1639,19 @@ void LibraryActivity::render(RenderLock&&) {
   const char* confirmLabel = !mappedInput.hasTouchHardware() && rowCount() == 0 ? ""
                              : selection < CONTROL_COUNT                        ? tr(STR_SELECT)
                                                                                 : tr(STR_OPEN);
+  const bool touch = mappedInput.hasTouchHardware();
+  const bool gridButtons = !touch && gridEnabled();
+  const bool sideHints = gridSideHintsShown();
   const auto labels =
       mappedInput.mapLabels(mappedInput.withBackArrow(query.empty() ? tr(STR_HOME) : tr(STR_BACK)), confirmLabel,
-                            mappedInput.hasTouchHardware() ? tr(STR_DIR_UP) : tr(STR_SORT),
-                            mappedInput.hasTouchHardware() ? tr(STR_DIR_DOWN) : tr(STR_MENU));
+                            touch         ? tr(STR_DIR_UP)
+                            : gridButtons ? tr(STR_DIR_LEFT)
+                                          : tr(STR_SORT),
+                            touch         ? tr(STR_DIR_DOWN)
+                            : gridButtons ? tr(STR_DIR_RIGHT)
+                                          : tr(STR_MENU));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  if (sideHints) GUI.drawSideButtonHints(renderer, tr(STR_SORT), tr(STR_MENU));
   char footer[32];
   snprintf(footer, sizeof(footer), tr(STR_LIBRARY_FILES_COUNT), static_cast<unsigned>(rowCount()));
   int bounds[4]{};

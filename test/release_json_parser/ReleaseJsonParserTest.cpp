@@ -426,7 +426,7 @@ static bool matchesDeviceFirmware(const char* assetName) {
 static constexpr char kX3X4Stem[] = "firmware-x3-x4";
 static constexpr char kX4ClassicStem[] = "firmware-x4-classic";
 
-// The andre5542/CrossInk release that storyteller-firmware.yml publishes: the
+// The andre5542/crossInk-storyteller release that storyteller-firmware.yml publishes: the
 // app/full-flash images and zip first, then one firmware-<device>.bin per
 // device, each with GitHub's sha256 digest.
 void testStorytellerForkRelease() {
@@ -438,19 +438,19 @@ void testStorytellerForkRelease() {
       "assets": [
         {"name": "crossink-storyteller-043fa218-x3x4-app.bin", "size": 6380304,
          "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-         "browser_download_url": "https://github.com/andre5542/CrossInk/releases/download/v2.0.0.57/crossink-storyteller-043fa218-x3x4-app.bin"},
+         "browser_download_url": "https://github.com/andre5542/crossInk-storyteller/releases/download/v2.0.0.57/crossink-storyteller-043fa218-x3x4-app.bin"},
         {"name": "crossink-storyteller-043fa218-x3x4-full-flash.bin", "size": 6446080,
-         "browser_download_url": "https://github.com/andre5542/CrossInk/releases/download/v2.0.0.57/crossink-storyteller-043fa218-x3x4-full-flash.bin"},
+         "browser_download_url": "https://github.com/andre5542/crossInk-storyteller/releases/download/v2.0.0.57/crossink-storyteller-043fa218-x3x4-full-flash.bin"},
         {"name": "crossink-storyteller-firmware-043fa218.zip", "size": 9000000,
-         "browser_download_url": "https://github.com/andre5542/CrossInk/releases/download/v2.0.0.57/crossink-storyteller-firmware-043fa218.zip"},
+         "browser_download_url": "https://github.com/andre5542/crossInk-storyteller/releases/download/v2.0.0.57/crossink-storyteller-firmware-043fa218.zip"},
         {"name": "SHA256SUMS", "size": 500,
-         "browser_download_url": "https://github.com/andre5542/CrossInk/releases/download/v2.0.0.57/SHA256SUMS"},
+         "browser_download_url": "https://github.com/andre5542/crossInk-storyteller/releases/download/v2.0.0.57/SHA256SUMS"},
         {"name": "firmware-x3-x4.bin", "size": 6380304,
          "digest": "sha256:ef5416cfa04bf975aa4b6b6d2e1a9469cff990eca28a920a0365eede0b18c87c",
-         "browser_download_url": "https://github.com/andre5542/CrossInk/releases/download/v2.0.0.57/firmware-x3-x4.bin"},
+         "browser_download_url": "https://github.com/andre5542/crossInk-storyteller/releases/download/v2.0.0.57/firmware-x3-x4.bin"},
         {"name": "firmware-x4-classic.bin", "size": 7000000,
          "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
-         "browser_download_url": "https://github.com/andre5542/CrossInk/releases/download/v2.0.0.57/firmware-x4-classic.bin"}
+         "browser_download_url": "https://github.com/andre5542/crossInk-storyteller/releases/download/v2.0.0.57/firmware-x4-classic.bin"}
       ]
     })";
 
@@ -460,7 +460,7 @@ void testStorytellerForkRelease() {
   ASSERT_TRUE(x3x4.foundFirmware());
   ASSERT_STREQ(x3x4.getTagName(), "v2.0.0.57");
   ASSERT_STREQ(x3x4.getFirmwareUrl(),
-               "https://github.com/andre5542/CrossInk/releases/download/v2.0.0.57/firmware-x3-x4.bin");
+               "https://github.com/andre5542/crossInk-storyteller/releases/download/v2.0.0.57/firmware-x3-x4.bin");
   ASSERT_EQ(x3x4.getFirmwareSize(), static_cast<size_t>(6380304));
   ASSERT_STREQ(x3x4.getFirmwareSha256(), "ef5416cfa04bf975aa4b6b6d2e1a9469cff990eca28a920a0365eede0b18c87c");
 
@@ -468,7 +468,7 @@ void testStorytellerForkRelease() {
   classic.feed(json, strlen(json));
   ASSERT_TRUE(classic.foundFirmware());
   ASSERT_STREQ(classic.getFirmwareUrl(),
-               "https://github.com/andre5542/CrossInk/releases/download/v2.0.0.57/firmware-x4-classic.bin");
+               "https://github.com/andre5542/crossInk-storyteller/releases/download/v2.0.0.57/firmware-x4-classic.bin");
 
   printf("  passed\n");
   PASS();
