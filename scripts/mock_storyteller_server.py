@@ -5,6 +5,8 @@ It covers the parts of the Storyteller API that CrossInk uses:
 
   POST /api/v2/token                         form login -> bearer token
   GET  /api/v2/books?search=&limit=&offset=  library list (JSON)
+  GET  /api/v2/books/<uuid>                  one book's whole record (status, series, collections,
+                                              sizes and a ~40 KB ebook manifest)
   GET  /api/v2/books/<uuid>/files?format=    book download, Range/If-Range aware (--slow-download S spreads it over S seconds,
                                               --download-status N refuses it, for titles with --download-status-match)
   GET  /api/v3/books/<uuid>/progress?format= reading position (404 when none)
@@ -144,6 +146,56 @@ def book_json(book):
         "position": None,
         "status": None,
     }
+
+
+def book_record(book):
+    """GET /api/v2/books/<uuid>: the book's whole record, as getBook() returns it.
+
+    The facts differ per book (a stable hash of its uuid) so pages show every
+    kind: a reading status with a position, series, collections, tags. The
+    ebook manifest is padded to about 40 KB, as a real one with a few hundred
+    spine items is, so the reader has to stream the record rather than hold it.
+    """
+    record = book_json(book)
+    n = int(book["uuid"][:8], 16)
+    statuses = [("Reading", 0.43), ("To read", None), ("Read", 1.0), (None, None)]
+    status, progression = statuses[n % len(statuses)]
+    record.update({
+        "description": "Kept short here; the reader shows the feed's summary.",
+        "publicationDate": "%d-04-02" % (1950 + n % 70),
+        "language": "en" if n % 3 else "fr",
+        "pageCount": 300 + n % 400,
+        "rating": None,
+        "narrators": [{"uuid": book_uuid("narrator"), "name": "Mock Narrator"}],
+        "creators": [],
+        "identifiers": [],
+        "externalData": [],
+        "userBookRating": None,
+        "alignmentSummary": None,
+    })
+    if n % 2 == 0:
+        record["series"] = [{"uuid": book_uuid("series"), "name": "The Long Mock Saga", "featured": 1,
+                             "position": 1 + n % 7, "createdAt": iso_now(), "updatedAt": iso_now()}]
+    names = ["Favourites", "Book club 2026", "Summer reading", "Science fiction", "Gifts from Grandma"]
+    record["collections"] = [{"uuid": book_uuid("collection:" + name), "name": name, "description": None,
+                              "public": 0, "icon": None, "color": None}
+                             for name in names[: n % (len(names) + 1)]]
+    record["tags"] = [{"uuid": book_uuid("tag:" + name), "name": name, "icon": None, "color": None}
+                      for name in ["adventure", "classic", "space"][: n % 4]]
+    if status:
+        record["status"] = {"uuid": book_uuid("status:" + status), "name": status, "label": status,
+                            "createdAt": iso_now(), "updatedAt": iso_now()}
+    if progression is not None:
+        record["position"] = {"uuid": book_uuid("position:" + book["uuid"]), "timestamp": 1765700000000,
+                              "locator": {"href": "OEBPS/chapter3.xhtml", "type": "application/xhtml+xml",
+                                          "locations": {"progression": 0.5, "totalProgression": progression,
+                                                        "position": 120}}}
+    size = os.path.getsize(book["path"]) if os.path.exists(book["path"]) else 0
+    manifest = {"item%04d" % i: {"href": "OEBPS/Text/chapter%04d.xhtml" % i, "mediaType": "application/xhtml+xml",
+                                 "properties": []} for i in range(400)}
+    record["ebook"].update({"fileSize": size + n % 3 * 1024 * 1024, "pageCount": record["pageCount"],
+                            "isEpub2": 0, "fingerprint": book["uuid"], "manifest": manifest})
+    return record
 
 
 def iso_now():
@@ -344,6 +396,15 @@ class Handler(BaseHTTPRequestHandler):
             limit = int((query.get("limit") or ["0"])[0]) or len(books)
             return self.send_json(200, [book_json(b) for b in books[offset:offset + limit]])
 
+        match = re.fullmatch(r"/api/v2/books/([0-9a-f-]{36})", url.path)
+        if match:
+            if not self.require_auth(basic_challenge=True):
+                return
+            book = BOOKS.get(match.group(1))
+            if not book:
+                return self.send_json(404, {"message": f"Could not find book with id {match.group(1)}"})
+            return self.send_json(200, book_record(book))
+
         match = re.fullmatch(r"/api/v2/books/([0-9a-f-]{36})/cover", url.path)
         if match and (ARGS.covers or ARGS.webp_covers):
             if not self.require_auth():
@@ -536,8 +597,10 @@ class Handler(BaseHTTPRequestHandler):
             # Storyteller stores some synopses as HTML: tags and entities inside a plain-text summary.
             summary = escape("<p>Tom &amp; Jerry's <b>big</b> adventure.</p><p>Second&nbsp;paragraph<br/>after a break.</p>")
         parts = []
-        for title, kind in books:
+        for index, (title, kind) in enumerate(books):
             uid = book_uuid("big:" + title)
+            # --mixed-summaries: every other book has a one-line summary.
+            book_summary = escape("A short summary.") if ARGS.mixed_summaries and index % 2 else summary
             BOOKS.setdefault(uid, {"uuid": uid, "title": title, "author": "Mock", "path": first["path"],
                                    "stem": title + " - Mock"})
             formats = {"ebook": ["ebook", "readaloud"], "readaloud": ["readaloud"]}.get(kind, ["audiobook"])
@@ -548,7 +611,7 @@ class Handler(BaseHTTPRequestHandler):
     <id>urn:uuid:{uid}</id>
     <title>{escape(title)}{suffix}</title>
     <updated>{now}</updated>
-    <summary type="text">{summary}</summary>
+    <summary type="text">{book_summary}</summary>
     <author><name>Mock Author</name></author>
     <link href="/api/v3/books/{uid}/progress?format={fmt}" rel="http://www.cantook.com/api/progression" type="application/json"/>
     <link href="/api/v2/books/{uid}/files?format={fmt}" rel="http://opds-spec.org/acquisition" type="{mime}"/>
@@ -661,6 +724,8 @@ def main():
                         help="extra books 'Virtual NNNNN - Mock' that all serve the first file")
     parser.add_argument("--html-summaries", action="store_true",
                         help="--collection books carry HTML in their summaries (tags and entities)")
+    parser.add_argument("--mixed-summaries", action="store_true",
+                        help="every other --collection book has a one-line summary instead of a long one")
     parser.add_argument("--collection", type=int, default=0,
                         help="serve a 'Big collection' of this many books (Storyteller's feed shape)")
     parser.add_argument("--search-link", action="store_true",

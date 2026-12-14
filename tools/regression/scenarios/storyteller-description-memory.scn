@@ -43,6 +43,10 @@ key BACK
 screen Downloaded 20
 key ENTER
 screen « Back \| Read \|.*Fixture Author 20
+# The book's facts arrive about a second after the page (one request, once
+# the buttons rest): wait for them so the shot is always the same.
+wait Book record: [0-9]+ bytes 20
+sleep 1
 shot downloaded-desc
 heap-min-free 60000
 heap-min-block 50000

@@ -22,6 +22,7 @@
 #include "network/HttpDownloader.h"
 #include "network/OpdsCatalogClient.h"
 #include "storyteller/OpdsAuthHeaders.h"
+#include "storyteller/StorytellerBookInfo.h"
 #include "util/ButtonNavigator.h"
 
 /**
@@ -270,6 +271,19 @@ class OpdsBookBrowserActivity final : public Activity {
   bool descriptionCoverWanted() const;
   void pumpDescriptionCover();
   void releaseDescriptionCover();
+
+  // A few facts from the book's own Storyteller record (size, reading status,
+  // series, collections, ...): one request per book opened, after its cover.
+  // About 300 bytes while a description page is open, freed with the cover.
+  std::unique_ptr<StorytellerBookInfo::Info> descriptionInfo;
+  int16_t descriptionInfoFor = -1;    // entry whose facts are loaded
+  int16_t descriptionInfoTried = -1;  // entry whose record failed or held nothing
+  bool descriptionInfoOff = false;    // the server refused a record: no more this visit
+  bool descriptionInfoWanted() const;
+  void pumpDescriptionInfo();
+  // Line `index` of the facts (most useful first) into `out`; false past the last.
+  static constexpr size_t INFO_LINE_BYTES = 112;
+  bool descriptionInfoLine(size_t index, char* out, size_t size) const;
 #endif
 
   freeink::ui::GfxRendererTarget uiTarget;  // must precede `app`: the app holds a reference to it
