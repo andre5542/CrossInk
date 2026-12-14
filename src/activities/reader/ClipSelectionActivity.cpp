@@ -11,6 +11,7 @@
 #include <cstring>
 
 #include "ClipSelectionPaging.h"
+#include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "ReaderRuling.h"
 #include "ReaderUtils.h"
@@ -366,9 +367,18 @@ void ClipSelectionActivity::loop() {
     if (cursorIdx + 1 < total) moveCursor(cursorIdx + 1);
   });
   buttonNavigator.onRelease({Button::Down}, [this, &moveCursor] { moveCursor(lineEndForward(cursorIdx)); });
-  buttonNavigator.onContinuous({Button::Down}, [this, &moveCursor] { moveCursor(lineEndForward(cursorIdx)); });
+  // A held Up or Down moves by the step chosen in Controls; a single press still moves one line.
+  const auto holdStep = ClipSelectionPaging::holdStepFromSetting(SETTINGS.clipHoldStep);
+  auto holdTarget = [this, holdStep](const bool forward) {
+    const int target = ClipSelectionPaging::holdStepTarget(wordStore.words, readingOrder.data(), readingOrderSize,
+                                                           cursorIdx, holdStep, forward, startMarkIdx != -1);
+    LOG_INF("CLIP", "Hold %s by step %u: word %d -> %d", forward ? "down" : "up", static_cast<unsigned>(holdStep),
+            cursorIdx, target);
+    return target;
+  };
+  buttonNavigator.onContinuous({Button::Down}, [&holdTarget, &moveCursor] { moveCursor(holdTarget(true)); });
   buttonNavigator.onRelease({Button::Up}, [this, &moveCursor] { moveCursor(lineEndBackward(cursorIdx)); });
-  buttonNavigator.onContinuous({Button::Up}, [this, &moveCursor] { moveCursor(lineEndBackward(cursorIdx)); });
+  buttonNavigator.onContinuous({Button::Up}, [&holdTarget, &moveCursor] { moveCursor(holdTarget(false)); });
 
   if (mappedInput.wasReleased(Button::Confirm)) {
     confirmSelection();

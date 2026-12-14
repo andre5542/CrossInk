@@ -90,6 +90,99 @@ TEST(ClipSelectionPaging, AllowsOnlySmallPageEndDwellTouchJitter) {
   EXPECT_FALSE(ClipSelectionPaging::isWithinPageEndDwellSlop(word, 120, 218));
 }
 
+namespace {
+
+// Three pages: page 0 has two paragraphs (the second starts with an indent),
+// page 1 continues the second paragraph, then a spaced paragraph starts.
+std::vector<WordRef> holdStepWords() {
+  std::vector<WordRef> words(12);
+  const int pages[] = {0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2};
+  const int ys[] = {10, 10, 20, 20, 30, 30, 10, 10, 30, 30, 10, 10};
+  for (size_t i = 0; i < words.size(); ++i) {
+    words[i].pageIdx = pages[i];
+    words[i].y = ys[i];
+    words[i].h = 10;
+  }
+  words[4].paragraphStart = true;  // indented line on page 0
+  return words;
+}
+
+}  // namespace
+
+TEST(ClipSelectionPaging, FindsParagraphStartsFromIndentsAndSpacingButNotPageBreaks) {
+  const auto words = holdStepWords();
+  const uint16_t order[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+  using ClipSelectionPaging::HoldStep;
+  const auto starts = [&](const int idx) {
+    return ClipSelectionPaging::startsUnit(words, order, std::size(order), idx, HoldStep::Paragraph);
+  };
+  EXPECT_TRUE(starts(0));
+  EXPECT_FALSE(starts(2));   // a plain new line
+  EXPECT_TRUE(starts(4));    // indent flag
+  EXPECT_FALSE(starts(6));   // page break inside a paragraph
+  EXPECT_TRUE(starts(8));    // paragraph spacing gap
+  EXPECT_FALSE(starts(10));  // next page, no flag
+}
+
+TEST(ClipSelectionPaging, HoldMovesToTheNextUnitStartBeforeTheStartIsMarked) {
+  const auto words = holdStepWords();
+  const uint16_t order[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+  using ClipSelectionPaging::HoldStep;
+  const auto target = [&](const int cursor, const HoldStep step, const bool forward) {
+    return ClipSelectionPaging::holdStepTarget(words, order, std::size(order), cursor, step, forward, false);
+  };
+  EXPECT_EQ(target(1, HoldStep::Word, true), 2);
+  EXPECT_EQ(target(1, HoldStep::Line, true), 2);
+  EXPECT_EQ(target(1, HoldStep::Paragraph, true), 4);
+  EXPECT_EQ(target(4, HoldStep::Paragraph, true), 8);
+  EXPECT_EQ(target(1, HoldStep::Page, true), 6);
+  EXPECT_EQ(target(10, HoldStep::Page, true), 10);  // nothing further loaded
+  // Backward goes to the start of the current unit, then the previous one.
+  EXPECT_EQ(target(9, HoldStep::Paragraph, false), 8);
+  EXPECT_EQ(target(8, HoldStep::Paragraph, false), 4);
+  EXPECT_EQ(target(7, HoldStep::Page, false), 6);
+  EXPECT_EQ(target(6, HoldStep::Page, false), 0);
+  EXPECT_EQ(target(0, HoldStep::Page, false), 0);
+}
+
+TEST(ClipSelectionPaging, HoldEndsOnTheLastWordOfAUnitOnceTheStartIsMarked) {
+  const auto words = holdStepWords();
+  const uint16_t order[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+  using ClipSelectionPaging::HoldStep;
+  const auto target = [&](const int cursor, const HoldStep step, const bool forward) {
+    return ClipSelectionPaging::holdStepTarget(words, order, std::size(order), cursor, step, forward, true);
+  };
+  EXPECT_EQ(target(4, HoldStep::Paragraph, true), 7);  // paragraph runs onto page 1
+  EXPECT_EQ(target(7, HoldStep::Paragraph, true), 11);
+  EXPECT_EQ(target(11, HoldStep::Paragraph, true), 11);
+  EXPECT_EQ(target(0, HoldStep::Page, true), 5);
+  EXPECT_EQ(target(5, HoldStep::Page, true), 9);
+  EXPECT_EQ(target(2, HoldStep::Line, true), 3);
+  EXPECT_EQ(target(3, HoldStep::Line, true), 5);
+  EXPECT_EQ(target(3, HoldStep::Word, true), 4);
+  // Backward ends on the last word of the previous unit.
+  EXPECT_EQ(target(11, HoldStep::Paragraph, false), 7);
+  EXPECT_EQ(target(7, HoldStep::Paragraph, false), 3);
+  EXPECT_EQ(target(3, HoldStep::Paragraph, false), 3);
+  EXPECT_EQ(target(9, HoldStep::Page, false), 5);
+  EXPECT_EQ(target(4, HoldStep::Word, false), 3);
+}
+
+TEST(ClipSelectionPaging, ReadsParagraphFlagsOnRightToLeftLinesAndFallsBackForBadSettings) {
+  std::vector<WordRef> words(4);
+  for (size_t i = 0; i < words.size(); ++i) {
+    words[i].y = i < 2 ? 10 : 20;
+    words[i].h = 10;
+    words[i].lineIsRtl = true;
+  }
+  words[2].paragraphStart = true;  // stored first, read last on its line
+  const uint16_t order[] = {1, 0, 3, 2};
+  EXPECT_TRUE(
+      ClipSelectionPaging::startsUnit(words, order, std::size(order), 2, ClipSelectionPaging::HoldStep::Paragraph));
+  EXPECT_EQ(ClipSelectionPaging::holdStepFromSetting(9), ClipSelectionPaging::HoldStep::Paragraph);
+  EXPECT_EQ(ClipSelectionPaging::holdStepFromSetting(3), ClipSelectionPaging::HoldStep::Page);
+}
+
 TEST(ClipTextBuilder, JoinsInsertedHyphenAcrossParagraphBoundary) {
   ClipWordStore store;
   WordRef prefix;

@@ -1,0 +1,35 @@
+# Clipping selection with Clipping Hold Up/Down set to Page: after marking the
+# start, holding Down ends the selection on the last word of the page and then
+# of the next page, turning to it, and holding Up comes back a page.
+@tags gate
+@reader-book font-prewarm-benchmark.epub
+@settings {"shortPwrBtn": 21, "clipHoldStep": 3}
+@timeout 150
+screen What's New 30
+key BACK
+screen Browse Files
+key ENTER
+screen Font.*prewarm.*benchmark 40
+sleep 2
+key POWER
+log Entering activity: ClipSelection 15
+sleep 3
+key ENTER
+sleep 2
+key DOWN 800
+log CLIP.*Hold down by step 3: word 2 -> \d+ 10
+sleep 3
+shot page-end
+key DOWN 800
+log CLIP.*Hold down by step 3 10
+sleep 4
+shot next-page-end
+key UP 800
+log CLIP.*Hold up by step 3 10
+sleep 4
+shot back-a-page
+key ENTER
+screen Clipping saved 15
+expect-no Low heap assembling selection
+heap-min-free 60000
+heap-min-block 40000
