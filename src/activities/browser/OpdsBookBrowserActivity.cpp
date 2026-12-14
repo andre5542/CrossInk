@@ -268,6 +268,7 @@ void OpdsBookBrowserActivity::loop() {
 #endif
 #if CROSSINK_OPDS_COVERS
   if (state == BrowserState::DESCRIPTION && uiReady) {
+    pumpDescriptionToken();
     pumpDescriptionCover();
     pumpDescriptionInfo();
   } else if (state != BrowserState::DESCRIPTION && (descriptionCoverPixels || descriptionInfo)) {
