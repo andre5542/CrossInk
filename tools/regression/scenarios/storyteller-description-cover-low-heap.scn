@@ -1,0 +1,43 @@
+# Andre's X3 (2026-12-14) logged "cover could not be converted (JPEG, 12-14 KB):
+# free 51464, largest 28660" for every Storyteller cover: with Wi-Fi on, the
+# description page had less free heap than the JPEG converter's 52 KB gate for
+# full-screen covers, so it refused before decoding. The default simulator
+# model leaves about 119 KB free there, which is why the cover tests passed.
+# This run takes about 80 KB more for the device's own use, leaving about
+# 40 KB free and a 34 KB largest block when the cover converts, below the
+# reader's figures, and the cover must still show.
+@tags gate
+@env CROSSPOINT_SIM_HEAP_RESERVE=164000
+@storyteller --collection 40 --page-size 50 --covers
+@timeout 240
+screen What's New 30
+key BACK
+screen Browse Files
+key DOWN
+key DOWN
+key ENTER
+screen File Transfer.*Storyteller
+key ENTER
+screen Currently Reading.*All books 20
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+screen Big collection 30
+key ENTER
+screen Storyteller  1-25 of 40.*Download all \(25\) 45
+key DOWN
+key DOWN
+key ENTER
+screen « Back \| Download \|.*Mock Author 20
+log Description cover [0-9]+x[0-9]+ 20
+sleep 2
+shot description-with-cover
+expect-no Not enough heap for JPEG decoder
+expect-no Cannot convert thumbnail
+key RIGHT
+wait Description cover [0-9]+x[0-9]+ 20
+key BACK
+screen Storyteller  1-25 of 40 20
+expect-no Not enough heap for JPEG decoder

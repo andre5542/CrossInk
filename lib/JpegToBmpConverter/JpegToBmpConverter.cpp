@@ -737,9 +737,12 @@ bool finishOutput(BmpConvertCtx& ctx) {
 // Internal implementation with configurable target size and bit depth
 bool JpegToBmpConverter::jpegFileToBmpStreamInternal(FsFile& jpegFile, Print& bmpOut, int targetWidth, int targetHeight,
                                                      bool oneBit, bool crop, bool adaptiveContain,
-                                                     ImageToneProfile toneProfile, const JpegThumbnailTarget* second) {
-  if (ESP.getFreeHeap() < MIN_FREE_HEAP) {
-    LOG_ERR("JPG", "Not enough heap for JPEG decoder (%u free, need %u)", ESP.getFreeHeap(), MIN_FREE_HEAP);
+                                                     ImageToneProfile toneProfile, const JpegThumbnailTarget* second,
+                                                     const size_t minFreeHeap) {
+  const size_t requiredFree = minFreeHeap ? minFreeHeap : MIN_FREE_HEAP;
+  if (ESP.getFreeHeap() < requiredFree) {
+    LOG_ERR("JPG", "Not enough heap for JPEG decoder (%u free, need %u)", ESP.getFreeHeap(),
+            static_cast<unsigned>(requiredFree));
     return false;
   }
 
@@ -837,6 +840,8 @@ bool JpegToBmpConverter::jpegFileToBmpStream(FsFile& jpegFile, Print& bmpOut, bo
 
 // Convert to 1-bit BMP (black and white only, no grays) for fast home screen rendering
 bool JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(FsFile& jpegFile, Print& bmpOut, int targetMaxWidth,
-                                                         int targetMaxHeight, bool adaptiveContain) {
-  return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, true, true, adaptiveContain);
+                                                         int targetMaxHeight, bool adaptiveContain,
+                                                         const size_t minFreeHeap) {
+  return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, true, true, adaptiveContain,
+                                     ImageToneProfile::Legacy, nullptr, minFreeHeap);
 }

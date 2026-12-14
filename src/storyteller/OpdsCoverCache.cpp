@@ -275,9 +275,14 @@ FetchResult fetch(const std::string& thumbnailUrl, const std::string& cachePath,
     source.close();
     return FetchResult::FAILED;
   }
-  // Contain, not crop: the whole cover in the row's 2:3 box.
-  const bool converted = isPng ? PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(source, bmp, width, height, true)
-                               : JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(source, bmp, width, height, true);
+  // Contain, not crop: the whole cover in the row's 2:3 box. A catalog cover is
+  // small, so it uses the small-thumbnail heap gate: on an X3 the description
+  // page has about 51 KB free with Wi-Fi on, under the 52 KB full-cover gate,
+  // which turned every cover away although the decode needs about 22 KB.
+  const bool converted = isPng
+                             ? PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(source, bmp, width, height, true)
+                             : JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(
+                                   source, bmp, width, height, true, JpegToBmpConverter::SMALL_THUMBNAIL_MIN_FREE_HEAP);
   source.close();
   bmp.close();
   Storage.remove(DOWNLOAD_PATH);
