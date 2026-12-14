@@ -41,8 +41,9 @@ A crash also writes `crash-backtrace.txt` (the backtrace resolved with
 | `boot-home` | First boot, What's New, Home; memory after boot |
 | `settings-tour` | Every Settings tab and System > Device |
 | `library-empty` | Library, Sort and Menu popups |
-| `clip-hold-step` | Clipping selection with the buttons: holding Down jumps paragraph by paragraph (the default step), a single press moves one line, and after marking the start a hold ends on the paragraph's last word and saves |
-| `clip-hold-page` | The same with `Clipping Hold Up/Down` set to Page: the hold ends the selection on the last word of the page, then of the next page (turning to it), and Up comes back a page |
+| `clip-hold-step` | Clipping selection with the buttons: with `Clipping Hold Moves By` set to Paragraph, holding Down jumps paragraph by paragraph, a single press moves one line, and after marking the start a hold ends on the paragraph's last word and saves |
+| `clip-hold-page` | The same with `Clipping Hold Moves By` set to Page: the hold ends the selection on the last word of the page, then of the next page (turning to it), and Up comes back a page |
+| `clip-hold-line` | Clipping selection with the default step (Line): holding the front Right button moves the cursor one line at a time instead of word by word, holding Left moves back a line, and after marking the start a hold extends the selection line by line and saves |
 | `image-zoom` | EPUB reader with the side Down button set to Full-Page Image: a page without a picture says so, a JPEG picture opens full width in black and white and the button goes back to the page |
 | `image-zoom-png` | The same with a PNG picture and grayscale pictures on, checking the decode log and memory floors |
 | `library-grid-buttons` | Library grid of 11 recent books: front Left and Right move one book, holding Right jumps a page, the side buttons open Sort and the menu |

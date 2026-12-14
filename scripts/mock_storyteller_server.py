@@ -348,9 +348,27 @@ class Handler(BaseHTTPRequestHandler):
         if match and (ARGS.covers or ARGS.webp_covers):
             if not self.require_auth():
                 return
+            # Like the real server: the book's cover URL redirects (307) to the
+            # image itself, /api/v2/images/<sha256>?s=<size>&format=jpeg.
+            size = max(int((query.get("h") or ["0"])[0] or 0), int((query.get("w") or ["0"])[0] or 0))
+            location = "/api/v2/images/%s?s=%d" % (match.group(1).replace("-", ""), size or 256)
+            if (query.get("format") or [""])[0] == "jpeg":
+                location += "&format=jpeg"
+            self.send_response(307)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        match = re.fullmatch(r"/api/v2/images/([0-9a-f]{32})", url.path)
+        if match and (ARGS.covers or ARGS.webp_covers):
+            if not self.require_auth():
+                return
+            uid = match.group(1)
+            uid = "-".join([uid[0:8], uid[8:12], uid[12:16], uid[16:20], uid[20:32]])
             # --webp-covers: a server that ignores Accept and sends WebP, which
             # builds without a WebP decoder (the X3/X4) cannot show.
-            data = b"RIFF\x24\x00\x00\x00WEBPVP8 " + bytes(28) if ARGS.webp_covers else cover_jpeg(match.group(1))
+            data = b"RIFF\x24\x00\x00\x00WEBPVP8 " + bytes(28) if ARGS.webp_covers else cover_jpeg(uid)
             self.send_response(200)
             self.send_header("Content-Type", "image/webp" if ARGS.webp_covers else "image/jpeg")
             self.send_header("Content-Length", str(len(data)))
@@ -534,7 +552,7 @@ class Handler(BaseHTTPRequestHandler):
     <author><name>Mock Author</name></author>
     <link href="/api/v3/books/{uid}/progress?format={fmt}" rel="http://www.cantook.com/api/progression" type="application/json"/>
     <link href="/api/v2/books/{uid}/files?format={fmt}" rel="http://opds-spec.org/acquisition" type="{mime}"/>
-    <link href="/api/v2/books/{uid}/cover?height=225&amp;width=147&amp;format=jpeg" rel="http://opds-spec.org/image/thumbnail" type="image/jpeg"/>
+    <link href="/api/v2/books/{uid}/cover?h=225&amp;w=147&amp;format=jpeg&amp;v=1765700000000" rel="http://opds-spec.org/image/thumbnail" type="image/jpeg"/>
   </entry>""")
         body = f"""<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog">

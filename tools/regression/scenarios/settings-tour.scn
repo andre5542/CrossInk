@@ -28,3 +28,4 @@ key BACK
 key BACK
 screen Browse Files.*Library
 heap-min-free 60000
+expect-no Unexpected controls menu counts
