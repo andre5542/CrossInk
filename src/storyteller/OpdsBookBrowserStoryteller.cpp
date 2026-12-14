@@ -1227,9 +1227,9 @@ bool OpdsBookBrowserActivity::descriptionInfoLine(const size_t index, char* out,
         break;
       }
       case 1: {
-        char megabytes[12];
         char sizeText[24] = "";
         if (info.fileSizeBytes) {
+          char megabytes[12];
           // A book under 0.1 MB still shows as 0.1, not 0.0.
           constexpr uint32_t TENTH_MB = 1024 * 1024 / 10 + 1;
           formatMegabytes(std::max(info.fileSizeBytes, TENTH_MB), megabytes, sizeof(megabytes));
