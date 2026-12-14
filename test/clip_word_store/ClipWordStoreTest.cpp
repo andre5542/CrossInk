@@ -179,7 +179,7 @@ TEST(ClipSelectionPaging, ReadsParagraphFlagsOnRightToLeftLinesAndFallsBackForBa
   const uint16_t order[] = {1, 0, 3, 2};
   EXPECT_TRUE(
       ClipSelectionPaging::startsUnit(words, order, std::size(order), 2, ClipSelectionPaging::HoldStep::Paragraph));
-  EXPECT_EQ(ClipSelectionPaging::holdStepFromSetting(9), ClipSelectionPaging::HoldStep::Paragraph);
+  EXPECT_EQ(ClipSelectionPaging::holdStepFromSetting(9), ClipSelectionPaging::HoldStep::Line);
   EXPECT_EQ(ClipSelectionPaging::holdStepFromSetting(3), ClipSelectionPaging::HoldStep::Page);
 }
 

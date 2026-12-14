@@ -354,28 +354,27 @@ void ClipSelectionActivity::loop() {
     return;
   }
 
-  buttonNavigator.onRelease({Button::Left}, [this, &moveCursor] {
-    if (cursorIdx > 0) moveCursor(cursorIdx - 1);
-  });
-  buttonNavigator.onContinuous({Button::Left}, [this, &moveCursor] {
-    if (cursorIdx > 0) moveCursor(cursorIdx - 1);
-  });
-  buttonNavigator.onRelease({Button::Right}, [this, total, &moveCursor] {
-    if (cursorIdx + 1 < total) moveCursor(cursorIdx + 1);
-  });
-  buttonNavigator.onContinuous({Button::Right}, [this, total, &moveCursor] {
-    if (cursorIdx + 1 < total) moveCursor(cursorIdx + 1);
-  });
-  buttonNavigator.onRelease({Button::Down}, [this, &moveCursor] { moveCursor(lineEndForward(cursorIdx)); });
-  // A held Up or Down moves by the step chosen in Controls; a single press still moves one line.
+  // A single press moves one word (Left/Right) or one line (Up/Down). Holding
+  // any of the four moves by the step chosen in Controls (a line by default),
+  // backward for Left/Up and forward for Right/Down. On the X3 the front Left
+  // and Right buttons are the menus' up and down, so they hold the same way.
   const auto holdStep = ClipSelectionPaging::holdStepFromSetting(SETTINGS.clipHoldStep);
   auto holdTarget = [this, holdStep](const bool forward) {
     const int target = ClipSelectionPaging::holdStepTarget(wordStore.words, readingOrder.data(), readingOrderSize,
                                                            cursorIdx, holdStep, forward, startMarkIdx != -1);
-    LOG_INF("CLIP", "Hold %s by step %u: word %d -> %d", forward ? "down" : "up", static_cast<unsigned>(holdStep),
+    LOG_INF("CLIP", "Hold %s by step %u: word %d -> %d", forward ? "forward" : "back", static_cast<unsigned>(holdStep),
             cursorIdx, target);
     return target;
   };
+  buttonNavigator.onRelease({Button::Left}, [this, &moveCursor] {
+    if (cursorIdx > 0) moveCursor(cursorIdx - 1);
+  });
+  buttonNavigator.onContinuous({Button::Left}, [&holdTarget, &moveCursor] { moveCursor(holdTarget(false)); });
+  buttonNavigator.onRelease({Button::Right}, [this, total, &moveCursor] {
+    if (cursorIdx + 1 < total) moveCursor(cursorIdx + 1);
+  });
+  buttonNavigator.onContinuous({Button::Right}, [&holdTarget, &moveCursor] { moveCursor(holdTarget(true)); });
+  buttonNavigator.onRelease({Button::Down}, [this, &moveCursor] { moveCursor(lineEndForward(cursorIdx)); });
   buttonNavigator.onContinuous({Button::Down}, [&holdTarget, &moveCursor] { moveCursor(holdTarget(true)); });
   buttonNavigator.onRelease({Button::Up}, [this, &moveCursor] { moveCursor(lineEndBackward(cursorIdx)); });
   buttonNavigator.onContinuous({Button::Up}, [&holdTarget, &moveCursor] { moveCursor(holdTarget(false)); });

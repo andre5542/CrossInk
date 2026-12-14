@@ -41,8 +41,9 @@ A crash also writes `crash-backtrace.txt` (the backtrace resolved with
 | `boot-home` | First boot, What's New, Home; memory after boot |
 | `settings-tour` | Every Settings tab and System > Device |
 | `library-empty` | Library, Sort and Menu popups |
-| `clip-hold-step` | Clipping selection with the buttons: holding Down jumps paragraph by paragraph (the default step), a single press moves one line, and after marking the start a hold ends on the paragraph's last word and saves |
-| `clip-hold-page` | The same with `Clipping Hold Up/Down` set to Page: the hold ends the selection on the last word of the page, then of the next page (turning to it), and Up comes back a page |
+| `clip-hold-step` | Clipping selection with the buttons: with `Clipping Hold Moves By` set to Paragraph, holding Down jumps paragraph by paragraph, a single press moves one line, and after marking the start a hold ends on the paragraph's last word and saves |
+| `clip-hold-page` | The same with `Clipping Hold Moves By` set to Page: the hold ends the selection on the last word of the page, then of the next page (turning to it), and Up comes back a page |
+| `clip-hold-line` | Clipping selection with the default step (Line): holding the front Right button moves the cursor one line at a time instead of word by word, holding Left moves back a line, and after marking the start a hold extends the selection line by line and saves |
 | `image-zoom` | EPUB reader with the side Down button set to Full-Page Image: a page without a picture says so, a JPEG picture opens full width in black and white and the button goes back to the page |
 | `image-zoom-png` | The same with a PNG picture and grayscale pictures on, checking the decode log and memory floors |
 | `library-grid-buttons` | Library grid of 11 recent books: front Left and Right move one book, holding Right jumps a page, the side buttons open Sort and the menu |
@@ -52,6 +53,7 @@ A crash also writes `crash-backtrace.txt` (the backtrace resolved with
 | `storyteller-card-flaky` | The card fails one write every 3 MB of a 16 MB book and recovers each time: the reader carries on after all five failures and saves the book. The download screen shows how much has arrived (`x of 16.0 MB`). |
 | `storyteller-card-flaky-download-all` | Download all of seven books, one of them 16 MB, with the card failing a write every 2 MB: all seven are saved, the big one after eight failures |
 | `storyteller-description-cover` | The X3/X4 list has no cover column; a book's description page shows its cover beside the title, Next Book shows the next one, and memory stays above the floors |
+| `storyteller-description-cover-low-heap` | The same description page with about 80 KB more of the heap taken, as on an X3 with Wi-Fi on (about 40 KB free when the cover converts): the cover must still show, with no `Not enough heap for JPEG decoder` |
 | `storyteller-description-cover-unsupported` | A server that sends WebP covers: the description page asks once, then lays out without the cover box and does not ask again for the next book |
 | `storyteller-200mb-download` | Slow, not in the gate (about 15 minutes): a 200 MB book with a card write failing every 25 MB downloads whole, with memory flat |
 | `storyteller-card-write-reselect` | The card refuses four writes past 10 MB, then recovers: Back, then the same book again, carries on at 10 MB and the book is saved whole, with free memory as for a whole download |
