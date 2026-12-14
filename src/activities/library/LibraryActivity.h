@@ -145,6 +145,7 @@ class LibraryActivity final : public Activity {
   bool loadGridCover(int row);
   void loadGridProgress();
   bool gridEnabled() const;
+  bool gridSideHintsShown() const;
   void buildSortHeader(UiApp::ScreenType& screen);
   const char* sortLabel() const;
   library::SortOrder indexOrder() const;

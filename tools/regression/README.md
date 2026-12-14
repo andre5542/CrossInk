@@ -41,6 +41,7 @@ A crash also writes `crash-backtrace.txt` (the backtrace resolved with
 | `boot-home` | First boot, What's New, Home; memory after boot |
 | `settings-tour` | Every Settings tab and System > Device |
 | `library-empty` | Library, Sort and Menu popups |
+| `library-grid-buttons` | Library grid of 11 recent books: front Left and Right move one book, holding Right jumps a page, the side buttons open Sort and the menu |
 | `sleep-wake` | Sleep from Home, wake with Power, back on Home |
 | `storyteller-big-download` | A 16 MB book downloads whole, with free memory staying above 100 KB the whole way |
 | `storyteller-card-write-fail` | The SD card refuses every write past 10 MB of a 16 MB book: three retries from the last saved byte (after 0.5, 1.5 and 3 seconds), then `The SD card stopped saving the book at 10.0 of 16.0 MB.` Leaving the library deletes the saved part. |

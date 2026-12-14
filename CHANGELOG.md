@@ -27,6 +27,7 @@
 
 ### Changed
 
+- In the library's grid view on the X3 and X4, the front Left and Right buttons now move from book to book, like on other screens, and holding one jumps a page. The side buttons open `Sort` (top) and the menu (bottom), with their labels beside the grid. The list view keeps its buttons.
 - This fork's GitHub repository is now `andre5542/crossInk-storyteller`. `Check for Updates`, `Update Channel`, the release notes link and the reader's User-Agent use the new name. Readers on older builds keep finding updates, because GitHub forwards the old name to the new one.
 - Automatic Wi-Fi connections (auto-sync, Sync Books and the other screens that join a saved network) are quicker after the first one. The reader remembers which access point and channel worked last and joins it directly, instead of scanning every channel first, so the radio is on for less time per sync. If that access point is gone or has changed channel, it scans as before. The memory survives sleep and the silent restart that auto-sync uses, but not a power loss, so the first connection after the battery runs flat scans as before.
 - Selecting a book in a Storyteller list opens its description page first, where `Download`, `Read` (when it is on the reader) or `Cancel` (when it is waiting in the download queue) does the rest. Before, Select downloaded or opened the book straight away, so a stray press could start a download. The list's hint says `Open` on book rows.
