@@ -58,4 +58,84 @@ inline int nextPageStartIndexForTouchDrag(const bool hasDragged, const int start
   return nextPageStartIndex(words, readingOrder, readingOrderSize, cursorIdx);
 }
 
+// Holding Up or Down moves the selection cursor by one of these steps.
+enum class HoldStep : uint8_t { Word = 0, Line = 1, Paragraph = 2, Page = 3 };
+
+inline HoldStep holdStepFromSetting(const uint8_t value) {
+  return value <= static_cast<uint8_t>(HoldStep::Page) ? static_cast<HoldStep>(value) : HoldStep::Paragraph;
+}
+
+inline bool sameLine(const WordRef& a, const WordRef& b) { return a.pageIdx == b.pageIdx && a.y == b.y; }
+
+// True when orderIdx is the first word, in reading order, of a unit of the
+// given step. Words outside the loaded range never start a unit.
+inline bool startsUnit(const std::vector<WordRef>& words, const uint16_t* readingOrder, const size_t readingOrderSize,
+                       const int orderIdx, const HoldStep step) {
+  if (orderIdx <= 0) return orderIdx == 0;
+  if (orderIdx >= static_cast<int>(readingOrderSize)) return false;
+  const WordRef& word = words[readingOrder[orderIdx]];
+  const WordRef& previous = words[readingOrder[orderIdx - 1]];
+  switch (step) {
+    case HoldStep::Word:
+      return true;
+    case HoldStep::Line:
+      return !sameLine(word, previous);
+    case HoldStep::Page:
+      return word.pageIdx != previous.pageIdx;
+    case HoldStep::Paragraph: {
+      if (sameLine(word, previous)) return false;
+      // Indents and em spaces mark the line's first stored word. RTL lines are
+      // reversed in reading order, so look at every word on the new line.
+      for (size_t i = static_cast<size_t>(orderIdx); i < readingOrderSize; ++i) {
+        const WordRef& lineWord = words[readingOrder[i]];
+        if (!sameLine(lineWord, word)) break;
+        if (lineWord.paragraphStart) return true;
+      }
+      // Paragraph spacing leaves a gap taller than a line. A page break alone
+      // does not start a paragraph.
+      return word.pageIdx == previous.pageIdx && word.y > previous.y + previous.h;
+    }
+  }
+  return false;
+}
+
+// Where holding Up or Down moves the cursor. Before the start is marked the
+// cursor lands on the first word of a unit, so the clipping can start there.
+// Once the start is marked it lands on the last word of a unit, so the
+// clipping ends cleanly on a paragraph or page. Returns cursorIdx when there
+// is nowhere further to go.
+inline int holdStepTarget(const std::vector<WordRef>& words, const uint16_t* readingOrder,
+                          const size_t readingOrderSize, const int cursorIdx, const HoldStep step, const bool forward,
+                          const bool selectingEnd) {
+  const int total = static_cast<int>(readingOrderSize);
+  if (!readingOrder || cursorIdx < 0 || cursorIdx >= total) return cursorIdx;
+  auto starts = [&](const int idx) { return startsUnit(words, readingOrder, readingOrderSize, idx, step); };
+  auto nextStartAfter = [&](const int idx) {
+    for (int i = idx + 1; i < total; ++i) {
+      if (starts(i)) return i;
+    }
+    return total;
+  };
+  auto unitStart = [&](const int idx) {
+    int i = idx;
+    while (i > 0 && !starts(i)) --i;
+    return i;
+  };
+
+  if (forward) {
+    if (!selectingEnd) {
+      const int next = nextStartAfter(cursorIdx);
+      return next < total ? next : cursorIdx;
+    }
+    int end = nextStartAfter(cursorIdx) - 1;
+    if (end == cursorIdx && end + 1 < total) end = nextStartAfter(end + 1) - 1;
+    return end;
+  }
+
+  const int start = unitStart(cursorIdx);
+  if (selectingEnd) return start > 0 ? start - 1 : cursorIdx;
+  if (start < cursorIdx) return start;
+  return cursorIdx > 0 ? unitStart(cursorIdx - 1) : cursorIdx;
+}
+
 }  // namespace ClipSelectionPaging
