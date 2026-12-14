@@ -872,6 +872,8 @@ CrossPointSettings::SHORT_PWRBTN chordPowerAction(const ButtonShortcutController
       return Power::TOGGLE_FRONTLIGHT;
     case Chord::TogglePageTurnGestures:
       return Power::TOGGLE_PAGE_TURN_GESTURES;
+    case Chord::ImageZoom:
+      return Power::IMAGE_ZOOM;
     case Chord::ToggleTouchscreen:
       return Power::TOGGLE_TOUCHSCREEN;
     default:

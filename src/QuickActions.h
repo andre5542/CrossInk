@@ -63,7 +63,7 @@ inline constexpr std::array<StrId, CrossPointSettings::QUICK_ACTION_SLOT_ACTION_
 
 // Shared display order for shortcut pickers. The values remain the persisted
 // SHORT_PWRBTN IDs; only their presentation order is centralized here.
-inline constexpr std::array<CrossPointSettings::SHORT_PWRBTN, 36> shortcutActionOrder = {
+inline constexpr std::array<CrossPointSettings::SHORT_PWRBTN, 37> shortcutActionOrder = {
     CrossPointSettings::IGNORE,
     CrossPointSettings::SLEEP,
     CrossPointSettings::PAGE_TURN,
@@ -89,6 +89,7 @@ inline constexpr std::array<CrossPointSettings::SHORT_PWRBTN, 36> shortcutAction
     CrossPointSettings::SCREENSHOT,
     CrossPointSettings::TOGGLE_DARK_MODE,
     CrossPointSettings::FOOTNOTES,
+    CrossPointSettings::IMAGE_ZOOM,
     CrossPointSettings::FILE_BROWSER,
     CrossPointSettings::CREATE_CLIPPING,
     CrossPointSettings::LOOKUP_WORD,
@@ -108,7 +109,7 @@ inline bool isActionAvailable(const uint8_t action) {
   if (action == CrossPointSettings::READING_STATS && !SETTINGS.shouldTrackReadingStats()) return false;
   if (action == CrossPointSettings::PREVIOUS_PAGE || action == CrossPointSettings::NEARBY_POSITION_SYNC ||
       action == CrossPointSettings::LIBRARY || action == CrossPointSettings::SELECT_CHAPTER ||
-      action == CrossPointSettings::ROTATE_FLIP)
+      action == CrossPointSettings::ROTATE_FLIP || action == CrossPointSettings::IMAGE_ZOOM)
     return true;
   if (action == CrossPointSettings::QUICK_ACTIONS || action == CrossPointSettings::QUICK_LOCK) return true;
   if (action == CrossPointSettings::TOGGLE_FRONTLIGHT) return Frontlight.present();
@@ -144,6 +145,7 @@ inline StrId actionLabel(const uint8_t action) {
   if (action == CrossPointSettings::BACK_HOME) return StrId::STR_BACK_HOME;
   if (action == CrossPointSettings::SELECT_CHAPTER) return StrId::STR_SELECT_CHAPTER;
   if (action == CrossPointSettings::ROTATE_FLIP) return StrId::STR_ROTATE_FLIP;
+  if (action == CrossPointSettings::IMAGE_ZOOM) return StrId::STR_IMAGE_ZOOM;
   return StrId::STR_HOME_BUTTON_LOCK;
 }
 

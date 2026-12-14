@@ -1,0 +1,32 @@
+# Full-page image shortcut with a PNG picture and grayscale pictures on: the
+# picture opens full width without running the reader low on memory, and the
+# shortcut goes back to the page.
+@tags gate
+@reader-book test_png_images.epub
+@settings {"sideButtonDownShort": 41}
+@timeout 150
+screen What's New 30
+key BACK
+screen Browse Files
+key ENTER
+screen PNG 40
+sleep 2
+key DOWN
+screen No image on this page 10
+sleep 2
+key RIGHT
+log IMG|png 20
+sleep 4
+shot page
+key DOWN
+log ZOOM.*Full-page image 15
+sleep 5
+# The screenshot keeps only black and white, so this run checks the log:
+# the grayscale decode must finish without an image error.
+key DOWN
+log Exiting activity: ImageZoom 10
+sleep 5
+shot page-again
+expect-no Could not draw the full-page image|Failed to decode image|Grayscale cache replay failed
+heap-min-free 60000
+heap-min-block 50000

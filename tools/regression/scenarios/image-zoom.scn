@@ -1,0 +1,31 @@
+# Full-page image shortcut in the EPUB reader: with the side Down button set to
+# Full-Page Image, it says so on a page without a picture, opens a page's picture
+# as large as the screen allows, and pressing it again goes back to the page.
+@tags gate
+@reader-book test_jpeg_images.epub
+@settings {"sideButtonDownShort": 41, "imageGrayscale": 0}
+@timeout 150
+screen What's New 30
+key BACK
+screen Browse Files
+key ENTER
+screen JPEG Image Tests|JPEG \| Image \| Tests 40
+sleep 2
+key DOWN
+screen No image on this page 10
+sleep 2
+key RIGHT
+log IMG|jpeg_format 20
+sleep 4
+shot page
+key DOWN
+log ZOOM.*Full-page image 15
+sleep 5
+shot zoomed
+key DOWN
+log Exiting activity: ImageZoom 10
+sleep 5
+shot page-again
+expect-no Could not draw the full-page image|Failed to decode image|Grayscale cache replay failed
+heap-min-free 60000
+heap-min-block 50000

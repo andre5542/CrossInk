@@ -440,6 +440,8 @@ inline uint8_t shortcutRawValue(const ShortcutOptionCatalog catalog, const Cross
           return Chord::CHORD_TOGGLE_TOUCHSCREEN;
         case Action::TOGGLE_PAGE_TURN_GESTURES:
           return Chord::CHORD_TOGGLE_PAGE_TURN_GESTURES;
+        case Action::IMAGE_ZOOM:
+          return Chord::CHORD_IMAGE_ZOOM;
         case Action::QUICK_LOCK:
           return Chord::CHORD_QUICK_LOCK;
         case Action::HOME_READER:
@@ -514,6 +516,8 @@ inline uint8_t shortcutRawValue(const ShortcutOptionCatalog catalog, const Cross
           return LongPress::LONG_MENU_ROTATE_FLIP;
         case Action::TOGGLE_PAGE_TURN_GESTURES:
           return LongPress::LONG_MENU_TOGGLE_PAGE_TURN_GESTURES;
+        case Action::IMAGE_ZOOM:
+          return LongPress::LONG_MENU_IMAGE_ZOOM;
         case Action::PAGE_TURN:
         case Action::PREVIOUS_PAGE:
         case Action::NEARBY_POSITION_SYNC:
