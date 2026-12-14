@@ -1,7 +1,9 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <numeric>
 #include <vector>
 
 #include "WordRef.h"
@@ -70,11 +72,9 @@ inline bool sameLine(const WordRef& a, const WordRef& b) { return a.pageIdx == b
 // The right edge of the text column: where justified lines end. 0 when no
 // left-to-right justified text is loaded.
 inline int justifiedColumnRight(const std::vector<WordRef>& words) {
-  int right = 0;
-  for (const WordRef& word : words) {
-    if (word.lineJustified && !word.lineIsRtl && word.x + word.w > right) right = word.x + word.w;
-  }
-  return right;
+  return std::accumulate(words.begin(), words.end(), 0, [](const int right, const WordRef& word) {
+    return word.lineJustified && !word.lineIsRtl ? std::max(right, word.x + word.w) : right;
+  });
 }
 
 // True when lastWord ends the last line of a justified paragraph. Justified
