@@ -6,6 +6,9 @@
 # opened, after the cover; it is about 45 KB here (the ebook manifest), so it
 # streams to the card and only the facts are kept. One book has a long
 # summary, the next a one-line one.
+# The account signs in with a password, like Andre's: Storyteller takes Basic
+# auth only on its OPDS routes, so the record needs a bearer token (the mock
+# refuses Basic there too). The reader signs in once, before the cover.
 @tags gate
 @storyteller --collection 40 --page-size 50 --covers --mixed-summaries
 @timeout 240
@@ -31,6 +34,7 @@ key DOWN
 key ENTER
 screen « Back \| Download \|.*Mock Author 20
 log Description cover [0-9]+x[0-9]+ 20
+log Signed in 20
 log Book record: [0-9]+ bytes 20
 sleep 2
 shot long-summary-facts
@@ -51,3 +55,4 @@ heap-min-free 60000
 heap-min-block 50000
 expect-no Cannot read the book record
 expect-no Book record failed
+expect-no No Storyteller token

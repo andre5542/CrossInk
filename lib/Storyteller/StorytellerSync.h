@@ -54,6 +54,13 @@ Error startDeviceLink(DeviceLink& out);
 // "slow_down" lengthens link.intervalSeconds and reads as PENDING.
 LinkState pollDeviceLink(DeviceLink& link, Error& error);
 
+// A bearer token for Storyteller's JSON API (the book record on the OPDS
+// description page): the server takes Basic auth only on its OPDS routes, so
+// an account signed in with a password needs a token there too. Reuses the
+// token held for this boot (or the linked one); `renew` signs in again after
+// the server rejected it.
+Error bearerToken(bool renew, std::string& out);
+
 // `hint` supplies the file name and title used to find the book the first time.
 Error getProgress(const std::string& documentHash, const KOReaderMetadata* hint, KOReaderProgress& out);
 
