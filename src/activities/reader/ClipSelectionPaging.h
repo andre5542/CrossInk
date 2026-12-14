@@ -58,11 +58,11 @@ inline int nextPageStartIndexForTouchDrag(const bool hasDragged, const int start
   return nextPageStartIndex(words, readingOrder, readingOrderSize, cursorIdx);
 }
 
-// Holding Up or Down moves the selection cursor by one of these steps.
+// Holding a direction button moves the selection cursor by one of these steps.
 enum class HoldStep : uint8_t { Word = 0, Line = 1, Paragraph = 2, Page = 3 };
 
 inline HoldStep holdStepFromSetting(const uint8_t value) {
-  return value <= static_cast<uint8_t>(HoldStep::Page) ? static_cast<HoldStep>(value) : HoldStep::Paragraph;
+  return value <= static_cast<uint8_t>(HoldStep::Page) ? static_cast<HoldStep>(value) : HoldStep::Line;
 }
 
 inline bool sameLine(const WordRef& a, const WordRef& b) { return a.pageIdx == b.pageIdx && a.y == b.y; }

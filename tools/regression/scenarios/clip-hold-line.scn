@@ -1,0 +1,37 @@
+# Clipping selection with the default Clipping Hold Moves By (Line), held on the
+# front buttons, which the X3 uses as up and down in menus: holding Right moves
+# to the start of each next line, holding Left comes back a line, and once the
+# start is marked holding Right ends the selection on the last word of a line.
+@tags gate
+@reader-book font-prewarm-benchmark.epub
+@settings {"shortPwrBtn": 21}
+@timeout 150
+screen What's New 30
+key BACK
+screen Browse Files
+key ENTER
+screen Font.*prewarm.*benchmark 40
+sleep 2
+key POWER
+log Entering activity: ClipSelection 15
+sleep 3
+key RIGHT 1300
+log CLIP.*Hold forward by step 1: word \d+ -> \d+ 10
+sleep 3
+shot line-starts
+key LEFT 800
+log CLIP.*Hold back by step 1 10
+sleep 2
+key ENTER
+sleep 2
+key RIGHT 1300
+log CLIP.*Hold forward by step 1 10
+sleep 3
+shot line-end
+key DOWN 800
+sleep 2
+key ENTER
+screen Clipping saved 15
+expect-no Low heap assembling selection|Reading order cap hit
+heap-min-free 60000
+heap-min-block 40000

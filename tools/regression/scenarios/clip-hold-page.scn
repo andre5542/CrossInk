@@ -1,4 +1,4 @@
-# Clipping selection with Clipping Hold Up/Down set to Page: after marking the
+# Clipping selection with Clipping Hold Moves By set to Page: after marking the
 # start, holding Down ends the selection on the last word of the page and then
 # of the next page, turning to it, and holding Up comes back a page.
 @tags gate
@@ -17,15 +17,15 @@ sleep 3
 key ENTER
 sleep 2
 key DOWN 800
-log CLIP.*Hold down by step 3: word 2 -> \d+ 10
+log CLIP.*Hold forward by step 3: word 2 -> \d+ 10
 sleep 3
 shot page-end
 key DOWN 800
-log CLIP.*Hold down by step 3 10
+log CLIP.*Hold forward by step 3 10
 sleep 4
 shot next-page-end
 key UP 800
-log CLIP.*Hold up by step 3 10
+log CLIP.*Hold back by step 3 10
 sleep 4
 shot back-a-page
 key ENTER

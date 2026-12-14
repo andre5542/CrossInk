@@ -545,7 +545,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     CLIP_HOLD_PAGE = 3,
     CLIP_HOLD_STEP_COUNT
   };
-  uint8_t clipHoldStep = CLIP_HOLD_PARAGRAPH;
+  uint8_t clipHoldStep = CLIP_HOLD_LINE;
   // Available only on multi-touch hardware; defaults on for pinch font resizing.
   uint8_t pinchFontResizeEnabled = 1;
   // Two-finger twist rotates the reader screen. Multi-touch hardware only.
