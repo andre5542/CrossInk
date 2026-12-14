@@ -156,6 +156,9 @@ void forEachBaseSetting(SettingVisitor visitor, void* context) {
                         {StrId::STR_LOOKUP_SHORT, StrId::STR_CLIP, StrId::STR_ASK}, "wordHoldAction",
                         StrId::STR_CAT_CONTROLS));
 #endif
+  add(SettingInfo::Enum(StrId::STR_CLIP_HOLD_STEP, &CrossPointSettings::clipHoldStep,
+                        {StrId::STR_STEP_WORD, StrId::STR_STEP_LINE, StrId::STR_STEP_PARAGRAPH, StrId::STR_STEP_PAGE},
+                        "clipHoldStep", StrId::STR_CAT_CONTROLS));
   add(SettingInfo::Toggle(StrId::STR_PINCH_FONT_RESIZE, &CrossPointSettings::pinchFontResizeEnabled,
                           "pinchFontResizeEnabled", StrId::STR_CAT_CONTROLS));
   add(SettingInfo::Toggle(StrId::STR_TWO_FINGER_ROTATION, &CrossPointSettings::twoFingerRotationEnabled,

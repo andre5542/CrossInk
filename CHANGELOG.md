@@ -2,6 +2,7 @@
 
 ### Added
 
+- `Clipping Hold Up/Down` in `Settings > Controls` sets how far holding Up or Down moves while you select a clipping with the buttons: `Word`, `Line`, `Paragraph` (the default) or `Page`. Before you mark the start, a hold jumps to the first word of the next paragraph or page; once the start is marked, it ends the selection on the last word of the paragraph or page, so a long passage takes a few holds instead of many line presses. A single press still moves one line. The selection still covers the current page and the two after it.
 - `Full-Page Image`, a new shortcut action for any button shortcut (side buttons, power button, long-press Back or Select, Power + Up and Quick Actions). In an EPUB, it shows the page's largest picture as big as the screen allows, keeping its shape, so a small map or diagram can be read. Press any button (or tap the screen) to go back to the page, so the same button toggles between the two. On a page with no picture it says `No image on this page`. The bigger copy keeps its own cache file, so the page's own picture is not redrawn. It follows the reader's `Images` setting: `Display` shows it in gray, `Display (B&W)` in black and white.
 - `Reading status` in the Storyteller menu (`File Transfer > Storyteller`) lists your books by Storyteller's reading statuses, `To read`, `Reading` and `Read`, like `Collections` does.
 - Downloading a single book from an OPDS or Storyteller list shows how much has arrived under the progress bar (`4.4 of 16.5 MB`), as `Download all` does.

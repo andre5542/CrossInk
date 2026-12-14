@@ -537,6 +537,15 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Only used by the per-book setting.
   static constexpr uint8_t WORD_HOLD_USE_GLOBAL = 3;
   uint8_t wordHoldAction = WORD_HOLD_LOOKUP;
+  // How far holding Up or Down moves the end of a clipping selection. A single press always moves one line.
+  enum CLIP_HOLD_STEP : uint8_t {
+    CLIP_HOLD_WORD = 0,
+    CLIP_HOLD_LINE = 1,
+    CLIP_HOLD_PARAGRAPH = 2,
+    CLIP_HOLD_PAGE = 3,
+    CLIP_HOLD_STEP_COUNT
+  };
+  uint8_t clipHoldStep = CLIP_HOLD_PARAGRAPH;
   // Available only on multi-touch hardware; defaults on for pinch font resizing.
   uint8_t pinchFontResizeEnabled = 1;
   // Two-finger twist rotates the reader screen. Multi-touch hardware only.

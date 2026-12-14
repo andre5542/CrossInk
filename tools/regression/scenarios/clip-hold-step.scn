@@ -1,0 +1,38 @@
+# Clipping selection with the buttons: holding Down jumps by the Clipping Hold
+# Up/Down step (Paragraph by default) to the start of each paragraph, a single
+# press still moves one line, and once the start is marked the hold ends the
+# selection on the paragraph's last word, which saves as one clipping.
+@tags gate
+@reader-book font-prewarm-benchmark.epub
+@settings {"shortPwrBtn": 21}
+@timeout 150
+screen What's New 30
+key BACK
+screen Browse Files
+key ENTER
+screen Font.*prewarm.*benchmark 40
+sleep 2
+key POWER
+log Entering activity: ClipSelection 15
+sleep 3
+key DOWN 1300
+log CLIP.*Hold down by step 2: word 25 -> 42 10
+sleep 3
+shot paragraph-start
+key DOWN
+sleep 2
+shot one-line-down
+key UP 800
+log CLIP.*Hold up by step 2: word \d+ -> 42 10
+sleep 2
+key ENTER
+sleep 2
+key DOWN 800
+log CLIP.*Hold down by step 2: word 42 -> 59 10
+sleep 3
+shot paragraph-end
+key ENTER
+screen Clipping saved 15
+expect-no Low heap assembling selection|Reading order cap hit
+heap-min-free 60000
+heap-min-block 40000
