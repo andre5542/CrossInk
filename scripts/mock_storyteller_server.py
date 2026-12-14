@@ -6,7 +6,7 @@ It covers the parts of the Storyteller API that CrossInk uses:
   POST /api/v2/token                         form login -> bearer token
   GET  /api/v2/books?search=&limit=&offset=  library list (JSON)
   GET  /api/v2/books/<uuid>                  one book's whole record (status, series, collections,
-                                              sizes and a ~40 KB ebook manifest)
+                                              sizes and a ~40 KB ebook manifest; bearer token only, like the real API)
   GET  /api/v2/books/<uuid>/files?format=    book download, Range/If-Range aware (--slow-download S spreads it over S seconds,
                                               --download-status N refuses it, for titles with --download-status-match)
   GET  /api/v3/books/<uuid>/progress?format= reading position (404 when none)
@@ -245,8 +245,8 @@ class Handler(BaseHTTPRequestHandler):
             return user == ARGS.user and password == ARGS.password
         return False
 
-    def require_auth(self, basic_challenge=False):
-        if self.authorized():
+    def require_auth(self, basic_challenge=False, bearer_only=False):
+        if not bearer_only and self.authorized():
             return True
         self.send_response(401)
         if basic_challenge:
@@ -398,7 +398,12 @@ class Handler(BaseHTTPRequestHandler):
 
         match = re.fullmatch(r"/api/v2/books/([0-9a-f-]{36})", url.path)
         if match:
-            if not self.require_auth(basic_challenge=True):
+            # Like the real server: its JSON API takes a bearer token only;
+            # Basic auth works on the OPDS routes (catalog, covers, files).
+            if not self.headers.get("Authorization", "").startswith("Bearer "):
+                log("book record refused: no bearer token")
+                return self.require_auth(bearer_only=True)
+            if not self.require_auth():
                 return
             book = BOOKS.get(match.group(1))
             if not book:

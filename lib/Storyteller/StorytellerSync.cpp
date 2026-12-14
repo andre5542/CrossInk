@@ -639,6 +639,12 @@ LinkState pollDeviceLink(DeviceLink& link, Error& error) {
   return LinkState::FAILED;
 }
 
+Error bearerToken(const bool renew, std::string& out) {
+  const Error error = renew ? signInWithPassword() : ensureToken();
+  if (error == KOReaderSyncClient::OK) out = accessToken;
+  return error;
+}
+
 Error getProgress(const std::string& documentHash, const KOReaderMetadata* hint, KOReaderProgress& out) {
   if (!KOREADER_STORE.hasCredentials()) return KOReaderSyncClient::NO_CREDENTIALS;
   const std::string fileName = hint ? hint->filename : std::string{};

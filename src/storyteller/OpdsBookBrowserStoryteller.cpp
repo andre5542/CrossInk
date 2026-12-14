@@ -86,7 +86,9 @@ constexpr size_t MAX_BOOK_RECORD_BYTES = 1024 * 1024;
 enum class BookRecordResult : uint8_t { OK, FAILED, REFUSED };
 
 BookRecordResult fetchBookRecord(const std::string& url, const OpdsServer& server,
-                                 const std::vector<HttpDownloader::Header>* headers, StorytellerBookInfo::Info& out) {
+                                 const std::vector<HttpDownloader::Header>* headers, const bool sendBasic,
+                                 StorytellerBookInfo::Info& out, int& status) {
+  status = 0;
   if (!Storage.ensureDirectoryExists("/.crosspoint")) return BookRecordResult::FAILED;
   FsFile file;
   if (!Storage.openFileForWrite("OPDS", BOOK_RECORD_PATH, file)) return BookRecordResult::FAILED;
@@ -104,15 +106,19 @@ BookRecordResult fetchBookRecord(const std::string& url, const OpdsServer& serve
         received += len;
         return received <= MAX_BOOK_RECORD_BYTES && file.write(data, len) == len;
       },
-      nullptr, server.username, server.password, options, &diagnostics);
+      nullptr, sendBasic ? server.username : std::string{}, sendBasic ? server.password : std::string{}, options,
+      &diagnostics);
   file.close();
+  status = diagnostics.status;
   if (result != HttpDownloader::OK) {
     Storage.remove(BOOK_RECORD_PATH);
     LOG_ERR("OPDS", "Book record failed (%d, HTTP %d, %u bytes): %s", static_cast<int>(result), diagnostics.status,
             static_cast<unsigned>(received), UrlUtils::forLog(url).c_str());
+    appendDownloadLog("book info failed: result %d, HTTP %d, %u bytes, free %u, largest %u", static_cast<int>(result),
+                      diagnostics.status, static_cast<unsigned>(received), static_cast<unsigned>(ESP.getFreeHeap()),
+                      static_cast<unsigned>(ESP.getMaxAllocHeap()));
     // A server without this route, or an account without the right to read
     // records, answers every book the same way.
-    const int status = diagnostics.status;
     return status == 401 || status == 403 || status == 404 || status == 405 ? BookRecordResult::REFUSED
                                                                             : BookRecordResult::FAILED;
   }
@@ -127,12 +133,44 @@ BookRecordResult fetchBookRecord(const std::string& url, const OpdsServer& serve
   if (error || reader.failed()) {
     LOG_ERR("OPDS", "Cannot read the book record (%u bytes): %s", static_cast<unsigned>(received),
             reader.failed() ? "card read failed" : error.c_str());
+    appendDownloadLog("book info unreadable (%u bytes): %s", static_cast<unsigned>(received),
+                      reader.failed() ? "card read failed" : error.c_str());
     return BookRecordResult::FAILED;
   }
   StorytellerBookInfo::fill(doc.as<JsonVariantConst>(), out);
   LOG_INF("OPDS", "Book record: %u bytes (free %u, largest %u)", static_cast<unsigned>(received),
           static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
   return BookRecordResult::OK;
+}
+
+// Storyteller takes Basic auth only on its OPDS routes (the catalog, covers,
+// downloads); its JSON API, where the book record lives, answers Basic with
+// 401. An account signed in with a password therefore asks for a bearer token
+// first, the same one reading sync uses, kept in RAM for this boot.
+BookRecordResult fetchBookRecordAuthorized(const std::string& url, const OpdsServer& server,
+                                           const std::vector<HttpDownloader::Header>* headers,
+                                           StorytellerBookInfo::Info& out) {
+  int status = 0;
+  if (!server.bearerToken.empty() || server.username.empty()) {
+    return fetchBookRecord(url, server, headers, true, out, status);
+  }
+  for (const bool renew : {false, true}) {
+    std::string token;
+    const auto error = StorytellerSync::bearerToken(renew, token);
+    if (error != KOReaderSyncClient::OK) {
+      LOG_ERR("OPDS", "No Storyteller token for the book record (%d)", static_cast<int>(error));
+      appendDownloadLog("book info sign-in failed: error %d, free %u, largest %u", static_cast<int>(error),
+                        static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
+      // A refused password stays refused; anything else (memory, network) may
+      // pass on the next book.
+      return error == KOReaderSyncClient::AUTH_FAILED ? BookRecordResult::REFUSED : BookRecordResult::FAILED;
+    }
+    const std::vector<HttpDownloader::Header> bearer{{"Authorization", "Bearer " + token}};
+    const auto result = fetchBookRecord(url, server, &bearer, false, out, status);
+    if (status != 401) return result;
+    LOG_INF("OPDS", "Book record: token rejected%s", renew ? "" : "; signing in again");
+  }
+  return BookRecordResult::REFUSED;
 }
 #endif
 
@@ -1146,6 +1184,38 @@ bool OpdsBookBrowserActivity::descriptionInfoWanted() const {
   return book.type == OpdsEntryType::BOOK && StorytellerBookInfo::uuidFromEntryId(book.id, uuid);
 }
 
+// An account signed in with a password needs a bearer token for the book
+// record. Signing in opens its own TLS session, which on the C3 fits only
+// before the cover's buffer is held, so it runs first, once per visit; the
+// token then stays in RAM for this boot (StorytellerSync keeps it for sync).
+void OpdsBookBrowserActivity::pumpDescriptionToken() {
+  if (descriptionTokenTried || !server.bearerToken.empty() || server.username.empty()) return;
+  if (!descriptionInfoWanted() || descriptionInfoFor == selectorIndex) return;
+  if (millis() - lastInputMs < DESCRIPTION_COVER_IDLE_MS) return;
+  if (ESP.getMaxAllocHeap() < DESCRIPTION_COVER_MIN_BLOCK) {
+    LOG_INF("OPDS", "Closing the catalog connection to sign in (largest block %u)",
+            static_cast<unsigned>(ESP.getMaxAllocHeap()));
+    catalogClient.reset();
+  }
+  bool busy = false;
+  const auto error = [&] {
+    OpdsDownloadQueue::NetworkGuard guard{OpdsDownloadQueue::NetworkGuard::NoWait{}};
+    busy = guard.busy();
+    std::string token;
+    return busy ? KOReaderSyncClient::NETWORK_ERROR : StorytellerSync::bearerToken(false, token);
+  }();
+  if (busy) return;  // a book is downloading: try once it is done
+  descriptionTokenTried = true;
+  if (error == KOReaderSyncClient::OK) return;
+  LOG_ERR("OPDS", "No Storyteller token for book facts (%d)", static_cast<int>(error));
+  appendDownloadLog("book info sign-in failed: error %d, free %u, largest %u", static_cast<int>(error),
+                    static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
+  if (error == KOReaderSyncClient::AUTH_FAILED) {
+    RenderLock lock;
+    descriptionInfoOff = true;
+  }
+}
+
 void OpdsBookBrowserActivity::pumpDescriptionInfo() {
   if (!descriptionInfoWanted() || descriptionInfoFor == selectorIndex) return;
   // The cover first: the page is laid out around it and it is the slower fetch.
@@ -1185,7 +1255,8 @@ void OpdsBookBrowserActivity::pumpDescriptionInfo() {
   const auto result = [&] {
     OpdsDownloadQueue::NetworkGuard guard{OpdsDownloadQueue::NetworkGuard::NoWait{}};
     busy = guard.busy();
-    return busy ? BookRecordResult::FAILED : fetchBookRecord(url, server, authHeaders.get(), *descriptionInfo);
+    return busy ? BookRecordResult::FAILED
+                : fetchBookRecordAuthorized(url, server, authHeaders.get(), *descriptionInfo);
   }();
   if (busy) return;  // a book is downloading: try once it is done
   {

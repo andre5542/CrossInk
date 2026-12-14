@@ -276,10 +276,12 @@ class OpdsBookBrowserActivity final : public Activity {
   // series, collections, ...): one request per book opened, after its cover.
   // About 300 bytes while a description page is open, freed with the cover.
   std::unique_ptr<StorytellerBookInfo::Info> descriptionInfo;
-  int16_t descriptionInfoFor = -1;    // entry whose facts are loaded
-  int16_t descriptionInfoTried = -1;  // entry whose record failed or held nothing
-  bool descriptionInfoOff = false;    // the server refused a record: no more this visit
+  int16_t descriptionInfoFor = -1;     // entry whose facts are loaded
+  int16_t descriptionInfoTried = -1;   // entry whose record failed or held nothing
+  bool descriptionInfoOff = false;     // the server refused a record: no more this visit
+  bool descriptionTokenTried = false;  // signed in once for the record's bearer token
   bool descriptionInfoWanted() const;
+  void pumpDescriptionToken();
   void pumpDescriptionInfo();
   // Line `index` of the facts (most useful first) into `out`; false past the last.
   static constexpr size_t INFO_LINE_BYTES = 112;
