@@ -467,6 +467,8 @@ Result sync(const std::string& path, const std::string& document, const Cancel c
     return received;
   };
   const auto result = perform();
+  LOG_INF(TAG, "Clippings sync finished: result %d, HTTP %d", static_cast<int>(result),
+          StatsUploadClient::lastHttpCode);
   SyncLog::record("SYNC", "/api/v3/annotations", StatsUploadClient::lastHttpCode,
                   StatsUploadClient::failed(result) ? "clippings-incomplete" : "complete-or-unsupported");
   return result;
