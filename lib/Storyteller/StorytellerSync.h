@@ -1,4 +1,5 @@
 #pragma once
+#include <ctime>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -96,6 +97,28 @@ bool keepEbookOnly(std::string& url);
 size_t forEachMappedBook(size_t offset,
                          void (*visit)(const char* uuid, const char* format, const char* fileName, void* context),
                          void* context);
+
+// --- shared with other Storyteller features (clippings sync) ---
+
+// The device id sent with positions and clippings ("http://<reader id>.local/").
+void deviceUrl(char* out, size_t capacity);
+
+// Unix seconds -> "2026-11-29T18:00:00.000Z".
+void formatTimestamp(time_t seconds, char* out, size_t capacity);
+
+// The Storyteller book behind a file: the download map first (by document
+// hash or file name), then an exact title search. `uuid` takes 37 bytes and
+// `format` DOWNLOAD_FORMAT_LEN.
+Error findBook(const std::string& documentHash, const std::string& fileName, const std::string& title, char* uuid,
+               char* format);
+
+// One signed-in request; `pathAndQuery` starts with "/api/". A 2xx answer of
+// up to maxBytes is stored at `responsePath` (the caller removes it); other
+// answers are dropped. A non-empty body is sent as JSON. Returns the HTTP
+// status, or a negative value when the request did not complete (`error` says
+// why). `error` is OK whenever an HTTP answer arrived and could be stored.
+int request(const char* method, const std::string& pathAndQuery, const std::string& body, const char* responsePath,
+            size_t maxBytes, Error& error);
 
 // Exposed for tests: "2026-11-29T18:00:00.123Z" -> Unix seconds, or -1.
 int64_t parseIsoTimestamp(const char* value);
