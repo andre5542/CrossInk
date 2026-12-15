@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "CrossPointState.h"
 #include "FilenameFontSystem.h"
+#include "KOReaderCredentialStore.h"
 #include "MappedInputManager.h"
 #include "ReaderUtils.h"
 #include "activities/ActivityResult.h"
@@ -255,6 +257,9 @@ void EpubReaderClippingListActivity::deleteSelectedClipping() {
   if (selectedIndex < 0 || selectedIndex >= static_cast<int>(CLIPPINGS.clippingCount())) return;
 
   if (!CLIPPINGS.removeClippingAt(static_cast<size_t>(selectedIndex))) return;
+  // The delete has to reach the server too, so the close and sleep syncs must run even
+  // if the page did not move.
+  if (KOREADER_STORE.getSyncClippings()) APP_STATE.autoSyncPage = -1;
 
   detailMode = false;
   detailText.clear();

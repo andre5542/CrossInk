@@ -5629,6 +5629,9 @@ void EpubReaderActivity::startClipSelection(const DictionaryClippingRequest* dic
           }
         }
         saved = addResult == ClippingStore::AddResult::Added && exported;
+        // A new clipping is something to send even when the page did not move, so the
+        // close and sleep syncs must not skip it as "position unchanged".
+        if (saved && KOREADER_STORE.getSyncClippings()) APP_STATE.autoSyncPage = -1;
         clippingFeedback = addResult == ClippingStore::AddResult::LimitReached ? tr(STR_CLIPPING_LIMIT_REACHED)
                            : saved                                             ? tr(STR_CLIPPING_SAVED)
                                                                                : tr(STR_CLIPPING_FAILED);
