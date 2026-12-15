@@ -28,3 +28,23 @@ foreach(target ClippingDownloadTransportTest ClippingUploadCompatibilityTest)
   endif()
   gtest_discover_tests(${target} TEST_PREFIX "${target}.")
 endforeach()
+
+# Clippings sync with a Storyteller server, against an in-memory Storyteller.
+add_executable(StorytellerClippingSyncTest StorytellerClippingSyncTest.cpp ArrayHeap.cpp
+  ${REPO_ROOT}/src/storyteller/StorytellerClippings.cpp
+  ${REPO_ROOT}/src/storyteller/StorytellerClippingIds.cpp
+  ${REPO_ROOT}/src/ClippingStore.cpp
+  ${REPO_ROOT}/src/sync/SyncFiles.cpp
+  ${REPO_ROOT}/lib/SyncLog/SyncLog.cpp
+  ${REPO_ROOT}/src/clippings/ClippingIdentity.cpp
+  ${REPO_ROOT}/lib/Utf8/Utf8.cpp
+  ${REPO_ROOT}/lib/uzlib/src/uzlib_checksums.c)
+target_include_directories(StorytellerClippingSyncTest PRIVATE storyteller_stubs stubs ${REPO_ROOT}/lib/SyncLog
+  ${REPO_ROOT}/src ${REPO_ROOT}/lib/Memory ${REPO_ROOT}/lib/Serialization ${REPO_ROOT}/lib/Utf8 ${REPO_ROOT}/lib/uzlib/src)
+target_compile_definitions(StorytellerClippingSyncTest PRIVATE SIMULATOR)
+target_link_libraries(StorytellerClippingSyncTest PRIVATE crosspoint_test_common GTest::gtest_main ArduinoJson)
+if(NOT APPLE)
+  find_package(OpenSSL REQUIRED)
+  target_link_libraries(StorytellerClippingSyncTest PRIVATE OpenSSL::Crypto)
+endif()
+gtest_discover_tests(StorytellerClippingSyncTest)
