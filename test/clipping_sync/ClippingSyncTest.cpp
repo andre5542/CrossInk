@@ -12,6 +12,7 @@
 #include "activities/reader/ReadingStatsUtils.h"
 #include "clippings/ClippingIdentity.h"
 #include "network/ClippingsUpload.h"
+#include "storyteller/StorytellerClippings.h"
 
 namespace {
 constexpr const char* BOOK = "/books/test.epub";
@@ -109,6 +110,13 @@ class ClippingSync : public ::testing::Test {
 bool ReadingStatsDate::isValid() const { return true; }
 uint32_t readingStatsDayIndex(const ReadingStatsDate&) { return 0; }
 void SyncPending::SessionMarker::mark(const std::string&, uint8_t) {}
+
+// These tests use a CrossPoint Sync server; StorytellerClippingSyncTest covers Storyteller.
+namespace StorytellerClippings {
+Result sync(const std::string&, const std::string&, Cancel, void*) { return Result::Unsupported; }
+Result upload(const std::string&, const std::string&, Cancel, void*) { return Result::Unsupported; }
+Result download(const std::string&, const std::string&, Cancel, void*) { return Result::Unsupported; }
+}  // namespace StorytellerClippings
 
 // In-memory transport exercises the production serializer, pagination parser,
 // store and retry flow; no test code substitutes the merge implementation.

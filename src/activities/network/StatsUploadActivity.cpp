@@ -378,7 +378,7 @@ void StatsUploadActivity::finishUpload() {
     return;
   }
   if ((scope == Scope::Library || scope == Scope::Folder) && KOREADER_STORE.getSyncClippings() &&
-      KOREADER_STORE.getServerSupport() == SyncServerSupport::SUPPORTED && !clippingPullStarted) {
+      KOREADER_STORE.clippingsServerReady() && !clippingPullStarted) {
     // The progress feed cannot announce a new clipping. Walk all local EPUBs
     // after the incremental progress work, including never-opened books.
     pending.end();
@@ -405,7 +405,8 @@ void StatsUploadActivity::finishUpload() {
     SyncState syncState = SyncState::load();
     const bool complete = failed == 0 && KOREADER_STORE.getServerSupport() == SyncServerSupport::SUPPORTED;
     const bool stats = complete && KOREADER_STORE.getSyncStats() && statsFailed == 0;
-    const bool clippings = complete && KOREADER_STORE.getSyncClippings() && clippingsFailed == 0;
+    const bool clippings = failed == 0 && KOREADER_STORE.clippingsServerReady() && KOREADER_STORE.getSyncClippings() &&
+                           clippingsFailed == 0;
     if (stats) {
       syncState.statsCaughtUp = true;
       syncState.statsCatchupId = 0;
@@ -434,7 +435,8 @@ void StatsUploadActivity::finishCatchup() {
   // the next run retry just those. An "Unsupported" answer marks the server
   // progress-only and sent nothing, so that is not done either.
   if ((stats ? statsFailed : clippingsFailed) == 0 &&
-      KOREADER_STORE.getServerSupport() == SyncServerSupport::SUPPORTED) {
+      (stats ? KOREADER_STORE.getServerSupport() == SyncServerSupport::SUPPORTED
+             : KOREADER_STORE.clippingsServerReady())) {
     SyncState syncState = SyncState::load();
     if (stats) {
       syncState.statsCaughtUp = true;
@@ -611,7 +613,8 @@ void StatsUploadActivity::advanceFlow() {
 void StatsUploadActivity::finishScopeCatchup(const bool stats) {
   if (stats) flushBookStats();
   if ((stats ? statsFailed : clippingsFailed) == 0 &&
-      KOREADER_STORE.getServerSupport() == SyncServerSupport::SUPPORTED) {
+      (stats ? KOREADER_STORE.getServerSupport() == SyncServerSupport::SUPPORTED
+             : KOREADER_STORE.clippingsServerReady())) {
     if (stats) {
       syncScope.statsCaughtUp = true;
       syncScope.statsCatchupId = 0;
@@ -650,7 +653,8 @@ void StatsUploadActivity::finishFirstWalk() {
   }
   const bool complete = failed == 0 && KOREADER_STORE.getServerSupport() == SyncServerSupport::SUPPORTED;
   const bool stats = complete && KOREADER_STORE.getSyncStats() && statsFailed == 0;
-  const bool clippings = complete && KOREADER_STORE.getSyncClippings() && clippingsFailed == 0;
+  const bool clippings =
+      failed == 0 && KOREADER_STORE.clippingsServerReady() && KOREADER_STORE.getSyncClippings() && clippingsFailed == 0;
   syncScope.prepared = true;
   syncScope.walkId = 0;
   if (stats) {

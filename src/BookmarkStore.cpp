@@ -278,6 +278,22 @@ bool readBookmarkFileHeader(const std::string& fullPath, const char* name, Bookm
 
 BookmarkStore BookmarkStore::instance;
 
+std::string BookmarkStore::storeFilePathFor(const std::string& filePath, const std::string& bookType) {
+  return currentStoreFilePathForBook(filePath, bookType);
+}
+
+bool BookmarkStore::readStoredBookInfo(const std::string& filePath, const std::string& bookType, std::string& title,
+                                       std::string& author) {
+  const std::string path = currentStoreFilePathForBook(filePath, bookType);
+  if (!hasBookmarkFile(path)) return false;
+  const size_t slash = path.find_last_of('/');
+  BookmarkFileHeader header;
+  if (!readBookmarkFileHeader(path, path.c_str() + (slash == std::string::npos ? 0 : slash + 1), header)) return false;
+  title = header.title;
+  author = header.author;
+  return true;
+}
+
 bool BookmarkStore::loadForBook(const std::string& filePath, const std::string& title, const std::string& author,
                                 const std::string& bookType) {
   if (bookType != "epub" && bookType != "xtc" && bookType != "txt") {

@@ -729,6 +729,17 @@ bool ClippingStore::loadForSync(const std::string& path, ClippingStore& store, c
   return store.loadForBook(path, title, header.author, "epub", reserveImportSlot);
 }
 
+bool ClippingStore::readBookTitle(const std::string& path, std::string& title) {
+  title.clear();
+  const auto file = storeFilePathForBook(path, "epub");
+  const auto source = Storage.exists(file.c_str()) ? file : file + ".bak";
+  if (!Storage.exists(source.c_str())) return false;
+  ClippingFileHeader header;
+  if (!readClippingFileHeader(source, nullptr, header) || (!header.path.empty() && header.path != path)) return false;
+  title = header.title;
+  return !title.empty();
+}
+
 bool ClippingStore::readDeletionForUpload(const std::string& path, const size_t ordinal, std::string& id, bool& done) {
   ClippingStore reader;
   reader.storeFilePath = storeFilePathForBook(path, "epub");

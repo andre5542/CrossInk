@@ -265,7 +265,17 @@ bool KOReaderCredentialStore::getSyncStats() const {
 
 bool KOReaderCredentialStore::getSyncClippings() const {
   ensureLoaded();
-  return syncClippings && getServerSupport() != SyncServerSupport::UNSUPPORTED;
+  return syncClippings && !clippingsUnsupported();
+}
+
+bool KOReaderCredentialStore::clippingsUnsupported() const {
+  ensureLoaded();
+  return serverType != KOReaderServerType::STORYTELLER && getServerSupport() == SyncServerSupport::UNSUPPORTED;
+}
+
+bool KOReaderCredentialStore::clippingsServerReady() const {
+  ensureLoaded();
+  return serverType == KOReaderServerType::STORYTELLER || getServerSupport() == SyncServerSupport::SUPPORTED;
 }
 
 void KOReaderCredentialStore::setSyncStats(const bool enabled) {

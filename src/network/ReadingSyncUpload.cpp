@@ -257,8 +257,7 @@ bool ReadingSyncUpload::canSyncReadingStats() {
 }
 
 bool ReadingSyncUpload::canSyncClippings() {
-  return KOREADER_STORE.hasCredentials() && KOREADER_STORE.getServerSupport() == SyncServerSupport::SUPPORTED &&
-         KOREADER_STORE.getSyncClippings();
+  return KOREADER_STORE.hasCredentials() && KOREADER_STORE.clippingsServerReady() && KOREADER_STORE.getSyncClippings();
 }
 
 StatsUploadClient::Result ReadingSyncUpload::stats(const std::string& path, const std::string& document,
@@ -296,7 +295,9 @@ ReadingSyncUpload::ExtrasResult ReadingSyncUpload::extras(const std::string& pat
 
 namespace {
 const char* unavailableLabel(const bool clippings) {
-  if (KOREADER_STORE.getServerSupport() == SyncServerSupport::UNSUPPORTED) return tr(STR_NOT_SUPPORTED);
+  const bool unsupported = clippings ? KOREADER_STORE.clippingsUnsupported()
+                                     : KOREADER_STORE.getServerSupport() == SyncServerSupport::UNSUPPORTED;
+  if (unsupported) return tr(STR_NOT_SUPPORTED);
   const bool enabled = clippings ? KOREADER_STORE.getSyncClippings() : KOREADER_STORE.getSyncStats();
   return enabled ? nullptr : tr(STR_OFF);
 }

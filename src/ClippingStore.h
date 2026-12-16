@@ -195,6 +195,8 @@ class ClippingStore {
   // Missing files/end of records are successful with done=true; corrupt data fails.
   static bool readForUpload(const std::string& filePath, size_t ordinal, Clipping& clipping, std::string& text,
                             bool& done, std::string* key = nullptr);
+  // The book title saved with a book's clippings (only the file header is read).
+  static bool readBookTitle(const std::string& path, std::string& title);
   static bool readDeletionForUpload(const std::string& path, size_t ordinal, std::string& id, bool& done);
   static std::string syncStatePath(const std::string& path);
   static bool prepareUploads(const std::string& path, const std::string& scope);

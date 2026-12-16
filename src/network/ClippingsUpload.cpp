@@ -10,6 +10,7 @@
 
 #include "ClippingStore.h"
 #include "clippings/ClippingIdentity.h"
+#include "storyteller/StorytellerClippings.h"
 #include "sync/SyncFiles.h"
 
 namespace {
@@ -96,6 +97,8 @@ bool writeCursor(const std::string& path, const char* scope, const uint64_t curs
 
 StatsUploadClient::Result ClippingsUpload::upload(const std::string& path, const std::string& document, Cancel cancel,
                                                   void* context, StatsUploadClient::Relay* relay) {
+  // Storyteller has its own annotation API (the USB relay speaks CrossPoint Sync only).
+  if (!relay && KOREADER_STORE.isStoryteller()) return StorytellerClippings::upload(path, document, cancel, context);
   StatsUploadClient::lastHttpCode = 0;
   using Result = StatsUploadClient::Result;
   if (document.size() != 32 || document.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
@@ -200,6 +203,8 @@ StatsUploadClient::Result ClippingsUpload::upload(const std::string& path, const
 
 StatsUploadClient::Result ClippingsUpload::download(const std::string& path, const std::string& document, Cancel cancel,
                                                     void* context, StatsUploadClient::Relay* relay) {
+  // Storyteller has its own annotation API (the USB relay speaks CrossPoint Sync only).
+  if (!relay && KOREADER_STORE.isStoryteller()) return StorytellerClippings::download(path, document, cancel, context);
   StatsUploadClient::lastHttpCode = 0;
   using Result = StatsUploadClient::Result;
   if (document.size() != 32 || document.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
@@ -330,6 +335,7 @@ StatsUploadClient::Result ClippingsUpload::download(const std::string& path, con
 
 StatsUploadClient::Result ClippingsUpload::sync(const std::string& path, const std::string& document, Cancel cancel,
                                                 void* context, StatsUploadClient::Relay* relay) {
+  if (!relay && KOREADER_STORE.isStoryteller()) return StorytellerClippings::sync(path, document, cancel, context);
   StatsUploadClient::lastHttpCode = 0;
   using Result = StatsUploadClient::Result;
   const auto perform = [&]() {
