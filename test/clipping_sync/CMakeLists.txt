@@ -33,6 +33,8 @@ endforeach()
 add_executable(StorytellerClippingSyncTest StorytellerClippingSyncTest.cpp ArrayHeap.cpp
   ${REPO_ROOT}/src/storyteller/StorytellerClippings.cpp
   ${REPO_ROOT}/src/storyteller/StorytellerClippingIds.cpp
+  ${REPO_ROOT}/src/BookmarkStore.cpp
+  ${REPO_ROOT}/lib/Serialization/AtomicFile.cpp
   ${REPO_ROOT}/src/ClippingStore.cpp
   ${REPO_ROOT}/src/sync/SyncFiles.cpp
   ${REPO_ROOT}/lib/SyncLog/SyncLog.cpp

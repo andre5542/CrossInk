@@ -8,8 +8,10 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "ArrayHeap.h"
+#include "BookmarkStore.h"
 #include "ClippingStore.h"
 #include "activities/reader/ReadingStatsUtils.h"
 #include "storyteller/StorytellerClippings.h"
@@ -54,6 +56,23 @@ void addRemote(const char* uuid, const char* kind, const char* quote, const char
   row["chapter"] = "Loomings";
   if (quote) row["quote"] = quote;
   if (start) row["locations"]["ebook"]["start"].add(start);
+  saveRow(uuid, row);
+}
+
+// A bookmark made on another device, placed in this copy at a chapter and
+// a position in it.
+void addRemoteBookmark(const char* uuid, const char* start, float progression) {
+  JsonDocument row;
+  row["uuid"] = uuid;
+  row["book"] = BOOK_UUID;
+  row["kind"] = "bookmark";
+  row["created"] = "2026-12-14T20:57:00.000Z";
+  row["deleted"] = nullptr;
+  row["chapter"] = "The Carpet-Bag";
+  if (start) {
+    row["locations"]["ebook"]["start"].add(start);
+    row["readium"]["ebook"]["progression"] = progression;
+  }
   saveRow(uuid, row);
 }
 
@@ -150,6 +169,7 @@ class StorytellerClippingSync : public ::testing::Test {
  protected:
   void SetUp() override {
     CLIPPINGS.unload();
+    BOOKMARKS.unload();
     Storage.files.clear();
     server = {};
     testCredentials = {};
@@ -159,6 +179,7 @@ class StorytellerClippingSync : public ::testing::Test {
   }
   void TearDown() override {
     CLIPPINGS.unload();
+    BOOKMARKS.unload();
     EXPECT_FALSE(Storage.files.contains("/.crosspoint/clipping-sync/storyteller.tmp"));
   }
   void load() { ASSERT_TRUE(CLIPPINGS.loadForBook(BOOK, "Moby-Dick", "Herman Melville", "epub")); }
@@ -167,6 +188,28 @@ class StorytellerClippingSync : public ::testing::Test {
     ASSERT_EQ(CLIPPINGS.addClipping(2, 3, 4, 20, 5, 6, 7, "Loomings", 12, text, UINT16_MAX, 42),
               ClippingStore::AddResult::Added);
     CLIPPINGS.unload();
+  }
+  static void loadBookmarks(BookmarkStore& store) {
+    ASSERT_TRUE(store.loadForBook(BOOK, "Moby-Dick", "Herman Melville", "epub"));
+  }
+  void addBookmark(const uint16_t spine, const float progress, const char* snippet) {
+    BookmarkStore store;
+    loadBookmarks(store);
+    ASSERT_EQ(store.addBookmark(spine, progress, 0, "Loomings", UINT16_MAX, snippet), BookmarkStore::AddResult::Added);
+    store.unload();
+  }
+  static size_t bookmarkCount() {
+    BookmarkStore store;
+    loadBookmarks(store);
+    const size_t count = store.getBookmarks().size();
+    store.unload();
+    return count;
+  }
+  std::vector<std::string> bookmarkRows() {
+    std::vector<std::string> uuids;
+    for (const auto& entry : server.rows)
+      if (std::strcmp(remote(entry.first)["kind"] | "", "bookmark") == 0) uuids.push_back(entry.first);
+    return uuids;
   }
   JsonDocument onlyRow() {
     EXPECT_EQ(server.rows.size(), 1U);
@@ -356,4 +399,79 @@ TEST_F(StorytellerClippingSync, ManyClippingsGoInSmallBatches) {
   EXPECT_EQ(server.rows.size(), 40U);
   EXPECT_GE(server.puts, 3U);
   EXPECT_LE(server.lastPut.size(), 4096U);
+}
+
+TEST_F(StorytellerClippingSync, SendsBookmarksWithTheirFirstWordsAndDeletesThem) {
+  addBookmark(2, 0.25f, "Call me Ishmael.");
+  ASSERT_EQ(StorytellerClippings::sync(BOOK, DOCUMENT), Result::Ok);
+  auto rows = bookmarkRows();
+  ASSERT_EQ(rows.size(), 1U);
+  JsonDocument row = remote(rows[0]);
+  EXPECT_STREQ(row["references"]["start"][0], "#crengine(/body[1]/DocFragment[3]/body[1])");
+  EXPECT_STREQ(row["suffix"], "Call me Ishmael.");
+  EXPECT_STREQ(row["chapter"], "Loomings");
+  EXPECT_TRUE(row["quote"].isNull());
+
+  // Sent once, and its own copy coming back is not added again.
+  const unsigned puts = server.puts;
+  ASSERT_EQ(StorytellerClippings::sync(BOOK, DOCUMENT), Result::Skipped);
+  EXPECT_EQ(server.puts, puts);
+  EXPECT_EQ(bookmarkCount(), 1U);
+
+  // Deleted while the reader has the book open: the reader's copy is used.
+  ASSERT_TRUE(BOOKMARKS.loadForBook(BOOK, "Moby-Dick", "Herman Melville", "epub"));
+  ASSERT_TRUE(BOOKMARKS.removeBookmarkAt(0));
+  ASSERT_EQ(StorytellerClippings::sync(BOOK, DOCUMENT), Result::Ok);
+  EXPECT_FALSE(remote(rows[0])["deleted"].isNull());
+  EXPECT_TRUE(BOOKMARKS.getBookmarks().empty());
+  BOOKMARKS.unload();
+  EXPECT_EQ(bookmarkCount(), 0U);
+}
+
+TEST_F(StorytellerClippingSync, BookmarkMadeAndDeletedBetweenSyncsIsNeverSent) {
+  addBookmark(2, 0.25f, "Call me Ishmael.");
+  {
+    BookmarkStore store;
+    loadBookmarks(store);
+    ASSERT_TRUE(store.removeBookmarkAt(0));
+    store.unload();
+  }
+  ASSERT_EQ(StorytellerClippings::sync(BOOK, DOCUMENT), Result::Skipped);
+  EXPECT_EQ(server.puts, 0U);
+}
+
+TEST_F(StorytellerClippingSync, ImportsBookmarksFromOtherDevicesAndTheirDeletions) {
+  addRemoteBookmark("7a1c1f0e-3a3c-4c55-9a59-0d7c1e1f0a12", "#crengine(/body[1]/DocFragment[5]/body[1])", 0.5f);
+  // Not placed in this copy yet: left for a later sync.
+  addRemoteBookmark("8b1c1f0e-3a3c-4c55-9a59-0d7c1e1f0a13", nullptr, 0);
+  ASSERT_EQ(StorytellerClippings::sync(BOOK, DOCUMENT), Result::Ok);
+  {
+    BookmarkStore store;
+    loadBookmarks(store);
+    ASSERT_EQ(store.getBookmarks().size(), 1U);
+    EXPECT_EQ(store.getBookmarks()[0].spineIndex, 4);
+    EXPECT_FLOAT_EQ(store.getBookmarks()[0].progress, 0.5f);
+    EXPECT_STREQ(store.getBookmarks()[0].chapterTitle, "The Carpet-Bag");
+    store.unload();
+  }
+  // Nothing goes back, and a second sync adds nothing.
+  EXPECT_EQ(server.puts, 0U);
+  ASSERT_EQ(StorytellerClippings::sync(BOOK, DOCUMENT), Result::Skipped);
+  EXPECT_EQ(server.puts, 0U);
+  EXPECT_EQ(bookmarkCount(), 1U);
+
+  JsonDocument row = remote("7a1c1f0e-3a3c-4c55-9a59-0d7c1e1f0a12");
+  row["deleted"] = "2026-12-15T11:00:00.000Z";
+  saveRow("7a1c1f0e-3a3c-4c55-9a59-0d7c1e1f0a12", row);
+  ASSERT_EQ(StorytellerClippings::sync(BOOK, DOCUMENT), Result::Ok);
+  EXPECT_EQ(bookmarkCount(), 0U);
+}
+
+TEST_F(StorytellerClippingSync, OfflineBookmarksWaitForTheNextSync) {
+  addBookmark(1, 0.5f, "Whenever it is a damp, drizzly November");
+  server.offline = true;
+  EXPECT_EQ(StorytellerClippings::sync(BOOK, DOCUMENT), Result::Network);
+  server.offline = false;
+  ASSERT_EQ(StorytellerClippings::sync(BOOK, DOCUMENT), Result::Ok);
+  EXPECT_EQ(bookmarkRows().size(), 1U);
 }

@@ -114,6 +114,14 @@ class BookmarkStore {
 
   static BookmarkStore& getInstance() { return instance; }
 
+  // The book whose bookmarks are loaded now (empty when none is).
+  const std::string& loadedBookPath() const { return bookFilePath; }
+  // The bookmark file of a book; its name keys per-book sync state too.
+  static std::string storeFilePathFor(const std::string& filePath, const std::string& bookType);
+  // Title and author saved in a book's bookmark file. False when it has none.
+  static bool readStoredBookInfo(const std::string& filePath, const std::string& bookType, std::string& title,
+                                 std::string& author);
+
   // Load bookmarks for a book. Returns true even when no file exists yet (empty store).
   // bookType must be "epub", "xtc", or "txt" — used to form the cache filename.
   bool loadForBook(const std::string& filePath, const std::string& title, const std::string& author,

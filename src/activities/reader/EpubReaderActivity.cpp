@@ -4804,6 +4804,8 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuAction action, const 
                                    ? BookmarkFeedbackType::LimitReached
                                    : BookmarkFeedbackType::Unavailable;
       }
+      // A bookmark change is worth an Auto Sync on close even on the same page.
+      if (KOREADER_STORE.getSyncClippings()) APP_STATE.autoSyncPage = -1;
       pendingBookmarkFeedback = true;
       bookmarkFeedbackShowTime = millis();
       requestUpdate();
