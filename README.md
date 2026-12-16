@@ -3,18 +3,30 @@
 > **What this fork adds** (see [Storyteller](./docs/storyteller.md) and the [changelog](./CHANGELOG.md)):
 >
 > - **Position sync with Storyteller**, shared with its phone app and read-aloud player. Link the account by code (with a QR code) instead of typing a password.
-> - **Storyteller library** under `File Transfer > Storyteller`: search, collections, series and authors, with covers (on the X3 and X4 these need the server fork, see below), and `Download all` that keeps downloading in the background while you browse.
+> - **Storyteller library** under `File Transfer > Storyteller`: search, Currently Reading, Recently Added, All books, collections, reading status, series and authors. Lists show 25 books a page, with `Go to page` for long ones. Selecting a book opens its page, with the cover, a few facts (reading status, size, series, collections), `Download` or `Read`, and `Prev Book` and `Next Book`. `Download all (N)` downloads the books on the page shown and keeps going in the background while you browse; holding Select on it, or on a downloaded book, deletes from the reader. Covers on the X3 and X4 need the server fork, see below.
 > - **KOReader-style sync settings** in `Settings > System > Sync Server`: `Server is ahead` and `Server is behind`, each `Silently`, `Prompt` or `Never`. A conflict screen offers `Use server`, `Keep local and sync` and `Keep local`, and the reader menu has separate `Fetch Progress` and `Push Progress`.
 > - **Auto Sync** when a book opens, when you leave it, or both (`Book Open`, `Book Close`, `Open and Close`; off by default), over Wi-Fi the reader already knows. It waits 2 seconds with `Syncing in 2 s. Back to skip` first, then syncs quietly with the page left on screen, and only shows the full sync screen when it needs an answer or fails. `Also on Power On/Off` extends it to the power button and sleep.
-> - **Online updates from this fork's own [releases](../../releases/latest)**, not official CrossInk, so `Check for Updates` installs the newest Storyteller build. On by default (`Settings > System > Advanced > Online Updates` turns it off), and it only checks when you open `Check for Updates` and installs after you confirm.
+> - **Online updates from this fork's own [releases](../../releases/latest)**, not official CrossInk, so `Check for Updates` installs the newest Storyteller build on your update channel (Stable unless you pick Nightly). On by default (`Settings > System > Advanced > Online Updates` turns it off), and it only checks when you open `Check for Updates` and installs after you confirm.
 > - **Language packs from this fork**: `Download Languages` fetches packs built from this fork's own text.
+> - **Smaller additions**, listed in the [changelog](./CHANGELOG.md): `Add Server` offers KOReader's OPDS catalogs in one step, a `Full-Page Image` shortcut, `Clipping Hold Moves By` for selecting clippings with the buttons, and `Battery Current` (X3) in `Settings > System > Advanced`.
 >
 > **Which Storyteller server:** everything above works with Storyteller 3 (upstream's current beta) or with this setup's [Storyteller server fork](https://github.com/andre5542/storyteller#server-changes). Storyteller 2.14 and older can't sync positions, because they lack the progress address the reader uses. These need the fork:
 >
-> - **Covers in the Storyteller library on the X3 and X4.** These readers can't show WebP images, and only the fork sends covers as JPEG. With plain Storyteller the lists show text only. The X4 Classic shows covers with either server.
+> - **Storyteller covers on the X3 and X4.** These readers show a book's cover on its page (not in lists, to save memory), and they can't show WebP images. Only the fork sends covers as JPEG, so with plain Storyteller the page has no cover. The X4 Classic shows covers in lists and on the page with either server. The other readers show no Storyteller covers.
 > - **Dependable sync for read-aloud books.** Plain Storyteller can answer with a server error when the reader asks for the position of a book that only has a read-aloud copy, and can hand back an older position after a newer one couldn't be converted. The fork answers "no position" instead, so the reader keeps its own.
 >
-> **Hardware testing: this fork has only been tested on an Xteink X3.** It builds for every device below, but the X4, X4 Pro, X4 Classic, Sticky, EEGO A4 and Picco have only been run in the simulator. Use them at your own risk. GitHub Actions builds `main` into a [release](../../releases/latest) (v<version>.<build>); Settings > System > Check for Updates installs it over Wi-Fi (Online Updates is on by default). Builds of `main` are published as untested Nightly pre-releases; the reader's `Update Channel` setting (Stable or Nightly) and the `Promote release` workflow decide who gets what: see [docs/release-channels.md](docs/release-channels.md).
+> **Hardware testing: this fork has only been tested on an Xteink X3.** The X4, X4 Pro, X4 Classic, Sticky, EEGO A4 and Picco have only been run in the simulator. Use them at your own risk. Releases carry firmware for the X3/X4 and the X4 Classic only; the other devices have build environments in `platformio.ini` but no release files, so build them yourself.
+>
+> **How releases reach the reader:** every push to `main` builds the firmware and, once the simulator regression suite passes, publishes it as an untested **Nightly** pre-release (`v<version>.<build>`). After testing, the `Promote release` workflow marks it Latest, which makes it **Stable**. On the reader, `Settings > System > Check for Updates` installs over Wi-Fi from this fork's [releases](../../releases), and `Settings > System > Advanced > Update Channel` picks Stable (the default) or Nightly. The Picco has no online updates. See [docs/release-channels.md](docs/release-channels.md).
+>
+> **Build and test this fork** (more in [Getting Started](./docs/development/getting-started.md)):
+>
+> - Run `git submodule update --init --recursive` first.
+> - Firmware: `pio run -e default` for the X3 and X4. Simulator: `pio run -e simulator`; on Linux with a recent GCC, CI sets `PLATFORMIO_BUILD_FLAGS="-Wno-narrowing -D__LINUX__ -std=gnu17"`. The simulator runs with the X3/X4's memory by default; see [simulator device limits](docs/simulator-device-limits.md).
+> - Native tests: `cmake -S test -B build-tests && cmake --build build-tests -j && ctest --test-dir build-tests`. CI runs them all except the few listed in `.github/workflows/ci.yml`.
+> - Regression suite: `python3 tools/regression/run.py` drives the simulator through the release-gate flows. It runs on every pull request, and no release is published unless it passes; see [tools/regression](tools/regression/README.md).
+>
+> The phone app and server side of this setup are in [andre5542/storyteller](https://github.com/andre5542/storyteller), and the KOReader plugin for Kindle in [andre5542/storyteller-koreader-plugin](https://github.com/andre5542/storyteller-koreader-plugin).
 >
 > ---
 >
@@ -75,7 +87,6 @@ My goal with this fork was to maintain the core Crosspoint firmware while integr
 - All-time reading stats [syncing](./docs/reading-stats-sync.md) between two CrossInk devices.
 - Reading [progress sync](./docs/nearby-position-sync.md) between two CrossInk devices.
 - Added customizable Auto Page Turn Interval (anything between 5-120 seconds).
-- `Add Server` offers KOReader's default OPDS catalogs (Project Gutenberg, Standard Ebooks and others).
 - A Library screen that lists every book on the SD card, with search, sorting, and a list or cover grid view for recently opened books.
 - To view a more detailed list for each version, visit the [releases](https://github.com/uxjulia/CrossInk/releases) page to read release notes.
 
