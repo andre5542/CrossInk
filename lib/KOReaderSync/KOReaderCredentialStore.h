@@ -176,6 +176,12 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   SyncServerSupport getServerSupport() const;
   // Persists only when the value changes for the current server.
   void setServerSupport(SyncServerSupport support);
+  // Clippings sync: Storyteller servers take clippings through their own
+  // annotation API (StorytellerClippings), so they never read as unsupported.
+  bool clippingsUnsupported() const;
+  // True once the server is known to take clippings (always for Storyteller;
+  // an older Storyteller server answers "unsupported" during the sync itself).
+  bool clippingsServerReady() const;
 
   // Sync behavior. The legacy pair maps onto the two strategies below.
   void setSyncBehavior(KOReaderSyncBehavior behavior);

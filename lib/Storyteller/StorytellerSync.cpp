@@ -133,7 +133,8 @@ bool insufficientHeap() {
 // RESPONSE_PATH; other bodies are discarded. Returns the HTTP status, or a
 // negative value when the request did not complete.
 int send(const char* method, const std::string& url, const char* contentType, const std::string& body,
-         const bool withToken, const size_t maxBytes, Error& error, const bool keepErrorBody = false) {
+         const bool withToken, const size_t maxBytes, Error& error, const bool keepErrorBody = false,
+         const char* responsePath = RESPONSE_PATH) {
   error = KOReaderSyncClient::OK;
   if (insufficientHeap()) {
     error = KOReaderSyncClient::LOW_MEMORY;
@@ -144,7 +145,7 @@ int send(const char* method, const std::string& url, const char* contentType, co
     return -1;
   }
   FsFile file;
-  if (!Storage.openFileForWrite(TAG, RESPONSE_PATH, file)) {
+  if (!Storage.openFileForWrite(TAG, responsePath, file)) {
     error = KOReaderSyncClient::STORAGE_ERROR;
     return -1;
   }
@@ -187,7 +188,7 @@ int send(const char* method, const std::string& url, const char* contentType, co
   KOReaderSyncClient::lastHttpCode = status;
   KOReaderSyncClient::lastTransportError = status < 0 ? status : 0;
   // Nothing worth parsing was kept: do not leave the empty file behind.
-  if (status <= 0 || ((status < 200 || status >= 300) && !keepErrorBody)) Storage.remove(RESPONSE_PATH);
+  if (status <= 0 || ((status < 200 || status >= 300) && !keepErrorBody)) Storage.remove(responsePath);
   if (status <= 0) {
     error = KOReaderSyncClient::NETWORK_ERROR;
     return status;
@@ -247,15 +248,15 @@ Error ensureToken() {
 // Sends with the bearer token. A rejected token is replaced once by a
 // password sign-in when a password is set.
 int sendAuthorized(const char* method, const std::string& url, const char* contentType, const std::string& body,
-                   const size_t maxBytes, Error& error) {
+                   const size_t maxBytes, Error& error, const char* responsePath = RESPONSE_PATH) {
   error = ensureToken();
   if (error != KOReaderSyncClient::OK) return -1;
-  int status = send(method, url, contentType, body, true, maxBytes, error);
+  int status = send(method, url, contentType, body, true, maxBytes, error, false, responsePath);
   if (status == 401 && error == KOReaderSyncClient::OK && hasPassword()) {
     LOG_INF(TAG, "Token rejected; signing in again");
     error = signInWithPassword();
     if (error != KOReaderSyncClient::OK) return -1;
-    status = send(method, url, contentType, body, true, maxBytes, error);
+    status = send(method, url, contentType, body, true, maxBytes, error, false, responsePath);
   }
   if (status == 401 && error == KOReaderSyncClient::OK) LOG_ERR(TAG, "Storyteller rejected the sign-in; link again");
   return status;
@@ -722,11 +723,8 @@ Error updateProgress(const KOReaderProgress& progress) {
   {
     char modified[32];
     formatIsoTimestamp(now, modified, sizeof(modified));
-    char readerId[32];
-    if (!KOReaderSyncClient::readerId(readerId, sizeof(readerId))) snprintf(readerId, sizeof(readerId), "crossink");
-    // Storyteller requires the device id to be a URL.
     char deviceId[64];
-    snprintf(deviceId, sizeof(deviceId), "http://%s.local/", readerId);
+    deviceUrl(deviceId, sizeof(deviceId));
     JsonDocument doc;
     doc["modified"] = static_cast<const char*>(modified);
     doc["device"]["id"] = static_cast<const char*>(deviceId);
@@ -928,4 +926,36 @@ size_t forEachMappedBook(const size_t offset,
   return lineStart;  // a half-written last line is read next time
 }
 
+void deviceUrl(char* out, const size_t capacity) {
+  char readerId[32];
+  if (!KOReaderSyncClient::readerId(readerId, sizeof(readerId))) snprintf(readerId, sizeof(readerId), "crossink");
+  // Storyteller requires the device id to be a URL.
+  snprintf(out, capacity, "http://%s.local/", readerId);
+}
+
+void formatTimestamp(const time_t seconds, char* out, const size_t capacity) {
+  formatIsoTimestamp(seconds, out, capacity);
+}
+
+Error findBook(const std::string& documentHash, const std::string& fileName, const std::string& title, char* uuid,
+               char* format) {
+  if (!KOREADER_STORE.hasCredentials()) return KOReaderSyncClient::NO_CREDENTIALS;
+  BookRef ref;
+  bool fromMap = false;
+  const Error error = resolveBook(documentHash, fileName, title, ref, fromMap);
+  if (error != KOReaderSyncClient::OK) return error;
+  std::memcpy(uuid, ref.uuid, UUID_LEN + 1);
+  snprintf(format, DOWNLOAD_FORMAT_LEN, "%s", ref.format);
+  return KOReaderSyncClient::OK;
+}
+
+int request(const char* method, const std::string& pathAndQuery, const std::string& body, const char* responsePath,
+            const size_t maxBytes, Error& error) {
+  if (!KOREADER_STORE.hasCredentials()) {
+    error = KOReaderSyncClient::NO_CREDENTIALS;
+    return -1;
+  }
+  return sendAuthorized(method, KOREADER_STORE.getBaseUrl() + pathAndQuery, body.empty() ? nullptr : "application/json",
+                        body, maxBytes, error, responsePath);
+}
 }  // namespace StorytellerSync

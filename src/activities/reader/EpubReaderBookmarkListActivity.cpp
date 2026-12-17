@@ -6,7 +6,9 @@
 #include <cmath>
 #include <cstdio>
 
+#include "CrossPointState.h"
 #include "FilenameFontSystem.h"
+#include "KOReaderCredentialStore.h"
 #include "MappedInputManager.h"
 #include "ReaderUtils.h"
 #include "components/TouchHeaderBackButton.h"
@@ -48,6 +50,8 @@ void EpubReaderBookmarkListActivity::onExit() { Activity::onExit(); }
 void EpubReaderBookmarkListActivity::deleteSelectedBookmark() {
   if (bookmarks.empty() || selectedIndex < 0 || selectedIndex >= static_cast<int>(bookmarks.size())) return;
   if (!BOOKMARKS.removeBookmarkAt(static_cast<size_t>(selectedIndex))) return;
+  // Sends the deletion with the next Auto Sync, even on the same page.
+  if (KOREADER_STORE.getSyncClippings()) APP_STATE.autoSyncPage = -1;
   if (bookmarks.empty())
     selectedIndex = 0;
   else if (selectedIndex >= static_cast<int>(bookmarks.size()))

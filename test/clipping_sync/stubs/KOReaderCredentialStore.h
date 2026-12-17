@@ -10,6 +10,8 @@ struct TestCredentials {
   SyncServerSupport support = SyncServerSupport::UNSUPPORTED;
   SyncServerSupport getServerSupport() const { return support; }
   void setServerSupport(SyncServerSupport value) { support = value; }
+  bool storyteller = false;
+  bool isStoryteller() const { return storyteller; }
 };
 inline TestCredentials testCredentials;
 #define KOREADER_STORE testCredentials
