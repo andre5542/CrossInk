@@ -150,6 +150,13 @@ class OpdsBookBrowserActivity final : public Activity {
   std::string currentPath;
   std::string searchTemplate;
   std::string searchBaseUrl;  // Final feed/descriptor URL; templates remain unencoded until expansion.
+  // The last linked OpenSearch description fetched this visit and what it gave
+  // (an empty template: it failed). Catalogs such as Project Gutenberg link the
+  // same description from every page, and a 404 one cost a TLS handshake per
+  // page; a few short strings held for the visit avoid that.
+  std::string searchDescriptionUrl;
+  std::string searchDescriptionTemplate;
+  std::string searchDescriptionBase;
   int selectorIndex = 0;
   std::string errorMessage;
   std::string statusMessage;
