@@ -127,6 +127,9 @@ void OpdsBookBrowserActivity::onEnter() {
   catalogReleasedForDownload = false;
   navigationHistory.clear();
   searchTemplate = "";
+  searchDescriptionUrl.clear();
+  searchDescriptionTemplate.clear();
+  searchDescriptionBase.clear();
   searchBaseUrl.clear();
   currentPath = "";
   selectorIndex = 0;
@@ -1115,9 +1118,15 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
     HttpRedirectPolicy::Url feedOrigin, descriptionOrigin;
     // Linked discovery cannot downgrade an HTTPS catalog. Credentials remain
     // scoped to the configured origin, even for a legitimate external descriptor.
-    if (HttpRedirectPolicy::parseUrl(feedBase, feedOrigin) &&
-        HttpRedirectPolicy::parseUrl(descriptionUrl, descriptionOrigin) &&
-        HttpRedirectPolicy::isAllowedRedirect(feedOrigin, descriptionOrigin)) {
+    if (!searchDescriptionUrl.empty() && descriptionUrl == searchDescriptionUrl) {
+      // Fetched earlier this visit: reuse what it gave instead of another request.
+      if (!searchDescriptionTemplate.empty()) {
+        searchTemplate = searchDescriptionTemplate;
+        searchBaseUrl = searchDescriptionBase;
+      }
+    } else if (HttpRedirectPolicy::parseUrl(feedBase, feedOrigin) &&
+               HttpRedirectPolicy::parseUrl(descriptionUrl, descriptionOrigin) &&
+               HttpRedirectPolicy::isAllowedRedirect(feedOrigin, descriptionOrigin)) {
       OpenSearchDescParser description;
       HttpDownloader::DownloadOptions options = catalogRequestOptions(authorizationOrigin);
       options.session = &requestSession;
@@ -1149,6 +1158,15 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
         }
       } else
         LOG_ERR("OPDS", "Linked search description unavailable");
+      // Remember a definite answer (a template, or the server's refusal such
+      // as Gutenberg's 404) for the visit; a cancelled or dropped fetch is
+      // tried again on the next page.
+      if (fetched == HttpDownloader::OK || fetched == HttpDownloader::HTTP_ERROR ||
+          fetched == HttpDownloader::UNAUTHORIZED) {
+        searchDescriptionUrl = descriptionUrl;
+        searchDescriptionTemplate = searchTemplate;
+        searchDescriptionBase = searchBaseUrl;
+      }
     }
   }
   requestSession.reset();
