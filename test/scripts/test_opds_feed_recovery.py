@@ -139,6 +139,7 @@ struct OpdsBookBrowserActivity {
   int selectorIndex = 0, topIndex = 0;
   BrowserState state = BrowserState::ERROR;
   std::string errorMessage, searchTemplate, searchBaseUrl, currentPath;
+  std::string searchDescriptionUrl, searchDescriptionTemplate, searchDescriptionBase;
   struct HistoryEntry { std::string path; int selectorIndex; int topIndex; };
   std::vector<HistoryEntry> navigationHistory;
   void pushHistory() { navigationHistory.push_back({currentPath, selectorIndex, topIndex}); }
@@ -315,6 +316,14 @@ int main() {
   browser.performSearch("a & café");
   assert(HttpDownloader::requestedUrl == "http://opds.example/redirected/results?q=a%20%26%20caf%C3%A9");
   HttpDownloader::response = "<feed>" + book + "<link rel='search' type='application/opensearchdescription+xml' href='../search/description.xml'/></feed>";
+  // Later pages linking the same description reuse it: one request, the feed's.
+  const auto callsBeforeReuse = HttpDownloader::urls.size();
+  browser.fetchFeed("http://opds.example/catalog/index.xml");
+  assert(HttpDownloader::urls.size() == callsBeforeReuse + 1);
+  assert(browser.searchTemplate == "results?q={searchTerms}");
+  assert(browser.searchBaseUrl == "http://opds.example/redirected/description.xml");
+  // A new visit asks again.
+  browser.searchDescriptionUrl.clear();
   HttpDownloader::documents["http://opds.example/search/description.xml"].first = "<invalid>";
   browser.fetchFeed("http://opds.example/catalog/index.xml");
   assert(browser.entryCount == 1 && browser.searchTemplate.empty());
